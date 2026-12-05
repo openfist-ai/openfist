@@ -1,0 +1,148 @@
+node_modules/
+dist/
+*.env
+*.log
+*.lock
+*.py[cod]
+__pycache__/
+.pytest_cache/
+.tmp/
+.DS_Store
+.idea/
+.vscode/
+*.iml
+/evaluation/*
+!/evaluation/.gitkeep
+*.txt
+**/screenshots/*
+
+*.md
+!README.md
+!PLAN.md
+!Readme.md
+!readme.md
+!ReadMe.md
+.venv/
+.venv-test/
+.venv-runner/
+.venv-service/
+
+# --- hygiene pass ---
+.env.bak*
+_*.tgz
+_commit_msg.txt
+_do_commit.ps1
+.venv-image/
+.venv-host/
+_to_delete/
+*.bak-*
+!REQUIREMENTS.md
+!SECURITY.md
+!CONTRIBUTING.md
+!docs/REFERENCE.md
+
+# --- model weights and scratch (never publish) ---
+image-backend/models/
+*.safetensors
+*.ckpt
+_rebuild.cmd
+_check.ps1
+_fix.ps1
+
+# --- generated images, scratch, and the *.txt gap ---
+image-backend/*.png
+image-backend/*.jpg
+_verify.ps1
+_tidy.ps1
+!requirements.txt
+!**/requirements.txt
+
+# Third-party sources cloned by the capability installers (ACE-Step is ~10 GB with weights).
+# Vendored, not submoduled: the installer pins a revision and nothing here is ours to commit.
+vendor/
+
+# Session scaffolding: the detached-push helper (the pre-push hook runs the whole suite,
+# which outlives a 30s remote subprocess, so the push is launched from a .cmd writing a log).
+_push.cmd
+_rebuild.cmd
+_rebuild.log
+_tests.cmd
+_tests.log
+_to_delete_ui_snap/
+_handover.cmd
+_handover.ps1
+_commit.ps1
+_commitmsg.txt
+tls/data/
+_tests1.cmd
+_tests1.log
+_install.cmd
+_install.log
+_trustcheck.py
+_ask.cmd
+_ask.log
+_q.py
+tls/conf.d/*.caddy
+_rebuild_tls.cmd
+_rebuild_tls.log
+_wr.cmd
+_wr.log
+names-service/.wrangler/
+.wrangler/
+names-service/node_modules/
+_verify.cmd
+_verify.log
+tls/conf.d/*.prev
+security/banned-addresses.txt
+security/*.tmp
+native/caddy.exe
+native/caddy.exe.part
+native/conf.d/*.caddy
+native/Caddyfile
+tls/config/
+_caddy.cmd
+_caddy.log
+_front.cmd
+_svc.cmd
+_svc.log
+# session scaffolding: every _*.cmd/_*.ps1/_*.py/_*.log at the root
+/_*.cmd
+/_*.ps1
+/_*.py
+/_*.log
+/_*.txt
+
+# 2026-09-11: every root-level _* path is scratch — run logs, one-off .cmd/.ps1 runners, commit
+# messages, probe output, request bodies. This file had been naming them ONE AT A TIME (_push.cmd,
+# _tests.log, _commitmsg.txt, ...), so the next one always slipped through and `git status` carried
+# a drift of untracked junk. One rule instead of a list.
+/_*
+# ...and the scratch folder the run-156 fix was driven from.
+/RUN_ME/
+
+# 11bq: native-mode state (memory db, recorded child pids) -- never code
+data/
+
+# 11bq: stray archives / patches at the root never become tracked (scratch is /_* above)
+/*.tgz
+/*.patch
+
+# 11ce.1: the host agent's working files (the bench writes its scratch under host-files/bench); six were tracked by accident
+host-control-agent/host-files/
+# 11ea: the host agent's address note (LAN addresses; the repo is public)
+.openfist-host-control.addr
+.openfist-host-control.addr.tmp
+security/host-keys.json
+security/host-keys.json.tmp
+# 11fj: the vault's names (values are in the OS store), .env copies, forged plugins, training data -- this PC's own
+security/secrets.json
+security/secrets.json.tmp
+security/env-backups/
+/plugins/
+/training/
+
+# --- release scrub (REQUIREMENTS 11eu): run output and a stray PowerShell capture, never tracked again ---
+/20000
+scripts/bench/results/
+# 11eu: test fixtures are part of the suite; *.txt above hid the W3.4 build captures from git (found by export --verify)
+!tests/fixtures/**/*.txt

@@ -1,0 +1,11 @@
+# Opt-in overlay: a publicly trusted certificate for OPENFIST_TLS_DOMAIN (REQUIREMENTS.md 11h,
+# "beyond"). Adds the ports ACME needs. It is a separate file, not a default, because it opens an
+# outbound path to Let's Encrypt and an inbound one on 80/443 -- both are decisions, not defaults.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.wsl2-gpu.yml -f docker-compose.public-tls.yml up -d
+#
+services:
+  openfist-tls:
+    ports:
+      - "80:80"
+      - "443:443"

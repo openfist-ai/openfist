@@ -1,0 +1,59 @@
+OpenFist
+Copyright (C) 2026 Aaron Reed
+
+Required Notice: Copyright (C) 2026 Aaron Reed (https://github.com/openfist-ai/openfist)
+Required Notice: OpenFist, created by Aaron Reed.
+
+OpenFist is a trademark of Aaron Reed.
+
+OpenFist is licensed under the PolyForm Noncommercial License 1.0.0 (the LICENSE file, also at
+https://polyformproject.org/licenses/noncommercial/1.0.0), together with the additional permission
+below. Anyone who gets a copy of any part of OpenFist must also get those license terms and the two
+"Required Notice:" lines above.
+
+OpenFist comes as is, without any warranty or condition, as the "No Liability" section of the
+LICENSE says.
+
+
+Additional permission for individuals
+-------------------------------------
+
+On top of the PolyForm Noncommercial License, Aaron Reed grants this permission:
+
+An individual person, using OpenFist for themselves and not for or on behalf of a company or other
+organization, may use OpenFist and make changes to it for any purpose, including work on their own
+projects that they sell or plan to sell, on computers they own or on cloud machines they rent for
+themselves.
+
+This permission does not allow anyone to sell, rent, sublicense or host OpenFist, or a modified
+version of it, or to offer access to it as a product or service. That needs a separate written
+license from Aaron Reed.
+
+
+Companies and other organizations
+---------------------------------
+
+Any other commercial use, including use by or for a company or other business, needs a separate
+license from Aaron Reed. Charitable, educational, public research, public safety or health,
+environmental protection and government organizations are covered by the PolyForm Noncommercial
+License as written.
+
+
+Names and marks
+---------------
+
+Neither the license nor the permission above grants any right to use the name "OpenFist", or its
+logos, as a trade name, trademark or service mark. A modified version must not be presented as the
+original OpenFist.
+
+
+Third-party components
+----------------------
+
+OpenFist runs alongside, and downloads at install time, third-party software and model weights
+(for example Ollama, Caddy, Conduit, Playwright, faster-whisper, Piper, Stable Diffusion XL Turbo
+and ACE-Step). Each is covered by its own license, which applies to it and not to OpenFist's own
+code. Nothing in this file changes those licenses.
+
+Piper is licensed under the GPL-3.0. It runs as its own program beside OpenFist's voice service, which
+asks it for speech over the container's loopback network; OpenFist's code does not include or link it.

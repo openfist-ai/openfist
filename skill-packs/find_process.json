@@ -1,0 +1,45 @@
+{
+  "name": "find_process",
+  "description": "Check whether a named program/process is running and show its PIDs and memory.",
+  "triggers": [
+    "\\bis\\s+(?!not\\b|it\\b|this\\b|that\\b)(?P<name>[A-Za-z0-9_.\\-]+)\\s+running\\b",
+    "\\b(?:find|show|check)\\s+(?:the\\s+)?process\\s+(?:named\\s+|called\\s+)?(?!not\\b|it\\b|this\\b|that\\b)(?P<name>[A-Za-z0-9_.\\-]+)\\b",
+    "\\b(?:is\\s+there\\s+a|any)\\s+(?!not\\b|it\\b|this\\b|that\\b)(?P<name>[A-Za-z0-9_.\\-]+)\\s+process\\b"
+  ],
+  "examples": [
+    "is chrome running",
+    "find process ollama",
+    "is there a docker process"
+  ],
+  "keywords": [
+    "process",
+    "running"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$p = Get-Process -Name '*{{name}}*' -ErrorAction SilentlyContinue",
+        "if ($p) { $p | ForEach-Object { '{0,-28} pid {1,-7} mem {2,8:N0} MB' -f $_.ProcessName, $_.Id, ($_.WorkingSet64/1MB) } } else { 'No process matching {{name}} is running.' }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "pgrep -il '{{name}}' || echo 'No process matching {{name}} is running.'"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "pgrep -a -i '{{name}}' || echo 'No process matching {{name}} is running.'"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Process check for `{{name}}`:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

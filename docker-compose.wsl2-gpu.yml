@@ -1,0 +1,29 @@
+services:
+  llm:
+    build:
+      context: ./llm
+      args:
+        BASE_IMAGE: nvidia/cuda:12.4.1-runtime-ubuntu22.04
+    devices:
+      - /dev/dxg
+    volumes:
+      - /usr/lib/wsl/lib:/usr/lib/wsl/lib:ro
+      - /usr/lib/wsl/drivers:/usr/lib/wsl/drivers:ro
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      OLLAMA_NUM_GPU: ${OPENFIST_GPU_MAX_LAYERS:-999}
+      LD_LIBRARY_PATH: /usr/lib/wsl/lib:/usr/local/nvidia/lib64
+
+  # Whisper on the card. Measured on the CPU path 2026-09-06: 4.6 s to transcribe 2 s of
+  # speech, which is why voice did not feel fluid. Piper (TTS) stays on the CPU -- it is
+  # already fast and this keeps the VRAM cost to Whisper alone.
+  openfist-voice:
+    devices:
+      - /dev/dxg
+    volumes:
+      - /usr/lib/wsl/lib:/usr/lib/wsl/lib:ro
+      - /usr/lib/wsl/drivers:/usr/lib/wsl/drivers:ro
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      WHISPER_DEVICE: ${OPENFIST_WHISPER_DEVICE:-cuda}
+      WHISPER_COMPUTE_TYPE: ${OPENFIST_WHISPER_COMPUTE_TYPE:-float16}

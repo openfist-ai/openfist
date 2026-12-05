@@ -1,0 +1,52 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+        <linearGradient id="backgroundGradient" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" style="stop-color:#0f172a;stop-opacity:1" />
+            <stop offset="100%" style="stop-color:#334155;stop-opacity:1" />
+        </linearGradient>
+        <radialGradient id="glowGradient" cx="50%" cy="50%" r="50%" fx="50%" fy="50%">
+            <stop offset="0%" style="stop-color:rgba(129, 140, 248, 0.8);stop-opacity:1" />
+            <stop offset="70%" style="stop-color:rgba(129, 140, 248, 0.3);stop-opacity:1" />
+            <stop offset="100%" style="stop-color:rgba(129, 140, 248, 0);stop-opacity:1" />
+        </radialGradient>
+    </defs>
+
+    <!-- Background -->
+    <rect width="1024" height="1024" fill="url(#backgroundGradient)"/>
+
+    <!-- Central Icon: Open Fist / Abstract Sloth Element -->
+    <g transform="translate(512, 512) scale(0.8)">
+        <!-- Base Fist/Hand Shape (Geometric & Open) -->
+        <path d="M -100 0 Q -50 -150, 0 -180 Q 50 -150, 100 0 L 100 50 Q 50 100, 0 120 Q -50 100, -100 50 Z" fill="#64748b" stroke="#94a3b8" stroke-width="5"/>
+        
+        <!-- Open Fingers/Geometric Extensions -->
+        <rect x="-70" y="-160" width="30" height="30" rx="10" fill="#94a3b8" transform="rotate(-15, -65, -165)"/>
+        <rect x="-40" y="-170" width="40" height="25" rx="8" fill="#94a3b8" transform="rotate(0, -20, -170)"/>
+        <rect x="-10" y="-180" width="60" height="20" rx="5" fill="#94a3b8" transform="rotate(20, 10, -180)"/>
+
+        <!-- Sloth Integration (Subtle Curve/Texture on the palm area) -->
+        <path d="M -40 -100 C -30 -110, 0 -115, 30 -105 Z" fill="#a7b1c5" opacity="0.7"/>
+
+        <!-- Glow/Highlight Effect -->
+        <circle cx="0" cy="-150" r="100" fill="url(#glowGradient)" opacity="0.4"/>
+    </g>
+
+    <!-- Text Elements -->
+    <text x="512" y="200" font-family="Arial, sans-serif" font-size="80" font-weight="900" fill="#ffffff" letter-spacing="4px" text-anchor="middle">
+        OPEN FIST
+    </text>
+    <text x="512" y="280" font-family="Arial, sans-serif" font-size="60" font-weight="300" fill="#94a3b8" letter-spacing="2px" text-anchor="middle">
+        AI
+    </text>
+
+    <!-- Tagline/Subtitle -->
+    <text x="512" y="780" font-family="Verdana, sans-serif" font-size="30" font-weight="200" fill="#cbd5e1" letter-spacing="1.5px" text-anchor="middle">
+        Intelligence. Insight. Integration.
+    </text>
+
+    <!-- Subtle Geometric Background Elements (Connecting the elements) -->
+    <path d="M 50 1020 L 512 950 L 1024 1020 Z" fill="none" stroke="#334155" stroke-width="1"/>
+    <circle cx="150" cy="150" r="30" fill="#1e293b" opacity="0.5"/>
+    <circle cx="900" cy="850" r="20" fill="#1e293b" opacity="0.5"/>
+
+</svg>

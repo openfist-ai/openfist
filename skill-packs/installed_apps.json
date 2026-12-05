@@ -1,0 +1,47 @@
+{
+  "name": "installed_apps",
+  "description": "List installed applications.",
+  "triggers": [
+    "\\b(?:what|which|list)\\s+(?:apps|applications|programs|software)\\s+(?:are|is)?\\s*installed\\b",
+    "\\binstalled\\s+(?:apps|applications|programs|software)\\b",
+    "\\blist\\s+(?:my\\s+)?(?:apps|applications|programs)\\b"
+  ],
+  "examples": [
+    "what apps are installed",
+    "installed programs",
+    "list my applications"
+  ],
+  "keywords": [
+    "installed",
+    "apps",
+    "programs",
+    "software"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$k = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'",
+        "Get-ItemProperty $k -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | Sort-Object DisplayName -Unique | Select-Object -First 80 | ForEach-Object { '{0}  {1}' -f $_.DisplayName, $_.DisplayVersion }"
+      ],
+      "timeout_seconds": 60
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "ls /Applications | sed 's/\\.app$//' | head -80"
+      ],
+      "timeout_seconds": 60
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "(command -v dpkg-query >/dev/null && dpkg-query -W -f='${binary:Package} ${Version}\\n' | head -80) || (command -v rpm >/dev/null && rpm -qa | head -80) || ls /usr/share/applications | head -80"
+      ],
+      "timeout_seconds": 60
+    }
+  },
+  "render": "Installed applications (first 80):\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

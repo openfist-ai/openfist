@@ -1,0 +1,46 @@
+{
+  "name": "recent_files",
+  "description": "List files modified in the last 24 hours under the user's home folder.",
+  "triggers": [
+    "\\b(?:recently|recent)\\s+(?:modified|changed|edited|created)\\s+files\\b",
+    "\\bfiles\\s+(?:i\\s+)?(?:changed|modified|edited|worked\\s+on)\\s+(?:today|recently|in\\s+the\\s+last\\s+day)\\b",
+    "\\bwhat\\s+files\\s+(?:did\\s+i|have\\s+i)\\s+(?:change|modify|edit|touch)\\b"
+  ],
+  "examples": [
+    "recently modified files",
+    "what files did I change today",
+    "files I worked on recently"
+  ],
+  "keywords": [
+    "recent",
+    "modified",
+    "files",
+    "today"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-ChildItem -Path $HOME -Recurse -File -Depth 4 -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt (Get-Date).AddHours(-24) -and $_.FullName -notmatch '\\\\(AppData|\\.cache|node_modules|\\.git)\\\\' } | Sort-Object LastWriteTime -Descending | Select-Object -First 20 | ForEach-Object { '{0:yyyy-MM-dd HH:mm}  {1}' -f $_.LastWriteTime, $_.FullName }"
+      ],
+      "timeout_seconds": 90
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "find \"$HOME\" -type f -mtime -1 -maxdepth 5 -not -path '*/Library/*' -not -path '*/.cache/*' -not -path '*/node_modules/*' -not -path '*/.git/*' 2>/dev/null | head -20"
+      ],
+      "timeout_seconds": 90
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "find \"$HOME\" -type f -mtime -1 -maxdepth 5 -not -path '*/.cache/*' -not -path '*/node_modules/*' -not -path '*/.git/*' 2>/dev/null | head -20"
+      ],
+      "timeout_seconds": 90
+    }
+  },
+  "render": "Files changed in the last 24 hours:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

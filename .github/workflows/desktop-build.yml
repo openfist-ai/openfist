@@ -1,0 +1,238 @@
+name: Build Open Fist Desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: "Mark the GitHub release as a prerelease"
+        required: false
+        default: false
+        type: boolean
+      draft:
+        description: "Create the GitHub release as a draft"
+        required: false
+        default: false
+        type: boolean
+  push:
+    paths:
+      - "openfist-desktop/**"
+      - ".github/workflows/desktop-build.yml"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.meta.outputs.should_release }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      release_name: ${{ steps.meta.outputs.release_name }}
+      release_commitish: ${{ steps.meta.outputs.release_commitish }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      draft: ${{ steps.meta.outputs.draft }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Validate desktop app version metadata
+        id: version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import pathlib
+          import sys
+
+          import tomllib
+
+
+          base = pathlib.Path("openfist-desktop")
+          package_version = json.loads((base / "package.json").read_text(encoding="utf-8"))["version"]
+          cargo_version = tomllib.loads((base / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+          tauri_version = json.loads((base / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))["version"]
+
+          versions = {
+              "package.json": package_version,
+              "src-tauri/Cargo.toml": cargo_version,
+              "src-tauri/tauri.conf.json": tauri_version,
+          }
+
+          if len(set(versions.values())) != 1:
+              print("Desktop app version mismatch detected:", file=sys.stderr)
+              for path, version in versions.items():
+                  print(f"  {path}: {version}", file=sys.stderr)
+              sys.exit(1)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"app_version={package_version}\n")
+
+          print(f"Using desktop app version {package_version}")
+          PY
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        env:
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+          INPUT_PRERELEASE: ${{ github.event.inputs.prerelease }}
+          INPUT_DRAFT: ${{ github.event.inputs.draft }}
+        run: |
+          should_release=false
+          prerelease=false
+          draft=false
+          release_tag="v${APP_VERSION}"
+
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            should_release=true
+            release_tag="${GITHUB_REF#refs/tags/}"
+            if [[ "${release_tag#v}" != "${APP_VERSION}" ]]; then
+              echo "Tag ${release_tag} does not match desktop app version ${APP_VERSION}" >&2
+              exit 1
+            fi
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            should_release=true
+            prerelease="${INPUT_PRERELEASE:-false}"
+            draft="${INPUT_DRAFT:-false}"
+          fi
+
+          release_name="Open Fist Desktop ${release_tag}"
+
+          {
+            echo "should_release=${should_release}"
+            echo "release_tag=${release_tag}"
+            echo "release_name=${release_name}"
+            echo "release_commitish=${GITHUB_SHA}"
+            echo "prerelease=${prerelease}"
+            echo "draft=${draft}"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    defaults:
+      run:
+        working-directory: openfist-desktop
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.release_commitish }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: openfist-desktop/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux system deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            file \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            libssl-dev \
+            librsvg2-dev \
+            patchelf \
+            rpm
+          if apt-cache show libayatana-appindicator3-dev >/dev/null 2>&1; then
+            sudo apt-get install -y libayatana-appindicator3-dev
+          else
+            sudo apt-get install -y libappindicator3-dev
+          fi
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Generate desktop icons
+        run: npm run generate:icons
+
+      - name: Build desktop app (unsigned)
+        run: npm run build
+        env:
+          # Optional signing vars - configure in repo/org secrets when ready:
+          # TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          OPENFIST_DESKTOP_UI_URL: http://localhost:8080
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: openfist-desktop-${{ matrix.os }}
+          path: |
+            openfist-desktop/src-tauri/target/release/bundle/**
+
+  release:
+    if: needs.prepare.outputs.should_release == 'true'
+    needs:
+      - prepare
+      - build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.release_commitish }}
+
+      - name: Create or verify release tag
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          RELEASE_COMMITISH: ${{ needs.prepare.outputs.release_commitish }}
+        run: |
+          git fetch --tags --force
+
+          if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            existing_sha="$(git rev-list -n 1 "${RELEASE_TAG}")"
+            if [[ "${existing_sha}" != "${RELEASE_COMMITISH}" ]]; then
+              echo "Tag ${RELEASE_TAG} already exists on ${existing_sha}, expected ${RELEASE_COMMITISH}" >&2
+              exit 1
+            fi
+
+            echo "Tag ${RELEASE_TAG} already exists on the correct commit; continuing."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${RELEASE_TAG}" "${RELEASE_COMMITISH}" -m "Open Fist Desktop ${RELEASE_TAG}"
+          git push origin "refs/tags/${RELEASE_TAG}"
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          path: dist
+
+      - name: Publish GitHub release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.release_tag }}
+          name: ${{ needs.prepare.outputs.release_name }}
+          target_commitish: ${{ needs.prepare.outputs.release_commitish }}
+          draft: ${{ needs.prepare.outputs.draft }}
+          prerelease: ${{ needs.prepare.outputs.prerelease }}
+          generate_release_notes: true
+          files: |
+            dist/**/*

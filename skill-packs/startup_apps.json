@@ -1,0 +1,45 @@
+{
+  "name": "startup_apps",
+  "description": "List programs that start automatically at login.",
+  "triggers": [
+    "\\bstartup\\s+(?:apps|applications|programs|items)\\b",
+    "\\bwhat\\s+(?:runs|starts|launches)\\s+(?:at|on)\\s+(?:startup|login|boot)\\b",
+    "\\b(?:auto[\\s-]*start|login\\s+items)\\b"
+  ],
+  "examples": [
+    "startup programs",
+    "what runs at startup",
+    "login items"
+  ],
+  "keywords": [
+    "startup",
+    "login",
+    "autostart"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-CimInstance Win32_StartupCommand | ForEach-Object { '{0,-30} {1}' -f $_.Name, $_.Command } | Select-Object -First 40"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "osascript -e 'tell application \"System Events\" to get the name of every login item' 2>/dev/null; ls ~/Library/LaunchAgents 2>/dev/null"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "ls ~/.config/autostart 2>/dev/null; systemctl --user list-unit-files --state=enabled 2>/dev/null | head -30"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Startup items:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

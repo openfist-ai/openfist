@@ -1,0 +1,8 @@
+# 11fh (REQUIREMENTS 11fj.13): the service uses THIS machine's own Ollama -- Apple's GPU through Metal on a Mac, an AMD
+# or Intel card on Windows -- instead of the container's (CPU-only there). start-stack adds this file when a native
+# Ollama answers and OPENFIST_LLM_RUNTIME is auto or native; it sets OPENFIST_LLM_API to the native one and keeps the
+# container's as the fallback (moved to OPENFIST_CONTAINER_OLLAMA_PORT, so the two never fight over 11434).
+services:
+  openfist:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

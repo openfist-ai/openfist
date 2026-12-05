@@ -1,0 +1,47 @@
+{
+  "name": "wifi_networks",
+  "description": "List the Wi-Fi networks in range and the one this machine is connected to.",
+  "triggers": [
+    "\\b(?:what|which|list|show)\\s+(?:wi-?fi|wireless)\\s+(?:networks?|ssids?)\\b",
+    "\\bwi-?fi\\s+(?:networks?|ssids?|in\\s+range|nearby|available)\\b",
+    "\\b(?:what|which)\\s+(?:wi-?fi|wireless\\s+network)\\s+(?:am\\s+i|is\\s+this\\s+(?:pc|machine|computer))\\s+(?:connected\\s+to|on)\\b"
+  ],
+  "examples": [
+    "what wifi networks are available",
+    "list wifi networks",
+    "which wifi am I connected to"
+  ],
+  "keywords": [
+    "wifi",
+    "wireless",
+    "ssid",
+    "network"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "netsh wlan show interfaces | Select-String -Pattern '^\\s+(SSID|Signal|State)\\s*:' | ForEach-Object { $_.Line.Trim() }",
+        "''; 'In range:'; netsh wlan show networks mode=bssid | Select-String -Pattern '^SSID \\d+|Signal' | ForEach-Object { $_.Line.Trim() }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport -I 2>/dev/null | grep -E ' SSID|agrCtlRSSI' | sed 's/^ *//'; networksetup -listpreferredwirelessnetworks en0 2>/dev/null | head -15"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "nmcli -t -f ACTIVE,SSID,SIGNAL dev wifi 2>/dev/null | sort -t: -k1,1r -k3,3nr | head -20 || iwlist scan 2>/dev/null | grep ESSID"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Wi-Fi:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

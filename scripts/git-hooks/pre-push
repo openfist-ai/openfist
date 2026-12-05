@@ -1,0 +1,23 @@
+#!/bin/sh
+# pre-push hook -- runs the test suite before allowing git push. Installed by `python scripts/release/sync.py --install`
+# (core.hooksPath=scripts/git-hooks), or by copying it to .git/hooks/pre-push. The suite includes the release gate
+# (tests/test_release_gate.py, 11fk): a commit the clean repo's export would refuse is stopped here, before it is pushed.
+# Mirrors the CI command: python -B -m pytest tests/ -x --tb=short -q
+# If any test fails the push is blocked.
+# P4-E5 (REQUIREMENTS 11ej): OPENFIST_PREPUSH=1 lets tests/conftest.py end the run at once when this exact working
+# tree already passed the full suite in this clone (same python, within 24 h). OPENFIST_GREEN_TREES=off forces a run.
+
+echo "=== pre-push: running test suite ==="
+OPENFIST_PREPUSH=1 python -B -m pytest tests/ -x --tb=short -q
+status=$?
+if [ $status -ne 0 ]; then
+    echo ""
+    echo "!!! Tests failed — push blocked. Fix failing tests and retry. !!!"
+    echo "    To skip this check once:  git push --no-verify"
+    exit 1
+fi
+echo "=== pre-push: all tests passed ==="
+if [ -f scripts/release/sync.py ] && [ "$(git config --get core.hooksPath)" = "scripts/git-hooks" ]; then
+    echo "    Once the push lands, the release sync publishes it to the clean repo (python scripts/release/sync.py --status)."
+fi
+exit 0

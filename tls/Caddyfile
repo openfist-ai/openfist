@@ -1,0 +1,45 @@
+# OpenFist TLS front (REQUIREMENTS.md 11h).
+#
+# Terminates https for every name this machine answers to and proxies to the service --
+# pages, API and WebSockets alike. The certificate comes from Caddy's own local CA
+# ("tls internal"): no outbound connection, no account, no domain. The installer writes the
+# site list to .env as OPENFIST_TLS_SITES (localhost, each LAN address, the hostname) and
+# trusts the CA on the machine; phones fetch it from /trust.
+#
+# Env substitution happens before parsing, so a comma-separated OPENFIST_TLS_SITES becomes
+# a list of site addresses sharing this one block.
+{
+	admin off
+	auto_https disable_redirects
+	# Do not phone home. The public issuer is only reachable through the opt-in block below.
+	skip_install_trust
+	# Browsers send no SNI for an IP-address URL, and behind Docker's NAT the connection arrives on
+	# the container's own address, so Caddy cannot pick the IP certificate by itself (2026-09-06:
+	# "tlsv1 alert internal error" on https://192.168.1.10:8443). The installer sets this to the
+	# primary LAN address -- the one a phone actually types.
+	default_sni {$OPENFIST_TLS_DEFAULT_SNI:localhost}
+}
+
+{$OPENFIST_TLS_SITES:https://localhost:8443} {
+	tls internal
+
+	# The CA certificate, for devices that need to trust it (the app's /trust page links here).
+	handle /openfist-root-ca.crt {
+		root * /data/caddy/pki/authorities/local
+		rewrite * /root.crt
+		header Content-Type "application/x-x509-ca-cert"
+		header Content-Disposition "attachment; filename=\"openfist-root-ca.crt\""
+		file_server
+	}
+
+	handle {
+		reverse_proxy openfist:8080
+	}
+}
+
+# A PUBLICLY trusted certificate (REQUIREMENTS.md 11k). When a domain and registrar API key are
+# configured, the installer writes conf.d/public.caddy -- a site block for that name that obtains
+# a Let's Encrypt certificate through the DNS challenge (no port opened; the name resolves to the
+# LAN address). No file, no block: the glob matching nothing is fine with Caddy. The block is the
+# only place this stack ever talks to the registrar or to Let's Encrypt.
+import /etc/caddy/conf.d/*.caddy

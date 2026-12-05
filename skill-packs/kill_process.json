@@ -1,0 +1,44 @@
+{
+  "name": "kill_process",
+  "description": "Force-stop every process with a given name (asks first).",
+  "triggers": [
+    "\\bkill\\s+(?:the\\s+)?(?:process\\s+)?(?P<name>[A-Za-z0-9_.\\-]+)\\s*(?:process)?\\s*$",
+    "\\b(?:stop|end|terminate)\\s+(?:the\\s+)?process\\s+(?P<name>[A-Za-z0-9_.\\-]+)"
+  ],
+  "examples": [
+    "kill notepad",
+    "terminate process chrome",
+    "kill the process ollama"
+  ],
+  "keywords": [
+    "kill",
+    "stop",
+    "terminate",
+    "process"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$p = Get-Process -Name '{{name}}' -ErrorAction SilentlyContinue; if ($p) { $p | Stop-Process -Force; 'Stopped {0} process(es) named {{name}}.' -f @($p).Count } else { 'No process named {{name}} is running.' }"
+      ]
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "pkill -x '{{name}}' && echo 'Stopped {{name}}.' || echo 'No process named {{name}} is running.'"
+      ]
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "pkill -x '{{name}}' && echo 'Stopped {{name}}.' || echo 'No process named {{name}} is running.'"
+      ]
+    }
+  },
+  "render": "{{stdout}}",
+  "read_only": false,
+  "destructive": true,
+  "confirm": true,
+  "confirm_prompt": "Force-stop every process named '{{name}}'? Unsaved work in it will be lost."
+}

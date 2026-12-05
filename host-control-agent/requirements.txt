@@ -1,0 +1,9 @@
+fastapi==0.116.1
+uvicorn==0.35.0
+pydantic==2.11.7
+pyautogui==0.9.54
+httpx==0.28.1
+playwright==1.52.0
+uiautomation>=2.0.20
+zeroconf==0.148.0
+pypdf>=4.0

@@ -1,0 +1,682 @@
+#!/usr/bin/env python3
+"""
+OpenFist benchmark runner — objective, repeatable, programmatic.
+
+Runs every task in tasks.json against the live stack N times and records, per run:
+  success (postcondition checked by code, never by an LLM), wall time, steps, tool calls,
+  LLM calls / prompt tokens / completion tokens (from /api/runs/{id}/usage), timeouts.
+
+Usage (run ON the host PC, with the stack up and the host-control agent running):
+  python scripts/bench/run_bench.py                      # all tasks, 3 repeats
+  python scripts/bench/run_bench.py --repeats 5 --only desktop.notepad_type files.*
+  python scripts/bench/run_bench.py --label "after-json-mode"
+
+Outputs: scripts/bench/results/<timestamp>-<label>.json and .md (a table you can paste anywhere).
+Compare two result files:  python scripts/bench/run_bench.py --compare A.json B.json
+
+Environment:
+  OPENFIST_URL              default http://127.0.0.1:8080
+  OPENFIST_HOST_CONTROL_URL default http://127.0.0.1:8091
+  OPENFIST_HOST_CONTROL_API_KEY
+  OPENFIST_HOST_FILE_ROOT   the host agent's file root (bench files go under <root>/bench)
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import shutil
+import socket
+import statistics
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import urllib.error
+import urllib.request
+
+
+class _Resp:
+    def __init__(self, status: int, data: bytes):
+        self.status_code = status
+        self._data = data
+
+    def json(self) -> Any:
+        return json.loads(self._data.decode("utf-8") or "null")
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}: {self._data[:300]!r}")
+
+
+class _TimeoutException(Exception):
+    pass
+
+
+_TOKEN_CACHE: Dict[str, str] = {}
+
+
+def _local_api_token() -> str:
+    if "token" in _TOKEN_CACHE:
+        return _TOKEN_CACHE["token"]
+    token = os.getenv("OPENFIST_LOCAL_API_TOKEN", "").strip()
+    if not token:
+        env_file = Path(__file__).resolve().parents[2] / ".env"
+        try:
+            for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("OPENFIST_LOCAL_API_TOKEN="):
+                    token = line.split("=", 1)[1].strip().strip('"').strip("'")
+                    break
+        except OSError:
+            token = ""
+    _TOKEN_CACHE["token"] = token
+    return token
+
+
+class _http:
+    """Tiny stdlib stand-in for the two httpx calls this script needs — keeps the bench dependency-free
+    so it runs on whatever Python the box has (the repo venv is 3.9, where httpx 0.28 fails)."""
+    TimeoutException = _TimeoutException
+
+    @staticmethod
+    def _do(method: str, url: str, payload: Optional[Dict[str, Any]] = None, headers: Optional[Dict[str, str]] = None, timeout: float = 30.0) -> _Resp:
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        # The service authenticates local API calls (X-Auth-Token = OPENFIST_LOCAL_API_TOKEN). Every
+        # task failed 401 on 2026-09-10 because the bench predated that; read it from the env or .env.
+        auth = {"X-Auth-Token": _local_api_token()} if _local_api_token() else {}
+        req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json", **auth, **(headers or {})})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return _Resp(r.status, r.read())
+        except urllib.error.HTTPError as exc:
+            return _Resp(exc.code, exc.read() or b"")
+        except (TimeoutError, socket.timeout) as exc:
+            raise _TimeoutException(str(exc)) from exc
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+                raise _TimeoutException(str(exc)) from exc
+            raise
+
+    @classmethod
+    def get(cls, url: str, timeout: float = 30.0) -> _Resp:
+        return cls._do("GET", url, None, None, timeout)
+
+    @classmethod
+    def post(cls, url: str, json: Optional[Dict[str, Any]] = None, headers: Optional[Dict[str, str]] = None, timeout: float = 30.0) -> _Resp:  # noqa: A002
+        return cls._do("POST", url, json, headers, timeout)
+
+
+httpx = _http  # the rest of the file keeps its httpx-style calls
+
+HERE = Path(__file__).resolve().parent
+OPENFIST_URL = os.getenv("OPENFIST_URL", "http://127.0.0.1:8080").rstrip("/")
+HOST_URL = os.getenv("OPENFIST_HOST_CONTROL_URL", "http://127.0.0.1:8091").rstrip("/")
+HOST_KEY = os.getenv("OPENFIST_HOST_CONTROL_API_KEY", "")
+if not HOST_KEY:                       # W1 (S4): the agent's report needs its key; read it where the bench reads the token
+    try:
+        for _line in (Path(__file__).resolve().parents[2] / ".env").read_text(encoding="utf-8", errors="replace").splitlines():
+            if _line.startswith("OPENFIST_HOST_CONTROL_API_KEY="):
+                HOST_KEY = _line.split("=", 1)[1].strip().strip('"').strip("'")
+                break
+    except OSError:
+        pass
+# The host-control agent defaults its file root to <repo>/host-control-agent/host-files (see start-host-control.ps1)
+HOST_ROOT = Path(os.getenv("OPENFIST_HOST_FILE_ROOT") or (HERE.parents[1] / "host-control-agent" / "host-files")).resolve()
+BENCH_DIR = HOST_ROOT / "bench"
+
+
+# ----------------------------------------------------------------------------- host helpers
+def host_tool(tool: str, args: Optional[Dict[str, Any]] = None, timeout: float = 30.0) -> Dict[str, Any]:
+    headers = {"x-openfist-api-key": HOST_KEY} if HOST_KEY else {}
+    r = httpx.post(f"{HOST_URL}/control", json={"tool": tool, "args": args or {}}, headers=headers, timeout=timeout)
+    r.raise_for_status()
+    return r.json()
+
+
+def process_running(name: str) -> bool:
+    try:
+        res = host_tool("process_list", {"filter": name}).get("result") or {}
+    except Exception:
+        return False
+    procs = res.get("processes") if isinstance(res, dict) else None
+    if not isinstance(procs, list):
+        return False
+    name_l = name.lower()
+    return any(name_l in str(p.get("name") or p.get("process_name") or "").lower() for p in procs if isinstance(p, dict))
+
+
+def close_app(name: str, before: Optional[Dict[int, str]] = None) -> List[str]:
+    """11ce.2: close only instances of *name* that did not exist in *before* (the suite's opening snapshot).
+    The bench never closes a program it did not start -- his open Notepad is not the bench's to close."""
+    if before is None:
+        return []
+    return kill_new_processes(before, only=(name.lower().removesuffix(".exe"),))
+
+
+# ----------------------------------------------------------------------------- desktop hygiene
+# The 2 Sept run left Notepad tabs, Paint and Calculator windows behind and typed into an open Notepad++
+# document. Two rules now: (1) never start desktop tasks while an editor with a user document is open
+# (unless --allow-open-editors), (2) every process the agent starts during a task is killed afterwards,
+# by PID diff, so nothing survives a run. Runs on the PC itself (tasklist/taskkill), no host agent needed.
+BENCH_APPS = ("notepad", "mspaint", "calculatorapp", "calc", "wordpad", "write", "mspaint")
+# Only editors the bench's own app names could be confused with (the host guard protects everything else,
+# so VS Code / Word being open is fine).
+EDITOR_APPS = ("notepad", "notepad++", "wordpad", "write", "notepad2")
+
+
+def _tasklist() -> Dict[int, str]:
+    """pid -> image name (lower, no .exe). Windows only; {} elsewhere."""
+    if os.name != "nt":
+        return {}
+    try:
+        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=15).stdout
+    except Exception:  # noqa: BLE001
+        return {}
+    rows: Dict[int, str] = {}
+    for line in out.splitlines():
+        parts = [x.strip().strip('"') for x in line.split('","')]
+        if len(parts) >= 2 and parts[1].isdigit():
+            rows[int(parts[1])] = parts[0].lower().removesuffix(".exe")
+    return rows
+
+
+def _window_titles(process_names: "tuple[str, ...]") -> List[str]:
+    """Titles of visible windows owned by the given processes (via PowerShell; Windows only)."""
+    if os.name != "nt":
+        return []
+    names = ",".join(f"'{n}'" for n in process_names)
+    ps = (f"Get-Process | Where-Object {{ $_.MainWindowTitle -and (@({names}) -contains $_.ProcessName.ToLower()) }} "
+          "| ForEach-Object { $_.ProcessName + ' | ' + $_.MainWindowTitle }")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=20).stdout
+    except Exception:  # noqa: BLE001
+        return []
+    return [l.strip() for l in out.splitlines() if l.strip()]
+
+
+def kill_new_processes(before: Dict[int, str], only: "tuple[str, ...]" = BENCH_APPS) -> List[str]:
+    """Force-kill processes in *only* that did not exist in *before*. Returns what was killed."""
+    killed: List[str] = []
+    if os.name != "nt":
+        return killed
+    for pid, name in _tasklist().items():
+        if pid in before or name not in only:
+            continue
+        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, text=True, timeout=10)
+        killed.append(f"{name}:{pid}")
+    return killed
+
+
+def editors_with_documents() -> List[str]:
+    """Windows of editors that look like they hold a user document (not the empty 'Untitled - Notepad')."""
+    hits = []
+    for row in _window_titles(EDITOR_APPS):
+        title = row.split(" | ", 1)[-1].strip().lower()
+        if title.startswith("untitled") and "notepad" in row.lower() and "*" not in title:
+            continue
+        hits.append(row)
+    return hits
+
+
+def typing_guard_active() -> bool:
+    """True when the host agent reports the typing guard on (capability_status.typing_guard != 'off')."""
+    try:
+        # W1 (S4): the agent's full /health report needs its key
+        data = httpx.get(f"{HOST_URL}/health", headers={"X-Openfist-Api-Key": HOST_KEY} if HOST_KEY else {}, timeout=5).json()
+    except Exception:  # noqa: BLE001
+        return False
+    mode = str(((data or {}).get("capability_status") or {}).get("typing_guard") or "").strip().lower()
+    return bool(mode) and mode != "off"
+
+
+def desktop_session_is_interactive() -> bool:
+    """A locked / disconnected session cannot receive synthetic input; the foreground window read tells us."""
+    try:
+        res = host_tool("active_window_read", {"capture_text": False}).get("result") or {}
+    except Exception:  # noqa: BLE001
+        return True   # host agent unreachable is reported elsewhere; don't add a second confusing warning
+    payload = res.get("result") if isinstance(res.get("result"), dict) else res
+    window = payload.get("window") if isinstance(payload.get("window"), dict) else payload
+    return bool(str(window.get("title") or "").strip()) or bool(int(window.get("window_handle") or 0))
+
+
+def active_window_text() -> str:
+    try:
+        res = host_tool("active_window_read", {"capture_text": True, "restore_clipboard": True}).get("result") or {}
+        return str(res.get("text") or "")
+    except Exception:
+        return ""
+
+
+REPO_ROOT = HERE.parents[1]
+
+
+def sub(value: str, bench_dir: Path) -> str:
+    return value.replace("{bench_dir}", str(bench_dir)).replace("{repo}", str(REPO_ROOT))
+
+
+# ----------------------------------------------------------------------------- checks
+def run_check(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) -> "tuple[bool, str]":
+    t = check["type"]
+    if t == "process_running":
+        ok = process_running(check["name"])
+        return ok, f"process {check['name']} running={ok}"
+    if t == "process_not_running":
+        ok = not process_running(check["name"])
+        return ok, f"process {check['name']} absent={ok}"
+    if t == "active_window_text_contains":
+        # focus the app the task is about first: after the run returns, the foreground window is often the
+        # console the bench runs in, not the app (baseline #2/#3 read the wrong window)
+        if check.get("process"):
+            try:
+                host_tool("window_focus", {"process": check["process"]})
+                time.sleep(0.3)
+            except Exception:  # noqa: BLE001
+                pass
+        txt = active_window_text()
+        ok = check["text"] in txt
+        return ok, f"active window text contains {check['text']!r}={ok} (read {len(txt)} chars)"
+    if t == "trace_contains_tool":
+        # "the editor tests must open a NEW tab" — assert it in the trace, not by hoping
+        wanted = str(check["tool"])
+        tools = [str(x.get("tool") or "") for x in (response.get("trace") or []) if isinstance(x, dict)]
+        ok = wanted in tools
+        return ok, f"trace contains {wanted}={ok} (tools: {', '.join(tools[:12]) or 'none'})"
+    if t == "document_untouched":
+        # a scratch file the task opened in an editor beforehand must still hold exactly its original text
+        path = Path(sub(check["path"], bench_dir))
+        try:
+            actual = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            return False, f"{path} unreadable: {exc}"
+        ok = actual == check["text"]
+        return ok, f"{path.name} unchanged={ok}" + ("" if ok else f" (now {actual[:60]!r})")
+    if t == "file_exists":
+        p = Path(sub(check["path"], bench_dir))
+        return p.exists(), f"{p} exists={p.exists()}"
+    if t == "file_missing":
+        p = Path(sub(check["path"], bench_dir))
+        return not p.exists(), f"{p} missing={not p.exists()}"
+    if t == "file_contains":
+        p = Path(sub(check["path"], bench_dir))
+        if not p.exists():
+            return False, f"{p} missing"
+        ok = check["text"] in p.read_text(encoding="utf-8", errors="replace")
+        return ok, f"{p.name} contains {check['text']!r}={ok}"
+    if t == "final_response_contains":
+        fr = str(response.get("final_response") or "")
+        ok = check["text"].lower() in fr.lower()
+        return ok, f"final_response contains {check['text']!r}={ok}"
+    if t == "final_response_min_length":
+        fr = str(response.get("final_response") or "").strip()
+        return len(fr) >= int(check["chars"]), f"final_response length={len(fr)}"
+    if t == "skill_used":
+        # §11af/§11ag: the run went through a skill-pack workflow (regex or semantic lane), and the
+        # answer was its own evidence -- no model verdict rewrote it.
+        wanted = str(check["name"])
+        wfs = [str((x.get("workflow") or {}).get("workflow") or "") for x in (response.get("trace") or [])
+               if isinstance(x, dict) and x.get("action") == "host_fast_path" and isinstance(x.get("workflow"), dict)]
+        used = f"skill.{wanted}" in wfs
+        asked = [x for x in (response.get("trace") or []) if isinstance(x, dict)
+                 and x.get("action") in ("waiting_for_confirmation", "confirmation_declined", "confirmation_timeout")
+                 and str(x.get("skill") or "") == wanted]
+        source = str((response.get("verifier") or {}).get("source") or "")
+        if check.get("evidence", True):
+            ok = used and source == "skill_evidence"
+        else:
+            # a confirm skill that was declined never ran: it ASKED, and that is the assertion
+            ok = used or bool(asked)
+        return ok, f"skill {wanted} used={used} asked={bool(asked)} verifier_source={source or 'none'}"
+    if t == "final_response_matches":
+        fr = str(response.get("final_response") or "")
+        ok = re.search(check["pattern"], fr, re.IGNORECASE | re.DOTALL) is not None
+        return ok, f"final_response matches /{check['pattern']}/={ok}"
+    if t == "python_script_output_contains":
+        p = Path(sub(check["path"], bench_dir))
+        if not p.exists():
+            return False, f"{p} missing"
+        try:
+            out = subprocess.run([sys.executable, str(p)], capture_output=True, text=True, timeout=20).stdout
+        except Exception as exc:  # noqa: BLE001
+            return False, f"script failed: {exc}"
+        ok = check["text"] in " ".join(out.split())
+        return ok, f"script output contains expected={ok}"
+    return False, f"unknown check type {t}"
+
+
+def _bench_owned(p: Path, bench_dir: Path) -> bool:
+    """A path the harness may create or remove: under this task's bench folder or the repo's evaluation folder."""
+    try:
+        r = p.resolve()
+        return r == bench_dir.resolve() or bench_dir.resolve() in r.parents or (REPO_ROOT / "evaluation").resolve() in r.parents
+    except OSError:
+        return False
+
+
+def run_pre(step: Dict[str, Any], bench_dir: Path) -> None:
+    if step["type"] == "write_file":
+        p = Path(sub(step["path"], bench_dir))
+        if not _bench_owned(p, bench_dir):
+            raise SystemExit(f"refusing pre.write_file outside the bench folder: {p}")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(step["text"], encoding="utf-8")
+    elif step["type"] == "ensure_missing":
+        p = Path(sub(step["path"], bench_dir))
+        if not _bench_owned(p, bench_dir):
+            raise SystemExit(f"refusing pre.ensure_missing outside the bench folder: {p}")
+        if p.is_file():
+            p.unlink()
+    elif step["type"] == "open_in_editor":
+        # Put a document in the editor BEFORE the agent runs, so the task proves the agent opens a new tab
+        # instead of typing into it (Win11 Notepad reuses the running process).
+        target = sub(step["path"], bench_dir)
+        try:
+            host_tool("app_launch", {"app_id": step.get("app_id", "notepad"), "args": [target]})
+            time.sleep(2.0)
+        except Exception as exc:  # noqa: BLE001
+            print(f"    (pre: could not open {target} in {step.get('app_id')}: {exc})", flush=True)
+
+
+# ----------------------------------------------------------------------------- agent call
+def fetch_recent_error() -> str:
+    """The service records unhandled exceptions with tracebacks at /api/errors/recent."""
+    try:
+        r = httpx.get(f"{OPENFIST_URL}/api/errors/recent?limit=1", timeout=10)
+        rows = (r.json() or {}).get("errors") or []
+        if rows:
+            e = rows[0]
+            return f"{e.get('type')}: {e.get('error')}\n" + "\n".join(e.get("traceback") or [])
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+CONFIRMS_ANSWERED: List[Dict[str, Any]] = []
+
+
+def _auto_answer_confirms(stop: "threading.Event", answer: str) -> None:
+    """§11ag: a skill that changes the machine asks first through the pending-input relay. The bench
+    is unattended, so it answers every confirm question with `answer` (default: abort) -- the run
+    must end honestly ("Not done: ...") instead of hanging on a door nobody is at."""
+    seen: set = set()
+    while not stop.is_set():
+        try:
+            r = httpx.get(f"{OPENFIST_URL}/api/agent/pending-input", timeout=5)
+            for item in (r.json() or {}).get("pending") or []:
+                if item.get("kind") != "confirm" or item.get("state") != "waiting":
+                    continue
+                key = (str(item.get("run_id")), str(item.get("asked_at")))
+                if key in seen:
+                    continue
+                seen.add(key)
+                httpx.post(f"{OPENFIST_URL}/api/agent/pending-input", json={"run_id": str(item.get("run_id")), "action": answer}, timeout=5)
+                CONFIRMS_ANSWERED.append({"run_id": item.get("run_id"), "skill": item.get("skill"), "answer": answer, "prompt": item.get("prompt")})
+                print(f"    (confirm door: answered {answer!r} to {item.get('skill')})", flush=True)
+        except Exception:  # noqa: BLE001
+            pass
+        stop.wait(1.0)
+
+
+def run_agent(goal: str, timeout: float, confirm_answer: str = "abort") -> "tuple[Dict[str, Any], float, bool]":
+    """One task never kills the suite: a crash or a timeout is recorded as a failed row and the run
+    continues, with the service-side traceback attached so it can be diagnosed from the results file."""
+    t0 = time.perf_counter()
+    stop = threading.Event()
+    watcher = threading.Thread(target=_auto_answer_confirms, args=(stop, confirm_answer), daemon=True)
+    watcher.start()
+    try:
+        r = httpx.post(f"{OPENFIST_URL}/api/agent", json={"goal": goal}, timeout=timeout)
+        r.raise_for_status()
+        return r.json(), time.perf_counter() - t0, False
+    except httpx.TimeoutException:
+        return {"final_response": "", "trace": [], "status": "timeout"}, time.perf_counter() - t0, True
+    except Exception as exc:  # noqa: BLE001 - including HTTP 5xx
+        detail = str(exc)[:400]
+        server_tb = fetch_recent_error()
+        print(f"    !! agent call failed: {detail}", flush=True)
+        if server_tb:
+            for line in server_tb.splitlines()[-8:]:
+                print(f"       {line}", flush=True)
+        return ({"final_response": f"agent call failed: {detail}", "trace": [], "status": "error",
+                 "server_error": server_tb or detail}, time.perf_counter() - t0, False)
+    finally:
+        stop.set()
+
+
+def fetch_usage(run_id: Any) -> Dict[str, Any]:
+    """Totals plus the per-phase breakdown, so a surprising llm-call count says WHICH phase spent it
+    (planner / agent_step / verdict / verifier / synthesis) instead of just how many."""
+    try:
+        r = httpx.get(f"{OPENFIST_URL}/api/runs/{run_id}/usage", timeout=10)
+        if r.status_code == 200:
+            body = r.json()
+            runs = body.get("runs") or []
+            row = runs[0] if runs else body
+            totals = dict(row.get("totals") or body.get("totals") or {})
+            per_phase = row.get("per_phase") or body.get("per_phase") or {}
+            totals["per_phase"] = {k: int((v or {}).get("calls", 0) or 0) for k, v in per_phase.items()}
+            return totals
+    except Exception:
+        pass
+    return {}
+
+
+def count_tool_calls(trace: List[Dict[str, Any]]) -> int:
+    return sum(1 for t in trace if isinstance(t, dict) and t.get("action") in {"run_tool", "run_command", "run_tools_parallel", "operator", "host_fast_path"})
+
+
+# ----------------------------------------------------------------------------- main loop
+def _trim_trace(trace: List[Dict[str, Any]], limit: int = 60) -> List[Dict[str, Any]]:
+    """Enough of the trace to debug a failure from the results file (no screenshots, no full tool payloads)."""
+    keep = ("step", "action", "tool", "args", "warning", "detail", "reason", "escalation", "failure_class", "workflow", "from", "to")
+    out = []
+    for t in trace[:limit]:
+        if not isinstance(t, dict):
+            continue
+        row = {k: (str(v)[:240] if not isinstance(v, (int, float, bool)) else v) for k, v in t.items() if k in keep}
+        tr = t.get("tool_result")
+        if isinstance(tr, dict):
+            row["ok"] = bool(tr.get("ok", False))
+            err = tr.get("error") or (tr.get("result") or {}).get("error") if isinstance(tr.get("result"), dict) else tr.get("error")
+            if err:
+                row["error"] = str(err)[:240]
+        out.append(row)
+    return out
+
+
+def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, label: str, keep_processes: bool = False) -> Dict[str, Any]:
+    results: List[Dict[str, Any]] = []
+    suite_before = _tasklist()      # 11ce.2: whatever was running when the suite began is the owner's, never the bench's
+    for task in tasks:
+        for rep in range(1, repeats + 1):
+            bench_dir = BENCH_DIR / task["id"].replace(".", "_") / f"r{rep}"
+            if bench_dir.exists() and _bench_owned(bench_dir, bench_dir):     # 11ce.4: every task starts from an empty folder of its own
+                shutil.rmtree(bench_dir, ignore_errors=True)
+            bench_dir.mkdir(parents=True, exist_ok=True)
+            for app in (task.get("setup") or {}).get("close_apps", []):
+                close_app(app, suite_before)
+            for pre in task.get("pre", []):
+                run_pre(pre, bench_dir)
+            goal = sub(task["goal"], bench_dir)
+            print(f"[{task['id']} #{rep}] {goal[:80]}", flush=True)
+            procs_before = _tasklist()
+            response, wall, timed_out = run_agent(goal, agent_timeout, confirm_answer=str(task.get("confirm_answer") or "abort"))
+            time.sleep(1.0)  # let the desktop settle before checking
+            checks = [run_check(c, bench_dir, response) for c in task.get("checks", [])]
+            passed = all(ok for ok, _ in checks) and not timed_out
+            trace = response.get("trace") or []
+            tool_calls = count_tool_calls(trace)
+            usage = fetch_usage(response.get("run_id"))
+            if task.get("expect_max_tool_calls") is not None and tool_calls > task["expect_max_tool_calls"]:
+                passed = False
+                checks.append((False, f"tool calls {tool_calls} > expected max {task['expect_max_tool_calls']}"))
+            if task.get("expect_max_llm_calls") is not None and usage.get("calls", 0) > task["expect_max_llm_calls"]:
+                passed = False
+                checks.append((False, f"llm calls {usage.get('calls')} > expected max {task['expect_max_llm_calls']}"))
+            if task.get("expect_max_wall_s") is not None and wall > float(task["expect_max_wall_s"]):
+                # a skill answer that takes 30 s is the planner path wearing a skill's name
+                passed = False
+                checks.append((False, f"wall {wall:.1f}s > expected max {task['expect_max_wall_s']}s"))
+            row = {
+                "task": task["id"], "class": task["class"], "rep": rep, "passed": passed, "timed_out": timed_out,
+                "wall_s": round(wall, 1), "steps": len(trace), "tool_calls": tool_calls,
+                "llm_calls": usage.get("calls"), "llm_phases": usage.get("per_phase") or {}, "prompt_tokens": usage.get("prompt_tokens"),
+                "completion_tokens": usage.get("completion_tokens"), "llm_ms": usage.get("llm_ms"),
+                "status": response.get("status"), "run_id": response.get("run_id"),
+                "checks": [{"ok": ok, "detail": d} for ok, d in checks],
+                "final_response": str(response.get("final_response") or "")[:600],
+                "verifier": {k: (response.get("verifier") or {}).get(k) for k in ("accepted", "source", "votes", "critique")} if isinstance(response.get("verifier"), dict) else None,
+                "server_error": response.get("server_error"),
+                "trace": _trim_trace(trace),
+            }
+            _phases = ",".join(f"{k}:{v}" for k, v in sorted((usage.get("per_phase") or {}).items()) if v)
+            print(f"    -> {'PASS' if passed else 'FAIL'} {wall:.0f}s steps={len(trace)} tools={tool_calls} "
+                  f"llm={usage.get('calls')}{f' [{_phases}]' if _phases else ''} "
+                  f"tok={usage.get('prompt_tokens')}+{usage.get('completion_tokens')}", flush=True)
+            if not passed:
+                for ok, d in checks:
+                    if not ok:
+                        print(f"       check failed: {d[:160]}", flush=True)
+            for app in (task.get("teardown") or {}).get("close_apps", []):
+                close_app(app, suite_before)
+            if not keep_processes:
+                killed = kill_new_processes(procs_before)
+                row["killed_after"] = killed
+                if killed:
+                    print(f"       cleaned up: {', '.join(killed)}", flush=True)
+            results.append(row)
+    return {"label": label, "timestamp": datetime.now(timezone.utc).isoformat(), "openfist_url": OPENFIST_URL, "repeats": repeats, "results": results}
+
+
+def summarize(report: Dict[str, Any]) -> str:
+    rows = report["results"]
+    by_task: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rows:
+        by_task.setdefault(r["task"], []).append(r)
+    lines = [f"# OpenFist bench — {report['label']} ({report['timestamp'][:19]}Z), {report['repeats']} repeats", "",
+             "| task | class | pass | median wall s | p95 wall s | median steps | median llm calls | median tokens (p+c) | timeouts |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    tot_pass = tot = 0
+    for task, rs in by_task.items():
+        n = len(rs); p = sum(1 for r in rs if r["passed"]); tot += n; tot_pass += p
+        walls = sorted(r["wall_s"] for r in rs)
+        p95 = walls[min(len(walls) - 1, int(round(0.95 * (len(walls) - 1))))]
+        med = lambda k: statistics.median([r[k] for r in rs if isinstance(r.get(k), (int, float))] or [0])
+        lines.append(f"| {task} | {rs[0]['class']} | {p}/{n} | {statistics.median(walls):.0f} | {p95:.0f} | {med('steps'):.0f} | {med('llm_calls'):.0f} | {med('prompt_tokens'):.0f}+{med('completion_tokens'):.0f} | {sum(1 for r in rs if r['timed_out'])} |")
+    lines += ["", f"**Overall: {tot_pass}/{tot} passed ({100.0 * tot_pass / max(1, tot):.0f}%)**",
+              f"Total prompt tokens: {sum(r.get('prompt_tokens') or 0 for r in rows)}, completion: {sum(r.get('completion_tokens') or 0 for r in rows)}, wall: {sum(r['wall_s'] for r in rows):.0f}s"]
+    return "\n".join(lines)
+
+
+def compare(a_path: str, b_path: str) -> str:
+    for p in (a_path, b_path):
+        if not Path(p).is_file():
+            return f"compare: no such results file: {p}\n(available: {', '.join(sorted(x.name for x in (HERE / 'results').glob('*.json')))})"
+    a = json.loads(Path(a_path).read_text(encoding="utf-8")); b = json.loads(Path(b_path).read_text(encoding="utf-8"))
+    def agg(rep):
+        out = {}
+        for r in rep["results"]:
+            d = out.setdefault(r["task"], {"n": 0, "pass": 0, "wall": [], "tok": []})
+            d["n"] += 1; d["pass"] += int(r["passed"]); d["wall"].append(r["wall_s"]); d["tok"].append((r.get("prompt_tokens") or 0) + (r.get("completion_tokens") or 0))
+        return out
+    A, B = agg(a), agg(b)
+    lines = [f"| task | {a['label']} pass | {b['label']} pass | wall A→B (median s) | tokens A→B (median) |", "|---|---|---|---|---|"]
+    for t in sorted(set(A) | set(B)):
+        x, y = A.get(t), B.get(t)
+        f = lambda d, k: (f"{statistics.median(d[k]):.0f}" if d and d[k] else "-")
+        lines.append(f"| {t} | {x['pass']}/{x['n'] if x else 0} | {y['pass']}/{y['n'] if y else 0} | {f(x,'wall')}→{f(y,'wall')} | {f(x,'tok')}→{f(y,'tok')} |")
+    return "\n".join(lines)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tasks", default=str(HERE / "tasks.json"))
+    ap.add_argument("--repeats", type=int, default=3)
+    ap.add_argument("--only", nargs="*", default=None, help="task id globs, e.g. desktop.* files.create_with_content")
+    ap.add_argument("--skip", nargs="*", default=None, help="task id globs to leave out (11ce: the nightly hands-off run skips tasks that open apps or touch the clipboard)")
+    ap.add_argument("--label", default="run")
+    ap.add_argument("--agent-timeout", type=float, default=600.0)
+    ap.add_argument("--compare", nargs=2, metavar=("A.json", "B.json"))
+    ap.add_argument("--allow-open-editors", action="store_true", help="run desktop tasks even if an editor with a user document is open")
+    ap.add_argument("--keep-processes", action="store_true", help="do not kill the apps the agent launched after each task")
+    args = ap.parse_args()
+
+    if args.compare:
+        print(compare(*args.compare))
+        return
+
+    spec = json.loads(Path(args.tasks).read_text(encoding="utf-8"))
+    tasks = spec["tasks"]
+    if args.only:
+        tasks = [t for t in tasks if any(fnmatch.fnmatch(t["id"], g) for g in args.only)]
+    if args.skip:
+        tasks = [t for t in tasks if not any(fnmatch.fnmatch(t["id"], g) for g in args.skip)]
+    if not tasks:
+        print("no tasks selected"); return
+
+    # A task whose checks the harness cannot evaluate scores as "unknown check type" — a silent free
+    # fail that looks like an agent defect. Generated suites make that easy to hit, so validate first.
+    from task_gen import TEMPLATES_BY_NAME, validate_task   # 11ce.2: no suite runs without the harmless rules
+    if validate_task is not None:
+        rejected = []
+        for t in tasks:
+            problems = validate_task(t, TEMPLATES_BY_NAME.get(str(t.get("template") or "")))
+            if problems:
+                rejected.append((t.get("id"), problems))
+        if rejected:
+            print(f"Refusing to run: {len(rejected)} task(s) are not scoreable as written.")
+            for task_id, problems in rejected[:10]:
+                print(f"   {task_id}: {'; '.join(problems)}")
+            sys.exit(4)
+
+    # sanity: stack reachable?
+    try:
+        httpx.get(f"{OPENFIST_URL}/health", timeout=5).raise_for_status()
+    except Exception as exc:  # noqa: BLE001
+        print(f"OpenFist not reachable at {OPENFIST_URL}: {exc}"); sys.exit(2)
+    try:
+        httpx.get(f"{HOST_URL}/health", timeout=5).raise_for_status()
+    except Exception as exc:  # noqa: BLE001
+        print(f"WARNING: host-control agent not reachable at {HOST_URL}: {exc} (desktop checks will fail)")
+
+    if any(t.get("class") == "desktop_control" for t in tasks) and not args.allow_open_editors:
+        open_docs = editors_with_documents()
+        if open_docs:
+            # The host agent's typing guard is the real protection: keystrokes only reach a window this run
+            # opened or explicitly targeted. When it is live, an open editor is a note, not a blocker — the
+            # bench must stay hands-off. Only refuse when that protection is NOT active.
+            if typing_guard_active():
+                print("Note: these editor windows are open; the host typing guard will keep the agent out of them:")
+                for row in open_docs:
+                    print(f"   {row}")
+            else:
+                print("Refusing to run desktop tasks: editor windows hold documents AND the host typing guard is not "
+                      "active (OPENFIST_HOST_TYPING_GUARD), so keystrokes could reach them. Close them, start the host "
+                      "agent with the guard on, or pass --allow-open-editors:")
+                for row in open_docs:
+                    print(f"   {row}")
+                sys.exit(3)
+
+    if not desktop_session_is_interactive():
+        print("WARNING: no interactive desktop session detected (locked workstation, screensaver, or a disconnected "
+              "RDP session). Windows refuses synthetic input there, so desktop tasks will fail. Unlock the machine "
+              "and re-run; the terminal itself does not need to be visible.")
+
+    report = run_suite(tasks, args.repeats, args.agent_timeout, args.label, keep_processes=args.keep_processes)
+    out_dir = HERE / "results"; out_dir.mkdir(exist_ok=True)
+    stem = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{args.label}"
+    (out_dir / f"{stem}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    md = summarize(report)
+    (out_dir / f"{stem}.md").write_text(md, encoding="utf-8")
+    print("\n" + md)
+    print(f"\nSaved {out_dir / (stem + '.json')}")
+
+
+if __name__ == "__main__":
+    main()

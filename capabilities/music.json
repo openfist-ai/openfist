@@ -1,0 +1,68 @@
+{
+  "name": "music",
+  "description": "Text to music on ACE-Step 1.5 (MIT). Measured on this RTX 3090: ~18.5s per 20s track.",
+  "weights": {
+    "source": "hf",
+    "repo": "ace-step/ACE-Step-1.5",
+    "note": "MEASURED on this machine 2026-09-05: the install is 23.41 GB on disk. acestep-download fetches ~9.6 GB of core models, and the FIRST GENERATION lazily pulls another ~8.4 GB of LM shards on top \u2014 'Download complete!' from the downloader is not 'ready to generate'.",
+    "approx_bytes": 23410000000,
+    "figures_source": "measured on the target RTX 3090 on 2026-09-05, not copied from upstream docs. Earlier values (4.7 GB, then ~10 GB) were both estimates and both understated it."
+  },
+  "runtime": {
+    "accelerator": "cuda",
+    "venv": ".venv-music",
+    "packages": [
+      "uv",
+      "torch (cu128 on Windows)",
+      "acestep"
+    ],
+    "note": "ships its own REST server (acestep-api), the same integration shape as imaged.py",
+    "python": ">=3.11,<3.13",
+    "python_note": "ACE-Step 1.5 requires Python 3.11-3.12. This box runs 3.9.6 from pyenv-win, so the installer must provision an interpreter before it can create .venv-music. Discovered 2026-09-05 before writing any code."
+  },
+  "service": {
+    "entrypoint": "vendor/ACE-Step-1.5/.venv/Scripts/acestep-api.exe",
+    "port": 8001,
+    "health_path": "/health",
+    "unload_path": "",
+    "env_var": "OPENFIST_MUSIC_API_URL",
+    "installed": true,
+    "port_note": "acestep's own api_server default. Was guessed as 7870 before checking.",
+    "unload_style": "process",
+    "process_match": "acestep",
+    "unload_note": "ACE-Step's api_server has NO unload endpoint \u2014 its routes are /release_task, /query_result, /create_random_sample, /format_input, /v1/models, /v1/audio and /health, checked against the source before writing any code. So the honest unload is stopping the process, and the cold start is a full process start plus a ~10 GB model load, which is why cold_start_seconds must be MEASURED here, not guessed.",
+    "installer": "scripts/start-music-backend.ps1",
+    "entrypoint_note": "ACE-Step ships its own REST server, so there is no musicd.py and there should not be one \u2014 writing a wrapper to re-expose a server that already exists would be architecture for its own sake. The earlier 'music-backend/musicd.py' was a guess made before checking upstream."
+  },
+  "vram": {
+    "load_mb": 14400,
+    "cold_start_seconds": 120.0,
+    "evictable": true,
+    "pinned": false,
+    "measured": "VRAM 18,716 MB used with ACE-Step warm, minus ~1,993 MB of resident qwen3:1.7b and ~2,300 MB of desktop = ~14,400 MB for ACE-Step. Cold start is process start plus model load; first generation including the lazy LM download took minutes, ~120s once the weights are on disk. Generation itself: 36.95s for 2 x 20s tracks (18.47s each), 8 steps.",
+    "coexistence_note": "14,400 + gemma4's 10,100 = 24,500 MB, which does NOT fit on a 24,576 MB card alongside a desktop. Music and the reasoning model cannot both be resident here \u2014 which is precisely the arbitration the VRAM broker exists to perform."
+  },
+  "api": {
+    "shape": "acestep",
+    "tools_exposed": [
+      "music_generate"
+    ],
+    "goal_hints": [
+      "song",
+      "music",
+      "melody",
+      "tune",
+      "soundtrack",
+      "jingle",
+      "instrumental",
+      "chord",
+      "chords",
+      "riff",
+      "beat",
+      "track",
+      "compose",
+      "audio"
+    ],
+    "contract": "async: POST /release_task -> poll POST /query_result {task_id_list:[id]} until status != 0 -> the result's `file` is a /v1/audio?path=... URL. status 0 = queued/running, 1 = done."
+  }
+}

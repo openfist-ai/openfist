@@ -1,0 +1,17 @@
+# 11fh (REQUIREMENTS 11fj.13): AMD cards on Linux, through ROCm. start-stack adds this file when /dev/kfd exists and no
+# NVIDIA runtime does. The llm image is built on ROCm's own base so Ollama's installer puts in its ROCm libraries, and
+# the container gets the two devices ROCm needs. Needs the amdgpu driver on the host (ROCm's own install guide).
+services:
+  llm:
+    build:
+      context: ./llm
+      args:
+        BASE_IMAGE: rocm/dev-ubuntu-22.04:6.1
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - video
+    environment:
+      OLLAMA_NUM_GPU: ${OPENFIST_GPU_MAX_LAYERS:-999}
+      HSA_OVERRIDE_GFX_VERSION: ${HSA_OVERRIDE_GFX_VERSION:-}

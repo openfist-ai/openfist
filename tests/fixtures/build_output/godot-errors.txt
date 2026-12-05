@@ -1,0 +1,5 @@
+Godot Engine v4.3.stable.official - https://godotengine.org
+SCRIPT ERROR: Invalid access to property or key 'mount' on a base object of type 'Nil'.
+          at: _process (res://scripts/rider.gd:42)
+WARNING: The parameter "delta" is never used in the function "_ready()".
+     at: _ready (res://scripts/horse.gd:7)

@@ -1,0 +1,44 @@
+{
+  "name": "hostname",
+  "description": "Report this computer's name.",
+  "triggers": [
+    "\\b(?:what(?:'s|\\s+is)\\s+)?(?:this|my|the)\\s+(?:computer|machine|pc)(?:'s)?\\s+name\\b",
+    "\\bhostname\\b",
+    "\\bwhat\\s+is\\s+(?:this|my)\\s+(?:computer|machine|pc)\\s+called\\b"
+  ],
+  "examples": [
+    "what is this computer's name",
+    "hostname",
+    "what is my machine called"
+  ],
+  "keywords": [
+    "hostname",
+    "computer name"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "hostname"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "hostname"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "hostname"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "This computer is named `{{stdout}}`.",
+  "read_only": true,
+  "confirm": false
+}

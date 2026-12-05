@@ -1,0 +1,47 @@
+{
+  "name": "image",
+  "description": "Local image generation on SDXL-Turbo, ~3s for a 1024x1024 image on an RTX 3090.",
+  "weights": {
+    "source": "hf",
+    "repo": "stabilityai/sdxl-turbo",
+    "files": [
+      "sd_xl_turbo_1.0_fp16.safetensors"
+    ],
+    "bytes": 6938081905,
+    "min_bytes": 6000000000
+  },
+  "runtime": {
+    "accelerator": "cuda",
+    "venv": ".venv-image",
+    "packages": [
+      "diffusers",
+      "transformers",
+      "accelerate",
+      "safetensors",
+      "sentencepiece",
+      "fastapi",
+      "uvicorn",
+      "pillow"
+    ],
+    "note": "torch must be the CUDA wheel; a plain `pip install torch` is CPU-only and SDXL on CPU is minutes per image."
+  },
+  "service": {
+    "entrypoint": "image-backend/imaged.py",
+    "port": 7860,
+    "health_path": "/health",
+    "unload_path": "/unload",
+    "unload_style": "endpoint"
+  },
+  "vram": {
+    "load_mb": 7000,
+    "cold_start_seconds": 9.0,
+    "evictable": true,
+    "pinned": false
+  },
+  "api": {
+    "shape": "a1111",
+    "tools_exposed": [
+      "image_generate"
+    ]
+  }
+}

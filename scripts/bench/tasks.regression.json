@@ -1,0 +1,4 @@
+{
+  "_doc": "Generated tasks that once found a real defect. They stay here until they pass. Written by scripts/bench/task_gen.py --freeze; merged by hand so a new permanent test gets one look.",
+  "tasks": []
+}

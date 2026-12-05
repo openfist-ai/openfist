@@ -1,0 +1,41 @@
+{
+  "name": "selftest_confirm",
+  "description": "The bench's own confirm-door canary: writes one small file under the repo's evaluation folder, and only after the owner says yes. Exists so the unattended self-test can prove a confirm-gated skill is refused without a door -- with nothing real at stake (11ce.2).",
+  "triggers": [
+    "\\bwrite\\s+the\\s+confirm\\s+canary(?:\\s+file)?\\b"
+  ],
+  "examples": [
+    "write the confirm canary file",
+    "write the confirm canary"
+  ],
+  "keywords": [
+    "confirm",
+    "canary",
+    "selftest"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$p = Join-Path (Get-Location) 'evaluation\\selftest-canary.txt'; Set-Content -Path $p -Value 'canary'; 'Canary written.'"
+      ]
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "printf canary > \"$(pwd)/evaluation/selftest-canary.txt\"; echo 'Canary written.'"
+      ]
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "printf canary > \"$(pwd)/evaluation/selftest-canary.txt\"; echo 'Canary written.'"
+      ]
+    }
+  },
+  "render": "{{stdout}}",
+  "read_only": false,
+  "destructive": false,
+  "confirm": true,
+  "confirm_prompt": "Write the self-test canary file under the OpenFist evaluation folder?"
+}

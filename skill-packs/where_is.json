@@ -1,0 +1,46 @@
+{
+  "name": "where_is",
+  "description": "Find the path of an installed command or program.",
+  "triggers": [
+    "\\bwhere\\s+is\\s+(?P<name>[A-Za-z0-9_.\\-]+)\\s+(?:installed|located)\\b",
+    "\\b(?:path\\s+(?:to|of)|location\\s+of)\\s+(?:the\\s+)?(?P<name>[A-Za-z0-9_.\\-]+)\\s*(?:executable|binary|command|program)?\\b",
+    "\\bwhich\\s+(?P<name>[A-Za-z0-9_.\\-]+)\\s+(?:is\\s+)?(?:being\\s+)?used\\b"
+  ],
+  "examples": [
+    "where is python installed",
+    "path to the git executable",
+    "which node is being used"
+  ],
+  "keywords": [
+    "where",
+    "path",
+    "installed",
+    "which"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$c = Get-Command '{{name}}' -ErrorAction SilentlyContinue; if ($c) { $c | ForEach-Object { $_.Source } } else { '{{name}} was not found on PATH.' }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "command -v '{{name}}' || echo '{{name}} was not found on PATH.'"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "command -v '{{name}}' || echo '{{name}} was not found on PATH.'"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "`{{name}}` resolves to:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

@@ -1,0 +1,32 @@
+{
+  "name": "speech",
+  "description": "Speech to text (faster-whisper) and text to speech (Piper), with voice activity detection.",
+  "weights": {
+    "source": "auto",
+    "note": "faster-whisper and Piper fetch their own models on first use into the voice_data volume"
+  },
+  "runtime": {
+    "accelerator": "any",
+    "note": "container: openfist-voice. Whisper runs on CUDA when docker-compose.wsl2-gpu.yml is in play (WHISPER_DEVICE=cuda, float16); Piper stays on the CPU because it is already fast and it keeps the VRAM cost to Whisper alone. Falls back to cpu/int8 LOUDLY -- /health reports whisper.fell_back -- never silently."
+  },
+  "service": {
+    "port": 8095,
+    "health_path": "/health",
+    "unload_path": ""
+  },
+  "vram": {
+    "load_mb": 900,
+    "cold_start_seconds": 2.0,
+    "evictable": false,
+    "pinned": false,
+    "why": "MEASURED 2026-09-06 on the RTX 3090: nvidia-smi 21,313 -> 22,194 MB used with Whisper small/float16 loaded on CUDA, same LLM and music state = ~880 MB, rounded to 900. Cold load 1.9 s. Transcription of 2 s of speech: 4.6 s on cpu/int8 -> 0.22 s on cuda, a 21x gain, which is the difference between voice that feels fluid and voice that does not.",
+    "why_not_evictable": "faster-whisper holds the model for the life of the container and has no unload; stopping the voice container would also stop TTS. Small enough to keep resident."
+  },
+  "api": {
+    "shape": "custom",
+    "tools_exposed": [
+      "speech_to_text",
+      "text_to_speech"
+    ]
+  }
+}

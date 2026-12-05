@@ -1,0 +1,47 @@
+{
+  "name": "service_status",
+  "description": "Report whether a named system service is running.",
+  "triggers": [
+    "\\bis\\s+(?:the\\s+)?(?P<name>[A-Za-z0-9_.\\-]{2,40})\\s+service\\s+(?:running|up|started|stopped|alive)\\b",
+    "\\b(?:status\\s+of|check)\\s+(?:the\\s+)?(?P<name>[A-Za-z0-9_.\\-]{2,40})\\s+service\\b",
+    "\\bservice\\s+status\\s+(?:of|for)\\s+(?P<name>[A-Za-z0-9_.\\-]{2,40})\\b"
+  ],
+  "examples": [
+    "is the spooler service running",
+    "status of the docker service",
+    "service status of sshd"
+  ],
+  "keywords": [
+    "service",
+    "running",
+    "status",
+    "daemon"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$s = Get-Service -Name '*{{name}}*' -ErrorAction SilentlyContinue | Select-Object -First 5",
+        "if (-not $s) { 'No service matching {{name}}' } else { $s | ForEach-Object { '{0} ({1}): {2} [{3}]' -f $_.Name, $_.DisplayName, $_.Status, $_.StartType } }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "launchctl list 2>/dev/null | grep -i '{{name}}' | head -5 || echo 'no launchd job matching {{name}}'"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "systemctl status '{{name}}' --no-pager -l 2>/dev/null | head -5 || service '{{name}}' status 2>/dev/null | head -5 || echo 'no service matching {{name}}'"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Service `{{name}}`:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

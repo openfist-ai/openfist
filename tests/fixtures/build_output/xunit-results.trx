@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="883920e5-d315-4f2f-ae60-c754d6993c9b" name="dev@DEVBOX 2026-11-28 22:38:32" runUser="DEVBOX\dev" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-28T22:38:32.9641105-08:00" queuing="2026-11-28T22:38:32.9641107-08:00" start="2026-11-28T22:38:30.5221002-08:00" finish="2026-11-28T22:38:32.9700418-08:00" />
+  <TestSettings name="default" id="3d356e0e-1a98-4c70-a08f-e339049af389">
+    <Deployment runDeploymentRoot="dev_DEVBOX_2026-11-28_22_38_32" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="9497a379-4178-448a-860f-174992c37e49" testId="c1afbc01-605b-9f73-8723-10a7dba2b956" testName="RiderTests.MountsTheHorse" computerName="DEVBOX" duration="00:00:00.0022398" startTime="2026-11-28T22:38:32.8637208-08:00" endTime="2026-11-28T22:38:32.8637371-08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="9497a379-4178-448a-860f-174992c37e49" />
+    <UnitTestResult executionId="3b8c2d42-922f-4db4-9bf4-30eca95e23c8" testId="90b431f9-c13c-3779-dc99-e88434ed82da" testName="RiderTests.Gallops" computerName="DEVBOX" duration="00:00:00.0010000" startTime="2026-11-28T22:38:32.8665919-08:00" endTime="2026-11-28T22:38:32.8665919-08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="3b8c2d42-922f-4db4-9bf4-30eca95e23c8">
+      <Output>
+        <StdOut>not yet</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="7ab5c0a3-ecab-4eed-b072-8896ef9ba7c0" testId="02d1d981-e20d-c502-f3bd-7bd2950b6e73" testName="RiderTests.SaddleIsHorse" computerName="DEVBOX" duration="00:00:00.0012202" startTime="2026-11-28T22:38:32.8784812-08:00" endTime="2026-11-28T22:38:32.8784816-08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="7ab5c0a3-ecab-4eed-b072-8896ef9ba7c0">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure&#xD;
+          ↓ (pos 0)&#xD;
+Expected: Horse&#xD;
+Actual:   Pony&#xD;
+          ↑ (pos 0)</Message>
+          <StackTrace>   at RiderTests.SaddleIsHorse() in C:\dev\rider\t\UnitTest1.cs:line 4&#xD;
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="RiderTests.MountsTheHorse" storage="d:\openfist\evaluation\xfer\w3\capture\t\bin\debug\net8.0\t.dll" id="c1afbc01-605b-9f73-8723-10a7dba2b956">
+      <Execution id="9497a379-4178-448a-860f-174992c37e49" />
+      <TestMethod codeBase="C:\dev\rider\t\bin\Debug\net8.0\t.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="RiderTests" name="MountsTheHorse" />
+    </UnitTest>
+    <UnitTest name="RiderTests.Gallops" storage="d:\openfist\evaluation\xfer\w3\capture\t\bin\debug\net8.0\t.dll" id="90b431f9-c13c-3779-dc99-e88434ed82da">
+      <Execution id="3b8c2d42-922f-4db4-9bf4-30eca95e23c8" />
+      <TestMethod codeBase="C:\dev\rider\t\bin\Debug\net8.0\t.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="RiderTests" name="Gallops" />
+    </UnitTest>
+    <UnitTest name="RiderTests.SaddleIsHorse" storage="d:\openfist\evaluation\xfer\w3\capture\t\bin\debug\net8.0\t.dll" id="02d1d981-e20d-c502-f3bd-7bd2950b6e73">
+      <Execution id="7ab5c0a3-ecab-4eed-b072-8896ef9ba7c0" />
+      <TestMethod codeBase="C:\dev\rider\t\bin\Debug\net8.0\t.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="RiderTests" name="SaddleIsHorse" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="c1afbc01-605b-9f73-8723-10a7dba2b956" executionId="9497a379-4178-448a-860f-174992c37e49" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="90b431f9-c13c-3779-dc99-e88434ed82da" executionId="3b8c2d42-922f-4db4-9bf4-30eca95e23c8" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="02d1d981-e20d-c502-f3bd-7bd2950b6e73" executionId="7ab5c0a3-ecab-4eed-b072-8896ef9ba7c0" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="3" executed="2" passed="1" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.4.5+1caef2f33e (64-bit .NET 8.0.0)&#xD;
+[xUnit.net 00:00:00.90]   Discovering: t&#xD;
+[xUnit.net 00:00:00.92]   Discovered:  t&#xD;
+[xUnit.net 00:00:00.92]   Starting:    t&#xD;
+[xUnit.net 00:00:00.96]       not yet&#xD;
+[xUnit.net 00:00:00.97]       Assert.Equal() Failure&#xD;
+[xUnit.net 00:00:00.97]                 ↓ (pos 0)&#xD;
+[xUnit.net 00:00:00.97]       Expected: Horse&#xD;
+[xUnit.net 00:00:00.97]       Actual:   Pony&#xD;
+[xUnit.net 00:00:00.97]                 ↑ (pos 0)&#xD;
+[xUnit.net 00:00:00.97]       Stack Trace:&#xD;
+[xUnit.net 00:00:00.97]         C:\dev\rider\t\UnitTest1.cs(4,0): at RiderTests.SaddleIsHorse()&#xD;
+[xUnit.net 00:00:00.97]            at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)&#xD;
+[xUnit.net 00:00:00.97]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)&#xD;
+[xUnit.net 00:00:00.97]   Finished:    t&#xD;
+Test 'RiderTests.Gallops' was skipped in the test run.&#xD;
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="DEVBOX" outcome="Warning" timestamp="2026-11-28T22:38:32.8666116-08:00">
+        <Text>[xUnit.net 00:00:00.96]     RiderTests.Gallops [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="DEVBOX" outcome="Error" timestamp="2026-11-28T22:38:32.8772571-08:00">
+        <Text>[xUnit.net 00:00:00.97]     RiderTests.SaddleIsHorse [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

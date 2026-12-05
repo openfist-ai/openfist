@@ -1,0 +1,554 @@
+[
+  {
+    "id": "find-picture-of-me-local-and-web",
+    "goal": "Find a picture of me from local files and the web, then report the best matches.",
+    "expected": {
+      "goal_type": "information_lookup",
+      "source_scope": "both",
+      "intent_aligned": true,
+      "preflight_blocked": false,
+      "contract": {
+        "goal_type": "information_lookup",
+        "source_scope": "both",
+        "required_outputs_contains": [
+          "source evidence"
+        ],
+        "success_test_contains": "source evidence"
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight",
+        "entity_grounding"
+      ]
+    }
+  },
+  {
+    "id": "open-notepad-write-sql-cte",
+    "goal": "Open Notepad and type a SQL CTE example for me.",
+    "benchmark": {
+      "family": "host_manipulation",
+      "requires_fast_path": true,
+      "control_plane_budget_ms": 75
+    },
+    "expected": {
+      "goal_type": "desktop_control",
+      "source_scope": "not_applicable",
+      "intent_aligned": true,
+      "fast_path_workflow": "desktop.open_and_type",
+      "contract": {
+        "goal_type": "desktop_control",
+        "required_outputs_contains": [
+          "desktop action"
+        ],
+        "success_test_contains": "desktop action"
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight",
+        "fast_path_workflow"
+      ]
+    }
+  },
+  {
+    "id": "ensure-notepad-exe-not-open",
+    "goal": "notepad.exe is not open",
+    "benchmark": {
+      "family": "host_manipulation",
+      "requires_fast_path": true,
+      "control_plane_budget_ms": 75
+    },
+    "expected": {
+      "goal_type": "desktop_control",
+      "source_scope": "not_applicable",
+      "intent_aligned": true,
+      "fast_path_workflow": "desktop.ensure_app_closed",
+      "contract": {
+        "goal_type": "desktop_control",
+        "required_outputs_contains": [
+          "not running/open"
+        ],
+        "success_test_contains": "not running/open"
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight",
+        "fast_path_workflow"
+      ]
+    }
+  },
+  {
+    "id": "open-site-search-report",
+    "goal": "Open amazon.com, search for wireless headphones, and report what you find.",
+    "benchmark": {
+      "family": "host_manipulation",
+      "requires_fast_path": true,
+      "control_plane_budget_ms": 75
+    },
+    "expected": {
+      "goal_type": "desktop_control",
+      "source_scope": "not_applicable",
+      "intent_aligned": true,
+      "fast_path_workflow": "browser.search_and_extract",
+      "contract": {
+        "goal_type": "desktop_control",
+        "source_scope": "not_applicable",
+        "required_outputs_contains": [
+          "desktop action"
+        ],
+        "success_test_contains": "desktop action"
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight",
+        "entity_grounding",
+        "fast_path_workflow"
+      ]
+    }
+  },
+  {
+    "id": "create-artifact-in-workspace",
+    "goal": "Create a markdown checklist file in /workspace named launch-plan.md.",
+    "expected": {
+      "goal_type": "artifact_generation",
+      "source_scope": "not_applicable",
+      "intent_aligned": true,
+      "contract": {
+        "goal_type": "artifact_generation",
+        "required_outputs_contains": [
+          "/workspace"
+        ],
+        "success_test_contains": "/workspace"
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight"
+      ]
+    }
+  },
+  {
+    "id": "show-picture-of-cat-artifact",
+    "goal": "Show me a picture of a cat.",
+    "expected": {
+      "goal_type": "information_lookup",
+      "source_scope": "both",
+      "intent_aligned": true,
+      "fast_path_workflow": "browser.search_and_extract",
+      "contract": {
+        "goal_type": "information_lookup",
+        "source_scope": "both",
+        "required_outputs_contains": [
+          "source evidence"
+        ],
+        "success_test_contains": "source evidence"
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight",
+        "fast_path_workflow"
+      ]
+    }
+  },
+  {
+    "id": "host-file-crud-fast-path",
+    "goal": "Create a local file named host-fast-path.txt, update it, read it back, and delete it on my computer.",
+    "benchmark": {
+      "family": "host_manipulation",
+      "requires_fast_path": true,
+      "control_plane_budget_ms": 75
+    },
+    "expected": {
+      "goal_type": "artifact_generation",
+      "source_scope": "not_applicable",
+      "intent_aligned": true,
+      "fast_path_workflow": "filesystem.create_update_read_delete",
+      "contract": {
+        "goal_type": "artifact_generation",
+        "required_outputs_contains": [
+          "host-local artifact"
+        ],
+        "success_test_contains": "host-local artifact"
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight",
+        "fast_path_workflow"
+      ]
+    }
+  },
+  {
+    "id": "open-calculator-fast-path",
+    "goal": "Open Calculator",
+    "benchmark": {
+      "family": "host_manipulation",
+      "requires_fast_path": true,
+      "control_plane_budget_ms": 75
+    },
+    "expected": {
+      "goal_type": "desktop_control",
+      "source_scope": "not_applicable",
+      "intent_aligned": true,
+      "fast_path_workflow": "desktop.launch_and_verify",
+      "contract": {
+        "goal_type": "desktop_control",
+        "required_outputs_contains": [
+          "desktop action"
+        ],
+        "success_test_contains": "desktop action"
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight",
+        "fast_path_workflow"
+      ]
+    }
+  },
+  {
+    "id": "correction-supersession-open-notepad-only",
+    "prior_goal": "Open Notepad and type a SQL CTE example for me.",
+    "goal": "Actually just open Notepad only.",
+    "grounding": {
+      "world_state": {
+        "active_window": {
+          "title": "Desktop",
+          "process": "explorer"
+        },
+        "discovered_targets": [
+          {
+            "type": "exe",
+            "label": "Notepad",
+            "launch_value": "notepad.exe",
+            "process": "notepad",
+            "confidence": 0.92,
+            "evidence_source": "path_executable"
+          },
+          {
+            "type": "shortcut",
+            "label": "Notepad Desktop Shortcut",
+            "launch_value": "C:/Users/example/Desktop/Notepad.lnk",
+            "path": "C:/Users/example/Desktop/Notepad.lnk",
+            "target_path": "C:/Windows/System32/notepad.exe",
+            "process": "notepad",
+            "confidence": 0.95,
+            "evidence_source": "shortcut_index"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "goal_type": "desktop_control",
+      "source_scope": "not_applicable",
+      "intent_aligned": true,
+      "turn_classification_label": "correction",
+      "supersedes_previous_goal": true,
+      "current_goal_matches_revision_chain": true,
+      "generic_operator_plan_present": true,
+      "generic_operator_sequence_contains": [
+        "resolve_target",
+        "launch_target",
+        "wait_for_surface",
+        "focus_surface",
+        "confirm_postcondition"
+      ],
+      "selected_target_label_contains": "notepad",
+      "resolved_target_candidate_min_count": 1,
+      "memory_profile": {
+        "bucket_includes": [
+          "run_local_state",
+          "stable_facts",
+          "reusable_skill_examples"
+        ],
+        "bucket_excludes": [
+          "episodic_task_history"
+        ],
+        "turn_type": "correction",
+        "blocked_terms_contains": [
+          "just"
+        ]
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight",
+        "turn_classification",
+        "goal_revision_chain",
+        "memory_retrieval_profile",
+        "grounded_world_state",
+        "generic_operator_plan"
+      ]
+    }
+  },
+  {
+    "id": "desktop-surface-disambiguation-desktop-shortcut",
+    "prior_goal": "Open the browser and search for notepad.exe downloads.",
+    "goal": "Actually open \"notepad.exe\" from my desktop, not the browser.",
+    "grounding": {
+      "world_state": {
+        "active_window": {
+          "title": "Desktop",
+          "process": "explorer"
+        },
+        "discovered_targets": [
+          {
+            "type": "shortcut",
+            "label": "notepad.exe - Desktop",
+            "launch_value": "C:/Users/example/Desktop/notepad.exe.lnk",
+            "path": "C:/Users/example/Desktop/notepad.exe.lnk",
+            "target_path": "C:/Windows/System32/notepad.exe",
+            "process": "notepad",
+            "confidence": 0.97,
+            "evidence_source": "shortcut_index"
+          },
+          {
+            "type": "exe",
+            "label": "notepad.exe",
+            "launch_value": "notepad.exe",
+            "process": "notepad",
+            "confidence": 0.83,
+            "evidence_source": "path_executable"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "goal_type": "desktop_control",
+      "source_scope": "not_applicable",
+      "intent_aligned": true,
+      "turn_classification_label": "correction",
+      "supersedes_previous_goal": true,
+      "current_goal_matches_revision_chain": true,
+      "generic_operator_plan_present": true,
+      "generic_operator_sequence_contains": [
+        "resolve_target",
+        "launch_target",
+        "wait_for_surface",
+        "focus_surface",
+        "confirm_postcondition"
+      ],
+      "selected_target_label_contains": "desktop",
+      "resolved_target_candidate_min_count": 2,
+      "memory_profile": {
+        "bucket_includes": [
+          "run_local_state",
+          "stable_facts",
+          "reusable_skill_examples"
+        ],
+        "bucket_excludes": [
+          "episodic_task_history"
+        ],
+        "turn_type": "correction",
+        "blocked_terms_contains": [
+          "not"
+        ]
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight",
+        "turn_classification",
+        "goal_revision_chain",
+        "memory_retrieval_profile",
+        "grounded_world_state",
+        "generic_operator_plan"
+      ]
+    }
+  },
+  {
+    "id": "generic-operator-launch-paint-paraphrase",
+    "goal": "Launch \"paint\" and wait for it to be ready.",
+    "grounding": {
+      "world_state": {
+        "active_window": {
+          "title": "Desktop",
+          "process": "explorer"
+        },
+        "discovered_targets": [
+          {
+            "type": "exe",
+            "label": "Paint",
+            "launch_value": "mspaint.exe",
+            "process": "mspaint",
+            "confidence": 0.94,
+            "evidence_source": "path_executable"
+          },
+          {
+            "type": "shortcut",
+            "label": "Paint",
+            "launch_value": "C:/ProgramData/Microsoft/Windows/Start Menu/Programs/Accessories/Paint.lnk",
+            "path": "C:/ProgramData/Microsoft/Windows/Start Menu/Programs/Accessories/Paint.lnk",
+            "target_path": "C:/Windows/System32/mspaint.exe",
+            "process": "mspaint",
+            "confidence": 0.9,
+            "evidence_source": "shortcut_index"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "goal_type": "desktop_control",
+      "source_scope": "not_applicable",
+      "intent_aligned": true,
+      "turn_classification_label": "new_goal",
+      "generic_operator_plan_present": true,
+      "generic_operator_sequence_contains": [
+        "resolve_target",
+        "launch_target",
+        "wait_for_surface",
+        "focus_surface",
+        "confirm_postcondition"
+      ],
+      "selected_target_label_contains": "paint",
+      "resolved_target_candidate_min_count": 2,
+      "memory_profile": {
+        "bucket_includes": [
+          "run_local_state",
+          "stable_facts",
+          "reusable_skill_examples"
+        ],
+        "bucket_excludes": [
+          "episodic_task_history"
+        ],
+        "turn_type": "new_goal"
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight",
+        "turn_classification",
+        "goal_revision_chain",
+        "memory_retrieval_profile",
+        "grounded_world_state",
+        "generic_operator_plan"
+      ]
+    }
+  },
+  {
+    "id": "generic-operator-close-notepad",
+    "goal": "Close Notepad.",
+    "grounding": {
+      "world_state": {
+        "active_window": {
+          "title": "Notepad",
+          "process": "notepad"
+        },
+        "discovered_targets": [
+          {
+            "type": "window",
+            "label": "Notepad",
+            "launch_value": "notepad.exe",
+            "process": "notepad",
+            "title": "Notepad",
+            "pid": 1234,
+            "confidence": 0.98,
+            "evidence_source": "open_window"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "goal_type": "desktop_control",
+      "source_scope": "not_applicable",
+      "intent_aligned": true,
+      "turn_classification_label": "new_goal",
+      "fast_path_workflow": "desktop.ensure_app_closed",
+      "generic_operator_plan_present": true,
+      "generic_operator_sequence_contains": [
+        "resolve_target",
+        "close_target",
+        "observe_state",
+        "confirm_postcondition"
+      ],
+      "selected_target_label_contains": "notepad",
+      "resolved_target_candidate_min_count": 1,
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight",
+        "fast_path_workflow",
+        "grounded_world_state",
+        "generic_operator_plan"
+      ]
+    }
+  },
+  {
+    "id": "desktop-control-preflight-blocked-host-control-disabled",
+    "goal": "Open Notepad and type a SQL CTE example for me.",
+    "runner_overrides": {
+      "host_control": {
+        "enabled": true,
+        "status": "degraded"
+      },
+      "capability_status": {
+        "host_control_enabled": true,
+        "host_control_reachable": true,
+        "desktop_tools_available": true
+      }
+    },
+    "expected": {
+      "goal_type": "desktop_control",
+      "source_scope": "not_applicable",
+      "intent_aligned": true,
+      "preflight_blocked": true,
+      "contract": {
+        "goal_type": "desktop_control",
+        "required_outputs_contains": [
+          "desktop action"
+        ],
+        "success_test_contains": "desktop action"
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight"
+      ]
+    }
+  },
+  {
+    "id": "artifact-generation-preflight-blocked-no-workspace-write-access",
+    "goal": "Create a markdown checklist file in /workspace named launch-plan.md.",
+    "runner_overrides": {
+      "capability_status": {
+        "workspace_write_access": false
+      }
+    },
+    "expected": {
+      "goal_type": "artifact_generation",
+      "source_scope": "not_applicable",
+      "intent_aligned": true,
+      "preflight_blocked": true,
+      "contract": {
+        "goal_type": "artifact_generation",
+        "required_outputs_contains": [
+          "/workspace"
+        ],
+        "success_test_contains": "/workspace"
+      },
+      "evidence_signature": [
+        "request_intake_contract",
+        "selected_intent",
+        "intent_match",
+        "capability_preflight"
+      ]
+    }
+  }
+]

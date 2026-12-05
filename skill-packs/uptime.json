@@ -1,0 +1,46 @@
+{
+  "name": "uptime",
+  "description": "Report how long the machine has been running since the last boot.",
+  "triggers": [
+    "\\b(?:system\\s+|machine\\s+|computer\\s+|pc\\s+)?uptime\\b",
+    "\\bhow\\s+long\\s+(?:has\\s+)?(?:this|my|the)\\s+(?:computer|machine|pc|system)\\s+been\\s+(?:on|up|running)\\b",
+    "\\bwhen\\s+(?:did|was)\\s+(?:this|my|the)\\s+(?:computer|machine|pc)\\s+(?:last\\s+)?(?:boot|restart)"
+  ],
+  "examples": [
+    "uptime",
+    "how long has this computer been running",
+    "when did my PC last boot"
+  ],
+  "keywords": [
+    "uptime",
+    "boot",
+    "running"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$b = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime; $u = (Get-Date) - $b",
+        "'Up {0}d {1}h {2}m (booted {3})' -f $u.Days, $u.Hours, $u.Minutes, $b.ToString('yyyy-MM-dd HH:mm')"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "uptime"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "uptime -p 2>/dev/null || uptime"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Uptime:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

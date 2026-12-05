@@ -1,0 +1,46 @@
+{
+  "name": "largest_files",
+  "description": "Find the largest files under the user's home folder.",
+  "triggers": [
+    "\\b(?:largest|biggest)\\s+files?\\b",
+    "\\bwhat(?:'s|\\s+is)\\s+(?:taking|using)\\s+up\\s+(?:the\\s+most\\s+)?(?:space|room)\\b",
+    "\\bbig\\s+files\\s+(?:on|in)\\b"
+  ],
+  "examples": [
+    "largest files",
+    "what's taking up the most space",
+    "biggest files on my drive"
+  ],
+  "keywords": [
+    "large",
+    "big",
+    "files",
+    "space"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-ChildItem -Path $HOME -Recurse -File -Depth 4 -ErrorAction SilentlyContinue | Sort-Object Length -Descending | Select-Object -First 15 | ForEach-Object { '{0,9:N0} MB  {1}' -f ($_.Length/1MB), $_.FullName }"
+      ],
+      "timeout_seconds": 90
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "find \"$HOME\" -type f -size +50M -maxdepth 5 -exec du -m {} + 2>/dev/null | sort -rn | head -15"
+      ],
+      "timeout_seconds": 90
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "find \"$HOME\" -type f -size +50M -maxdepth 5 -printf '%s %p\\n' 2>/dev/null | sort -rn | head -15 | awk '{printf \"%9.0f MB  %s\\n\", $1/1048576, $2}'"
+      ],
+      "timeout_seconds": 90
+    }
+  },
+  "render": "Largest files under your home folder:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

@@ -1,0 +1,48 @@
+{
+  "name": "event_log_errors",
+  "description": "Show the most recent system/application error events (last hours).",
+  "triggers": [
+    "\\b(?:recent|latest|last)\\s+(?:system\\s+|application\\s+|windows\\s+)?(?:errors?|event\\s+log|log\\s+errors|crashes)\\b",
+    "\\bevent\\s+log\\s+(?:errors?|tail|recent)\\b",
+    "\\b(?:any|what)\\s+errors?\\s+(?:in\\s+the\\s+)?(?:event\\s+log|system\\s+log|logs?)\\b"
+  ],
+  "examples": [
+    "recent system errors",
+    "event log errors",
+    "any errors in the event log"
+  ],
+  "keywords": [
+    "errors",
+    "event",
+    "log",
+    "crash"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-WinEvent -FilterHashtable @{LogName=@('System','Application'); Level=@(1,2); StartTime=(Get-Date).AddHours(-24)} -MaxEvents 15 -ErrorAction SilentlyContinue |",
+        "  ForEach-Object { '{0:yyyy-MM-dd HH:mm} [{1}] {2}: {3}' -f $_.TimeCreated, $_.LogName, $_.ProviderName, (($_.Message -split \"`n\")[0]) }",
+        "if (-not $?) { 'No error events in the last 24 hours' }"
+      ],
+      "timeout_seconds": 60
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "log show --last 24h --predicate 'messageType == error' --style compact 2>/dev/null | tail -15"
+      ],
+      "timeout_seconds": 60
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "journalctl -p err -S -24h --no-pager -n 15 2>/dev/null || tail -15 /var/log/syslog 2>/dev/null || echo 'no readable system log'"
+      ],
+      "timeout_seconds": 60
+    }
+  },
+  "render": "Recent errors (last 24 h):\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

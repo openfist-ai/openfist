@@ -1,0 +1,47 @@
+{
+  "name": "pending_updates",
+  "description": "Report pending OS / package updates.",
+  "triggers": [
+    "\\b(?:any|are\\s+there|check\\s+for|pending|available)\\s+(?:windows\\s+|os\\s+|system\\s+|package\\s+|software\\s+)?updates?\\b",
+    "\\bupdates?\\s+(?:pending|available|waiting)\\b",
+    "\\bwindows\\s+update\\s+status\\b"
+  ],
+  "examples": [
+    "are there pending updates",
+    "check for windows updates",
+    "any system updates available"
+  ],
+  "keywords": [
+    "updates",
+    "update",
+    "patch",
+    "upgrade"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$s = New-Object -ComObject Microsoft.Update.Session; $r = $s.CreateUpdateSearcher().Search('IsInstalled=0 and IsHidden=0')",
+        "if ($r.Updates.Count -eq 0) { 'No pending Windows updates' } else { $r.Updates | ForEach-Object { $_.Title } | Select-Object -First 20 }"
+      ],
+      "timeout_seconds": 120
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "softwareupdate -l 2>&1 | tail -n +2 | head -20"
+      ],
+      "timeout_seconds": 120
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "if command -v apt >/dev/null; then apt list --upgradable 2>/dev/null | tail -n +2 | head -30; elif command -v dnf >/dev/null; then dnf check-update 2>/dev/null | tail -n +2 | head -30; else echo 'no known package manager'; fi"
+      ],
+      "timeout_seconds": 120
+    }
+  },
+  "render": "Pending updates:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

@@ -1,0 +1,3 @@
+# example.com/rider
+./main.go:4:2: declared and not used: count
+./main.go:5:14: undefined: mount

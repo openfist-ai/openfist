@@ -1,0 +1,31 @@
+{
+  "name": "what_is_focused",
+  "description": "Report which window/app is active (in the foreground) right now.",
+  "triggers": [
+    "\\b(?:what|which)\\s+(?:window|app|application|program)\\s+(?:is\\s+)?(?:active|focused|in\\s+(?:the\\s+)?front|in\\s+focus|on\\s+top)\\b",
+    "\\b(?:active|focused|foreground)\\s+window\\b"
+  ],
+  "examples": [
+    "what window is active",
+    "which app is in front",
+    "focused window"
+  ],
+  "keywords": [
+    "active",
+    "focused",
+    "window",
+    "foreground"
+  ],
+  "steps": [
+    {
+      "tool": "active_window_read",
+      "args": {
+        "capture_text": false
+      },
+      "capture": {
+        "read_back_key": "active"
+      }
+    }
+  ],
+  "render": "Active window: **{{active.window.title}}** ({{active.window.process}}, pid {{active.window.pid}})"
+}

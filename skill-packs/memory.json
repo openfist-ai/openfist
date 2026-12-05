@@ -1,0 +1,46 @@
+{
+  "name": "memory",
+  "description": "Report installed RAM and how much is currently free/used.",
+  "triggers": [
+    "\\bhow\\s+much\\s+(?:ram|memory)\\b",
+    "\\b(?:ram|memory)\\s+(?:usage|used|free|available|left|remaining|do\\s+i\\s+have)\\b",
+    "\\bfree\\s+(?:ram|memory)\\b"
+  ],
+  "examples": [
+    "how much RAM do I have",
+    "how much memory is free",
+    "memory usage"
+  ],
+  "keywords": [
+    "ram",
+    "memory"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$os = Get-CimInstance Win32_OperatingSystem",
+        "$total = $os.TotalVisibleMemorySize/1MB; $free = $os.FreePhysicalMemory/1MB",
+        "'{0:N1} GB total, {1:N1} GB free, {2:N1} GB used ({3:N0}% used)' -f $total, $free, ($total-$free), (100*($total-$free)/$total)"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "total=$(sysctl -n hw.memsize); echo \"Total: $((total/1024/1024/1024)) GB\"; top -l 1 -s 0 | grep PhysMem"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "free -h"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Memory on this system:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

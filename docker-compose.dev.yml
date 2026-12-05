@@ -1,0 +1,33 @@
+# Dev overlay (REQUIREMENTS §11af): the 10x inner loop.
+#
+# In production the service code and UI are baked into the image, so every change costs a ~95 s
+# rebuild plus a restart. While iterating that tax is paid dozens of times a day. This overlay
+# bind-mounts the service source over /app and runs uvicorn with --reload, so a Python or UI edit
+# is live in about two seconds. Skill packs are already mounted by the base file.
+#
+#   Windows: powershell -File scripts\dev-stack.ps1      (adds the WSL2 GPU overlay)
+#   Mac/Linux: bash scripts/dev-stack.sh
+#
+# Never used by the installer or start-stack: prod stays the reproducible baked image.
+services:
+  openfist:
+    volumes:
+      - ./openfist-service:/app
+    command:
+      - python
+      - -m
+      - uvicorn
+      - openfist_main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --reload
+      - --reload-dir
+      - /app
+      - --reload-include
+      - "*.js"
+      - --reload-include
+      - "*.html"
+    environment:
+      OPENFIST_DEV_RELOAD: "true"

@@ -1,0 +1,47 @@
+{
+  "name": "gpu",
+  "description": "Report the graphics card(s) and, when NVIDIA, VRAM in use.",
+  "triggers": [
+    "\\b(?:what|which)\\s+(?:gpu|graphics\\s*card|video\\s*card)\\b",
+    "\\b(?:gpu|graphics\\s*card|video\\s*card|vram)\\s+(?:usage|info|memory|model|status)\\b",
+    "\\bhow\\s+much\\s+vram\\b"
+  ],
+  "examples": [
+    "what GPU do I have",
+    "gpu usage",
+    "how much VRAM is in use"
+  ],
+  "keywords": [
+    "gpu",
+    "graphics",
+    "vram",
+    "nvidia"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu --format=csv,noheader }",
+        "else { Get-CimInstance Win32_VideoController | ForEach-Object { '{0} ({1:N0} MB)' -f $_.Name, ($_.AdapterRAM/1MB) } }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "system_profiler SPDisplaysDataType | grep -E 'Chipset Model|VRAM|Metal' | sed 's/^ *//'"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "command -v nvidia-smi >/dev/null && nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu --format=csv,noheader || lspci | grep -i -E 'vga|3d|display'"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "GPU:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

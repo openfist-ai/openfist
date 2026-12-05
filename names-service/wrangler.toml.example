@@ -1,0 +1,26 @@
+# OpenFist Names -- run your OWN name service on your OWN domain (REQUIREMENTS.md 11l, 11cv).
+# The project's public one (names.of.example.com) is the default an install uses when the owner opts in
+# (`OPENFIST_NAMES_SERVICE=default`); any install can point at another with `OPENFIST_NAMES_SERVICE=https://...`.
+# Copy this to wrangler.toml, fill in your zone, then:
+#   npx wrangler kv namespace create NAMES           # once; paste the id below
+#   npx wrangler secret put CF_API_TOKEN            # a token with DNS:Edit on the zone (Zone:Read too without ZONE_ID)
+#   npx wrangler deploy
+name = "openfist-names"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+account_id = "<your Cloudflare account id>"
+
+routes = [
+  { pattern = "names.of.example.com", custom_domain = true }
+]
+
+[vars]
+ZONE_NAME = "example.com"
+# Set ZONE_ID (dashboard -> your zone -> Overview -> Zone ID) so the token needs only DNS:Edit.
+ZONE_ID = "<your zone id>"
+# Every install that registers gets <id>.BASE_DOMAIN, resolving only to its own private LAN address.
+BASE_DOMAIN = "of.example.com"
+
+[[kv_namespaces]]
+binding = "NAMES"
+id = "<the NAMES namespace id>"

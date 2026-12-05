@@ -1,0 +1,45 @@
+{
+  "name": "ping_host",
+  "description": "Ping a host or IP a few times and report reachability and latency; a public name that comes back as a private address is called out (a modem answering for a dead internet).",
+  "triggers": [
+    "\\bping\\s+(?P<name>[A-Za-z0-9.\\-]{2,64})\\s*$",
+    "\\b(?:is|can\\s+i\\s+reach)\\s+(?P<name>[A-Za-z0-9.\\-]{2,64})\\s+(?:reachable|online|up|responding)\\b"
+  ],
+  "examples": [
+    "ping google.com",
+    "is 192.168.1.1 reachable",
+    "ping 8.8.8.8"
+  ],
+  "keywords": [
+    "ping",
+    "reachable",
+    "latency",
+    "network"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$n='{{name}}'; $ips=@(); try { $ips=@([System.Net.Dns]::GetHostAddresses($n) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | ForEach-Object { $_.IPAddressToString }) } catch {}; if ($n -notmatch '^[0-9.]+$') { if ($ips) { \"$n resolves to: \" + ($ips -join ', ') } else { \"$n does not resolve: no DNS answer\" } }; $priv=@($ips | Where-Object { $_ -match '^(10\\.|127\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.)' }); if ($priv.Count -gt 0 -and $n -match '\\.' -and $n -notmatch '^[0-9.]+$' -and $n -notmatch '\\.(local|lan|home|internal|localdomain|arpa|corp)$') { \"WARNING: $n came back as a private address ($($priv -join ', ')). If $n is a site on the internet, a device on your network answered instead (often the modem when the internet is down), so a reply below is from that device. Say 'is my internet working' to check properly.\" }; $r=@(Test-Connection -ComputerName $n -Count 3 -ErrorAction SilentlyContinue); if ($r.Count -gt 0) { $r | ForEach-Object { '{0}: {1} ms' -f $_.Address, $_.ResponseTime } } else { \"$n did not respond\" }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "n='{{name}}'; ips=$(dscacheutil -q host -a name \"$n\" 2>/dev/null | awk '/^ip_address/{print $2}' | sort -u | tr '\\n' ' '); if ! [[ \"$n\" =~ ^[0-9.]+$ ]]; then if [ -n \"$ips\" ]; then echo \"$n resolves to: $ips\"; else echo \"$n does not resolve: no DNS answer\"; fi; fi; priv=$(for ip in $ips; do [[ \"$ip\" =~ ^(10\\.|127\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.) ]] && printf '%s ' \"$ip\"; done); if [ -n \"$priv\" ] && [[ \"$n\" == *.* ]] && ! [[ \"$n\" =~ ^[0-9.]+$ ]] && ! [[ \"$n\" =~ \\.(local|lan|home|internal|localdomain|arpa|corp)$ ]]; then echo \"WARNING: $n came back as a private address (${priv% }). If $n is a site on the internet, a device on your network answered instead (often the modem when the internet is down), so a reply below is from that device. Say 'is my internet working' to check properly.\"; fi; ping -c 3 -W 2 \"$n\" 2>&1 | tail -3"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "n='{{name}}'; ips=$(getent ahostsv4 \"$n\" 2>/dev/null | awk '{print $1}' | sort -u | tr '\\n' ' '); if ! [[ \"$n\" =~ ^[0-9.]+$ ]]; then if [ -n \"$ips\" ]; then echo \"$n resolves to: $ips\"; else echo \"$n does not resolve: no DNS answer\"; fi; fi; priv=$(for ip in $ips; do [[ \"$ip\" =~ ^(10\\.|127\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.) ]] && printf '%s ' \"$ip\"; done); if [ -n \"$priv\" ] && [[ \"$n\" == *.* ]] && ! [[ \"$n\" =~ ^[0-9.]+$ ]] && ! [[ \"$n\" =~ \\.(local|lan|home|internal|localdomain|arpa|corp)$ ]]; then echo \"WARNING: $n came back as a private address (${priv% }). If $n is a site on the internet, a device on your network answered instead (often the modem when the internet is down), so a reply below is from that device. Say 'is my internet working' to check properly.\"; fi; ping -c 3 -W 2 \"$n\" 2>&1 | tail -3"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Ping `{{name}}`:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

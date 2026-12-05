@@ -1,0 +1,28 @@
+# 11dn: OpenFist's own metasearch (REQUIREMENTS.md 11dn). Off unless the owner sets OPENFIST_SEARCH_BACKEND=searxng.
+# Mounted read-only into the container; SearXNG's defaults fill in everything not named here (its engines included).
+# The secret key is made fresh each time the container starts (SEARXNG_SECRET) and is never written down.
+use_default_settings: true
+
+general:
+  instance_name: "OpenFist search"
+  enable_metrics: false          # no usage statistics kept
+
+server:
+  limiter: false                 # one caller (the OpenFist service) on a private network; nothing to rate-limit
+  public_instance: false
+  image_proxy: false
+  method: "GET"
+
+search:
+  safe_search: 0
+  autocomplete: ""               # no suggestion requests leave the box
+  formats:
+    - html
+    - json                       # the service reads results as JSON
+
+outgoing:
+  request_timeout: 5.0
+  max_request_timeout: 10.0
+
+ui:
+  query_in_title: false

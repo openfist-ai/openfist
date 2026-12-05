@@ -1,0 +1,45 @@
+{
+  "name": "running_services",
+  "description": "List the system services that are currently running.",
+  "triggers": [
+    "\\b(?:what|which|list|show)\\s+services\\s+(?:are\\s+)?running\\b",
+    "\\brunning\\s+services\\b",
+    "\\bservices\\s+(?:list|running|active)\\b"
+  ],
+  "examples": [
+    "what services are running",
+    "list running services",
+    "show running services"
+  ],
+  "keywords": [
+    "services",
+    "running",
+    "daemons"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-Service | Where-Object Status -eq 'Running' | Sort-Object DisplayName | ForEach-Object { '{0} ({1})' -f $_.DisplayName, $_.Name } | Select-Object -First 60"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "launchctl list 2>/dev/null | awk 'NR>1 && $1 != \"-\" {print $3}' | sort | head -60"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "systemctl list-units --type=service --state=running --no-pager --no-legend 2>/dev/null | awk '{print $1}' | head -60"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Running services:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

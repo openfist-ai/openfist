@@ -1,0 +1,45 @@
+{
+  "name": "open_ports",
+  "description": "List TCP ports this machine is listening on and the owning process.",
+  "triggers": [
+    "\\b(?:open|listening)\\s+(?:tcp\\s+)?ports\\b",
+    "\\bwhat(?:'s|\\s+is)\\s+listening\\s+on\\b",
+    "\\bwhich\\s+ports\\s+are\\s+(?:open|in\\s+use|listening)\\b"
+  ],
+  "examples": [
+    "open ports",
+    "what is listening on this machine",
+    "which ports are in use"
+  ],
+  "keywords": [
+    "port",
+    "listening",
+    "tcp"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-NetTCPConnection -State Listen | Sort-Object LocalPort -Unique | ForEach-Object { $n = (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName; '{0,-6} {1}' -f $_.LocalPort, $n } | Select-Object -First 40"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "lsof -iTCP -sTCP:LISTEN -nP 2>/dev/null | awk 'NR>1 {print $9, $1}' | sort -u | head -40"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "(ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null) | tail -n +2 | head -40"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Listening TCP ports:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

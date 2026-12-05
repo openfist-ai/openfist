@@ -1,0 +1,6 @@
+Real output, captured 2026-11-28 and scrubbed of machine, user and session names:
+  dotnet-build-errors.txt, dotnet-test-output.txt, xunit-results.trx  -- dotnet SDK 5 on Windows (dotnet build / dotnet test --logger trx)
+  gcc-errors.txt (gcc -Wall), tsc-errors.txt (tsc, not a terminal), tsc-errors-pretty.txt (tsc --pretty true, ANSI colours)
+  python-traceback.txt, pytest-output.txt, pytest-junit.xml (--junitxml), pytest-report.json (pytest-json-report)  -- Linux
+Written from each tool's documented format (the tool is not installed where these were made):
+  cargo-errors.txt (rustc diagnostics), go-errors.txt (go build), godot-errors.txt (Godot 4 SCRIPT ERROR / at:)

@@ -1,0 +1,21 @@
+#!/bin/sh
+# reference-transaction hook (REQUIREMENTS 11fk): when a push of the original's branch has landed (git moves
+# refs/remotes/origin/<branch> after the remote accepted it), start the release sync in the background, so one
+# `git push` updates both repos. It never fails a transaction: it only reads, and always exits 0.
+# In use once `python scripts/release/sync.py --install` set core.hooksPath=scripts/git-hooks. A clone without
+# scripts/release/ (the clean repo) does nothing here.
+if [ "$1" != "committed" ] || [ ! -f scripts/release/sync.py ]; then
+    cat >/dev/null
+    exit 0
+fi
+landed=""
+while read -r old new ref; do
+    case "$ref" in
+        refs/remotes/origin/master|refs/remotes/origin/main)
+            case "$new" in *[!0]*) landed="$new" ;; esac ;;
+    esac
+done
+[ -n "$landed" ] || exit 0
+if command -v python >/dev/null 2>&1; then py=python; else py=python3; fi
+"$py" scripts/release/sync.py --spawn "$landed" >/dev/null 2>&1 || true
+exit 0

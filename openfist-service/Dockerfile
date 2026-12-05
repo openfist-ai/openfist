@@ -1,0 +1,105 @@
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
+COPY openfist_main.py /app/openfist_main.py
+# 11bh: extracted out of openfist_main.py. A module that is imported but never COPYed kills
+# the container on startup with ModuleNotFoundError, and the only symptom is a stack that will
+# not come back after a rebuild -- tests/test_learned_routes.py catches it before it ships.
+COPY answer_formatting.py /app/answer_formatting.py
+COPY research_routing.py /app/research_routing.py
+COPY env_settings.py /app/env_settings.py
+COPY llm_endpoints.py /app/llm_endpoints.py
+COPY workflow_registry.py /app/workflow_registry.py
+COPY conversation_context.py /app/conversation_context.py
+COPY local_files.py /app/local_files.py
+COPY workflow_context.py /app/workflow_context.py
+COPY document_knowledge.py /app/document_knowledge.py
+COPY response_gates.py /app/response_gates.py
+COPY credential_gate.py /app/credential_gate.py
+COPY job_apply.py /app/job_apply.py
+COPY job_discovery.py /app/job_discovery.py
+COPY job_assist.py /app/job_assist.py
+COPY job_outcomes.py /app/job_outcomes.py
+COPY job_mail.py /app/job_mail.py
+COPY scheduler.py /app/scheduler.py
+COPY ledger.py /app/ledger.py
+COPY brief.py /app/brief.py
+COPY janitor.py /app/janitor.py
+COPY triggers.py /app/triggers.py
+COPY netdiag.py /app/netdiag.py
+COPY gpu_courtesy.py /app/gpu_courtesy.py
+COPY flightlog.py /app/flightlog.py
+COPY gpu_fit.py /app/gpu_fit.py
+COPY selfperf.py /app/selfperf.py
+COPY image_requests.py /app/image_requests.py
+COPY reliability.py /app/reliability.py
+COPY mod_watch.py /app/mod_watch.py
+COPY campaigns.py /app/campaigns.py
+COPY recorder.py /app/recorder.py
+COPY injection_boundary.py /app/injection_boundary.py
+COPY semantic_index.py /app/semantic_index.py
+COPY channel.py /app/channel.py
+COPY channel_matrix.py /app/channel_matrix.py
+COPY cloud_lane.py /app/cloud_lane.py
+COPY feeds.py /app/feeds.py
+COPY fleet.py /app/fleet.py
+COPY catalog_refresh.py /app/catalog_refresh.py
+COPY task_engine.py /app/task_engine.py
+COPY task_tools.py /app/task_tools.py
+COPY tasks.py /app/tasks.py
+COPY projects.py /app/projects.py
+COPY code_worker.py /app/code_worker.py
+COPY task_wait.py /app/task_wait.py
+COPY fresh_facts.py /app/fresh_facts.py
+COPY research_read.py /app/research_read.py
+COPY own_machine.py /app/own_machine.py
+COPY prompt_reuse.py /app/prompt_reuse.py
+COPY verdict_logprob.py /app/verdict_logprob.py
+COPY model_pins.py /app/model_pins.py
+COPY lessons.py /app/lessons.py
+COPY night_presence.py /app/night_presence.py
+COPY screen_reading.py /app/screen_reading.py
+COPY watching.py /app/watching.py
+COPY forge_worker.py /app/forge_worker.py
+COPY content_find.py /app/content_find.py
+COPY doc_memory.py /app/doc_memory.py
+COPY distill.py /app/distill.py
+COPY model_bench.py /app/model_bench.py
+COPY model_residency.py /app/model_residency.py
+COPY activity.py /app/activity.py
+COPY confirm_gate.py /app/confirm_gate.py
+COPY permissions.py /app/permissions.py
+COPY everyday.py /app/everyday.py
+COPY kill_switch.py /app/kill_switch.py
+COPY corrections.py /app/corrections.py
+COPY run_render.py /app/run_render.py
+COPY goal_parser.py /app/goal_parser.py
+COPY llm_client.py /app/llm_client.py
+COPY tool_dispatch.py /app/tool_dispatch.py
+COPY memory_manager.py /app/memory_manager.py
+COPY learned_skills.py /app/learned_skills.py
+COPY learned_routes.py /app/learned_routes.py
+COPY vram_broker.py /app/vram_broker.py
+COPY capability_registry.py /app/capability_registry.py
+COPY capability_offer.py /app/capability_offer.py
+COPY skill_packs.py /app/skill_packs.py
+COPY fast_path_stage.py /app/fast_path_stage.py
+COPY auth_security.py /app/auth_security.py
+COPY model_management.py /app/model_management.py
+COPY mcp_server.py /app/mcp_server.py
+COPY mcp_client.py /app/mcp_client.py
+COPY mcp_trust.py /app/mcp_trust.py
+COPY evaluation /app/evaluation
+COPY static /app/static
+COPY logo.jpg /app/logo.jpg
+
+EXPOSE 8080
+
+CMD ["python", "openfist_main.py"]

@@ -1,0 +1,40 @@
+{
+  "name": "lock_screen",
+  "description": "Lock the screen / workstation (asks first).",
+  "triggers": [
+    "\\block\\s+(?:the\\s+|my\\s+)?(?:screen|computer|pc|workstation|session|desktop)\\b"
+  ],
+  "examples": [
+    "lock the screen",
+    "lock my computer",
+    "lock workstation"
+  ],
+  "keywords": [
+    "lock",
+    "screen"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "rundll32.exe user32.dll,LockWorkStation; 'Screen locked.'"
+      ]
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "osascript -e 'tell application \"System Events\" to keystroke \"q\" using {command down, control down}' && echo 'Screen locked.'"
+      ]
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "(loginctl lock-session 2>/dev/null || xdg-screensaver lock 2>/dev/null) && echo 'Screen locked.'"
+      ]
+    }
+  },
+  "render": "{{stdout}}",
+  "read_only": false,
+  "confirm": true,
+  "confirm_prompt": "Lock the screen now?"
+}

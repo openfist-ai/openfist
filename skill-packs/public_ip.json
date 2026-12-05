@@ -1,0 +1,44 @@
+{
+  "name": "public_ip",
+  "description": "Report this machine's public (internet-facing) IP address.",
+  "triggers": [
+    "\\b(?:what(?:'s|\\s+is)\\s+)?(?:my\\s+|the\\s+)?(?:public|external|internet|wan)\\s+ip(?:\\s+address)?\\b"
+  ],
+  "examples": [
+    "what is my public IP",
+    "external ip address",
+    "my internet ip"
+  ],
+  "keywords": [
+    "public",
+    "external",
+    "ip",
+    "wan"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "(Invoke-RestMethod -Uri 'https://api.ipify.org' -TimeoutSec 10)"
+      ],
+      "timeout_seconds": 20
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "curl -s --max-time 10 https://api.ipify.org; echo"
+      ],
+      "timeout_seconds": 20
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "curl -s --max-time 10 https://api.ipify.org; echo"
+      ],
+      "timeout_seconds": 20
+    }
+  },
+  "render": "Public IP: `{{stdout}}`",
+  "read_only": true,
+  "confirm": false
+}

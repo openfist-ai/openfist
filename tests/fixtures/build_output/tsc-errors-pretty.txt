@@ -1,0 +1,17 @@
+[96mbad.ts[0m:[93m1[0m:[93m7[0m - [91merror[0m[90m TS2322: [0mType 'string' is not assignable to type 'number'.
+
+[7m1[0m const count: number = "three";
+[7m [0m [91m      ~~~~~[0m
+
+[96mbad.ts[0m:[93m2[0m:[93m13[0m - [91merror[0m[90m TS2552: [0mCannot find name 'mount'. Did you mean 'count'?
+
+[7m2[0m console.log(mount);
+[7m [0m [91m            ~~~~~[0m
+
+  [96mbad.ts[0m:[93m1[0m:[93m7[0m - 'count' is declared here.
+    [7m1[0m const count: number = "three";
+    [7m [0m [96m      ~~~~~[0m
+
+
+Found 2 errors in the same file, starting at: bad.ts[90m:1[0m
+

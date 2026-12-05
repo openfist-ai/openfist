@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in — Open Fist</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+         background:#0f1117; color:#e6e8ef; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; }
+  main { width:min(92vw, 22rem); padding:1.5rem; background:#161a24; border:1px solid #2a2f3d; border-radius:14px; }
+  h1 { font-size:1.25rem; margin:0 0 0.25rem; } p { margin:0.25rem 0 1rem; color:#9aa3b5; font-size:0.9rem; line-height:1.4; }
+  label { display:block; font-size:0.85rem; color:#9aa3b5; margin:0.75rem 0 0.25rem; }
+  input { width:100%; box-sizing:border-box; padding:0.7rem 0.75rem; font-size:16px; border-radius:8px;
+          border:1px solid #2a2f3d; background:#0f1117; color:#e6e8ef; }
+  input.code { letter-spacing:0.3em; font-size:1.3rem; text-align:center; font-family:ui-monospace,Menlo,Consolas,monospace; }
+  button { width:100%; margin-top:1rem; padding:0.8rem; font-size:1rem; font-weight:600; border:0; border-radius:10px;
+           background:#5e6ad2; color:#fff; cursor:pointer; }
+  button:disabled { opacity:0.6; cursor:default; }
+  .err { margin-top:0.75rem; padding:0.6rem 0.75rem; border-left:3px solid #ef4444; background:#1b1f2a; border-radius:6px; font-size:0.9rem; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <form id="pw">
+    <h1>Sign in to Open Fist</h1>
+    <p>Password first, then the code from your authenticator app.</p>
+    <label for="u">Username</label><input id="u" autocomplete="username" autocapitalize="off" required>
+    <label for="p">Password</label><input id="p" type="password" autocomplete="current-password" required>
+    <button type="submit">Continue</button>
+    <div class="err" id="pwErr" hidden></div>
+  </form>
+  <form id="first" hidden>
+    <h1>Create the first account</h1>
+    <p>There are no accounts yet. This one becomes the admin. It can only be created from your own network.</p>
+    <label for="fu">Username</label><input id="fu" autocomplete="username" autocapitalize="off" required>
+    <label for="fp">Password (at least 10 characters)</label><input id="fp" type="password" autocomplete="new-password" minlength="10" required>
+    <button type="submit">Create account</button>
+    <div class="err" id="firstErr" hidden></div>
+  </form>
+  <form id="otp" hidden>
+    <h1>Authenticator code</h1>
+    <p>Open your authenticator app and enter the 6-digit code for Open Fist — or one of your recovery codes.</p>
+    <label for="c">Code</label><input id="c" class="code" inputmode="numeric" autocomplete="one-time-code" required>
+    <button type="submit">Sign in</button>
+    <div class="err" id="otpErr" hidden></div>
+  </form>
+</main>
+<script>
+(function () {
+  var challenge = '';
+  var pw = document.getElementById('pw'), otp = document.getElementById('otp'), first = document.getElementById('first');
+  fetch('/api/auth/status').then(function (r) { return r.json(); }).then(function (s) {
+    if (s && s.needs_first_account) { pw.hidden = true; first.hidden = false; document.getElementById('fu').focus();
+      if (!s.on_lan) document.getElementById('firstErr').hidden = false, document.getElementById('firstErr').textContent = 'You are not on the local network; the first account cannot be created from here.'; }
+    else if (s && s.user) { location.href = '/'; }
+  }).catch(function () {});
+  first.addEventListener('submit', async function (e) {
+    e.preventDefault(); show(document.getElementById('firstErr'), '');
+    try {
+      var u = document.getElementById('fu').value.trim(), p = document.getElementById('fp').value;
+      await post('/api/auth/register', { username: u, password: p, display_name: u });
+      var data = await post('/api/auth/login', { username: u, password: p });
+      if (data.token) location.href = '/?enroll=1';
+    } catch (err) { show(document.getElementById('firstErr'), err.message); }
+  });
+  function show(el, msg) { el.textContent = msg; el.hidden = !msg; }
+  async function post(url, body) {
+    var r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var data = {}; try { data = await r.json(); } catch (_) {}
+    if (!r.ok) throw new Error(data.detail || ('HTTP ' + r.status));
+    return data;
+  }
+  pw.addEventListener('submit', async function (e) {
+    e.preventDefault(); show(document.getElementById('pwErr'), '');
+    var btn = pw.querySelector('button'); btn.disabled = true;
+    try {
+      var data = await post('/api/auth/login', { username: document.getElementById('u').value.trim(), password: document.getElementById('p').value });
+      if (data.totp_required) { challenge = data.challenge; pw.hidden = true; otp.hidden = false; document.getElementById('c').focus(); }
+      else if (data.token) { location.href = data.totp_enrolled === false ? '/?enroll=1' : '/'; }
+    } catch (err) { show(document.getElementById('pwErr'), err.message); }
+    btn.disabled = false;
+  });
+  otp.addEventListener('submit', async function (e) {
+    e.preventDefault(); show(document.getElementById('otpErr'), '');
+    var btn = otp.querySelector('button'); btn.disabled = true;
+    try {
+      await post('/api/auth/login/code', { challenge: challenge, code: document.getElementById('c').value.trim() });
+      location.href = '/';
+    } catch (err) {
+      show(document.getElementById('otpErr'), err.message + ' Start again from the password.');
+      challenge = ''; otp.hidden = true; pw.hidden = false;
+    }
+    btn.disabled = false;
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+{
+  "name": "folder_size",
+  "description": "Report how much space a named folder takes on disk.",
+  "triggers": [
+    "\\bhow\\s+(?:big|large|much\\s+space)\\s+is\\s+(?:the\\s+|my\\s+)?(?P<name>[A-Za-z0-9_.\\-]{2,40})\\s+(?:folder|directory)\\b",
+    "\\bsize\\s+of\\s+(?:the\\s+|my\\s+)?(?P<name>[A-Za-z0-9_.\\-]{2,40})\\s+(?:folder|directory)\\b",
+    "\\b(?P<name>[A-Za-z0-9_.\\-]{2,40})\\s+(?:folder|directory)\\s+size\\b"
+  ],
+  "examples": [
+    "how big is my Downloads folder",
+    "size of the Documents folder",
+    "Desktop folder size"
+  ],
+  "keywords": [
+    "folder",
+    "size",
+    "big",
+    "directory"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$p = Join-Path $env:USERPROFILE '{{name}}'; if (-not (Test-Path $p)) { $p = '{{name}}' }",
+        "if (-not (Test-Path $p)) { 'No folder named {{name}} under your profile' } else { $m = Get-ChildItem -LiteralPath $p -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum; '{0}: {1:N2} GB in {2:N0} files' -f $p, ($m.Sum/1GB), $m.Count }"
+      ],
+      "timeout_seconds": 120
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "p=\"$HOME/{{name}}\"; [ -d \"$p\" ] || p=\"{{name}}\"; [ -d \"$p\" ] && du -sh \"$p\" 2>/dev/null || echo \"No folder named {{name}}\""
+      ],
+      "timeout_seconds": 120
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "p=\"$HOME/{{name}}\"; [ -d \"$p\" ] || p=\"{{name}}\"; [ -d \"$p\" ] && du -sh \"$p\" 2>/dev/null || echo \"No folder named {{name}}\""
+      ],
+      "timeout_seconds": 120
+    }
+  },
+  "render": "Folder size:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

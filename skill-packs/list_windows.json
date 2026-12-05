@@ -1,0 +1,29 @@
+{
+  "name": "list_windows",
+  "description": "List the windows currently open on the desktop.",
+  "triggers": [
+    "\\b(?:list|show)\\s+(?:all\\s+)?(?:the\\s+|my\\s+)?(?:open\\s+)?windows\\b(?!\\s+(?:version|build|update))",
+    "\\bwhat\\s+windows\\s+are\\s+open\\b",
+    "\\bopen\\s+windows\\b"
+  ],
+  "examples": [
+    "list open windows",
+    "what windows are open",
+    "show my windows"
+  ],
+  "keywords": [
+    "windows",
+    "open",
+    "list"
+  ],
+  "steps": [
+    {
+      "tool": "window_list",
+      "args": {},
+      "capture": {
+        "read_back_key": "windows"
+      }
+    }
+  ],
+  "render": "Open windows:\n\n{{windows.windows}}"
+}

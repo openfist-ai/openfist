@@ -1,0 +1,45 @@
+{
+  "name": "usb_devices",
+  "description": "List the USB devices currently plugged in.",
+  "triggers": [
+    "\\b(?:what|which|list|show)\\s+usb\\s+(?:devices?|things?|is)\\b",
+    "\\busb\\s+devices?\\s+(?:plugged|connected|attached|list)\\b",
+    "\\bwhat(?:'s|\\s+is)\\s+plugged\\s+in(?:to\\s+usb)?\\b"
+  ],
+  "examples": [
+    "what USB devices are plugged in",
+    "list usb devices",
+    "what's plugged in"
+  ],
+  "keywords": [
+    "usb",
+    "devices",
+    "plugged"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USB*' -and $_.Class -notin @('USB') } | Select-Object -ExpandProperty FriendlyName -Unique | Sort-Object"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "system_profiler SPUSBDataType 2>/dev/null | grep -E '^\\s{8}[A-Za-z].*:$' | sed 's/^ *//; s/:$//' | sort -u"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "lsusb 2>/dev/null || echo 'lsusb not available'"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "USB devices:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

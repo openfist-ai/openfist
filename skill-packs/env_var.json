@@ -1,0 +1,44 @@
+{
+  "name": "env_var",
+  "description": "Read the value of an environment variable.",
+  "triggers": [
+    "\\b(?:what(?:'s|\\s+is)\\s+)?(?:the\\s+)?(?:value\\s+of\\s+)?(?:env(?:ironment)?\\s+var(?:iable)?)\\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\\b",
+    "\\bwhat\\s+is\\s+\\$?(?P<name>[A-Z_][A-Z0-9_]{2,})\\s+set\\s+to\\b"
+  ],
+  "examples": [
+    "what is the environment variable PATH",
+    "env var JAVA_HOME",
+    "what is OLLAMA_MODEL set to"
+  ],
+  "keywords": [
+    "environment",
+    "variable",
+    "env"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$v = [Environment]::GetEnvironmentVariable('{{name}}'); if ($null -eq $v) { '{{name}} is not set.' } else { $v }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "printenv '{{name}}' || echo '{{name}} is not set.'"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "printenv '{{name}}' || echo '{{name}} is not set.'"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "`{{name}}` = \n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

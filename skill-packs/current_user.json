@@ -1,0 +1,46 @@
+{
+  "name": "current_user",
+  "description": "Report which user account is signed in.",
+  "triggers": [
+    "\\bwho\\s+am\\s+i\\b",
+    "\\b(?:what|which)\\s+(?:user|account)\\s+am\\s+i\\b",
+    "\\bcurrent\\s+user\\b",
+    "\\bwhich\\s+user\\s+is\\s+(?:logged|signed)\\s+in\\b"
+  ],
+  "examples": [
+    "who am i",
+    "which user am I logged in as",
+    "current user"
+  ],
+  "keywords": [
+    "user",
+    "account",
+    "whoami"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "whoami"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "whoami"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "whoami"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Signed in as `{{stdout}}`.",
+  "read_only": true,
+  "confirm": false
+}

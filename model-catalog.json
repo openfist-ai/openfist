@@ -1,0 +1,947 @@
+{
+  "_doc": "Downloadable model suggestions for Settings -> Models (REQUIREMENTS 11an). Typing in the download box filters THIS FILE -- no keystroke reaches the network. Sizes are the published download size of the default tag and are approximate until the model is on disk, which is why every suggestion says size_source: catalog. This list is a convenience, never a whitelist: any tag Ollama accepts can still be typed and pulled. The file is mounted, so adding a model here is a reload, not a rebuild. Sizes come from the registry's manifests (the sum of a tag's layers); 'refresh the model list' re-reads them through the host's logged fetch session.",
+  "updated": "2026-10-02",
+  "registry": "registry.ollama.ai",
+  "models": [
+    {
+      "name": "qwen3:0.6b",
+      "family": "qwen3",
+      "parameter_size": "0.6B",
+      "quantization": "Q4_K_M",
+      "size": 536870912,
+      "purpose": "Tiny general model. Fast enough to stay resident beside a big one.",
+      "tags": [
+        "general",
+        "tools",
+        "tiny"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "qwen3:1.7b",
+      "family": "qwen3",
+      "parameter_size": "1.7B",
+      "quantization": "Q4_K_M",
+      "size": 1503238553,
+      "purpose": "Small general model with tool use. A good fast-role model on a busy card.",
+      "tags": [
+        "general",
+        "tools",
+        "small"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "qwen3:4b",
+      "family": "qwen3",
+      "parameter_size": "4B",
+      "quantization": "Q4_K_M",
+      "size": 2684354560,
+      "purpose": "Small but capable; handles verifier votes and step drafts well.",
+      "tags": [
+        "general",
+        "tools",
+        "reasoning"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "qwen3:8b",
+      "family": "qwen3",
+      "parameter_size": "8B",
+      "quantization": "Q4_K_M",
+      "size": 5583457484,
+      "purpose": "General assistant with tool use and a thinking mode. A solid main model.",
+      "tags": [
+        "general",
+        "tools",
+        "reasoning"
+      ],
+      "roles": [
+        "main",
+        "planning",
+        "final"
+      ]
+    },
+    {
+      "name": "qwen3:14b",
+      "family": "qwen3",
+      "parameter_size": "14B",
+      "quantization": "Q4_K_M",
+      "size": 9985798963,
+      "purpose": "Stronger reasoning and tool use; wants most of the card to itself.",
+      "tags": [
+        "general",
+        "tools",
+        "reasoning"
+      ],
+      "roles": [
+        "main",
+        "planning"
+      ]
+    },
+    {
+      "name": "qwen3:32b",
+      "family": "qwen3",
+      "parameter_size": "32B",
+      "quantization": "Q4_K_M",
+      "size": 21474836480,
+      "purpose": "Large Qwen3. Only with the desktop quiet and nothing else resident.",
+      "tags": [
+        "general",
+        "tools",
+        "reasoning",
+        "large"
+      ],
+      "roles": [
+        "main"
+      ]
+    },
+    {
+      "name": "qwen3:30b-a3b",
+      "family": "qwen3",
+      "parameter_size": "30B-A3B",
+      "quantization": "Q4_K_M",
+      "size": 19971597926,
+      "purpose": "Mixture of experts: 30B of weights, ~3B active, so it runs faster than its size suggests.",
+      "tags": [
+        "general",
+        "tools",
+        "moe",
+        "large"
+      ],
+      "roles": [
+        "main"
+      ]
+    },
+    {
+      "name": "llama3.2:1b",
+      "family": "llama3.2",
+      "parameter_size": "1B",
+      "quantization": "Q4_K_M",
+      "size": 1395864371,
+      "purpose": "Very small Llama. Summaries and classification, not reasoning.",
+      "tags": [
+        "general",
+        "tiny"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "llama3.2:3b",
+      "family": "llama3.2",
+      "parameter_size": "3B",
+      "quantization": "Q4_K_M",
+      "size": 2147483648,
+      "purpose": "Small Llama with tool use. Cheap and quick.",
+      "tags": [
+        "general",
+        "tools",
+        "small"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "llama3.1:8b",
+      "family": "llama3.1",
+      "parameter_size": "8B",
+      "quantization": "Q4_K_M",
+      "size": 5261334937,
+      "purpose": "The widely used 8B Llama; strong tool calling, lots of tutorials assume it.",
+      "tags": [
+        "general",
+        "tools"
+      ],
+      "roles": [
+        "main",
+        "final"
+      ]
+    },
+    {
+      "name": "gemma3:1b",
+      "family": "gemma3",
+      "parameter_size": "1B",
+      "quantization": "Q4_K_M",
+      "size": 858993459,
+      "purpose": "Tiny Gemma 3. Text only, very fast.",
+      "tags": [
+        "general",
+        "tiny"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "gemma3:4b",
+      "family": "gemma3",
+      "parameter_size": "4B",
+      "quantization": "Q4_K_M",
+      "size": 3543348019,
+      "purpose": "Small Gemma 3 with image input.",
+      "tags": [
+        "general",
+        "vision",
+        "small"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "gemma3:12b",
+      "family": "gemma3",
+      "parameter_size": "12B",
+      "quantization": "Q4_K_M",
+      "size": 8697308774,
+      "purpose": "Mid-size Gemma 3 with image input; good writing.",
+      "tags": [
+        "general",
+        "vision"
+      ],
+      "roles": [
+        "main",
+        "final"
+      ]
+    },
+    {
+      "name": "gemma3:27b",
+      "family": "gemma3",
+      "parameter_size": "27B",
+      "quantization": "Q4_K_M",
+      "size": 18253611008,
+      "purpose": "Large Gemma 3. Strong writing, needs the card mostly free.",
+      "tags": [
+        "general",
+        "vision",
+        "large"
+      ],
+      "roles": [
+        "main",
+        "final"
+      ]
+    },
+    {
+      "name": "phi4:14b",
+      "family": "phi4",
+      "parameter_size": "14B",
+      "quantization": "Q4_K_M",
+      "size": 9771050598,
+      "purpose": "Microsoft Phi-4: reasoning well above its size, weak at tool calling.",
+      "tags": [
+        "general",
+        "reasoning"
+      ],
+      "roles": [
+        "planning"
+      ]
+    },
+    {
+      "name": "phi4-mini:3.8b",
+      "family": "phi4-mini",
+      "parameter_size": "3.8B",
+      "quantization": "Q4_K_M",
+      "size": 2684354560,
+      "purpose": "Small Phi-4 with function calling.",
+      "tags": [
+        "general",
+        "tools",
+        "small"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "mistral:7b",
+      "family": "mistral",
+      "parameter_size": "7B",
+      "quantization": "Q4_K_M",
+      "size": 4402341478,
+      "purpose": "Mistral 7B: dependable, fast, no thinking mode.",
+      "tags": [
+        "general",
+        "tools"
+      ],
+      "roles": [
+        "main",
+        "final"
+      ]
+    },
+    {
+      "name": "mistral-nemo:12b",
+      "family": "mistral-nemo",
+      "parameter_size": "12B",
+      "quantization": "Q4_K_M",
+      "size": 7623566950,
+      "purpose": "Mistral Nemo, 128k context, good tool use.",
+      "tags": [
+        "general",
+        "tools",
+        "long-context"
+      ],
+      "roles": [
+        "main",
+        "planning"
+      ]
+    },
+    {
+      "name": "mistral-small:24b",
+      "family": "mistral-small",
+      "parameter_size": "24B",
+      "quantization": "Q4_K_M",
+      "size": 15354508083,
+      "purpose": "Mistral Small 3: near-large quality at 24B. Wants a quiet card.",
+      "tags": [
+        "general",
+        "tools",
+        "large"
+      ],
+      "roles": [
+        "main",
+        "planning"
+      ]
+    },
+    {
+      "name": "granite3.3:8b",
+      "family": "granite3.3",
+      "parameter_size": "8B",
+      "quantization": "Q4_K_M",
+      "size": 5261334937,
+      "purpose": "IBM Granite 3.3: Apache-2.0, tuned for tool use and RAG.",
+      "tags": [
+        "general",
+        "tools",
+        "rag"
+      ],
+      "roles": [
+        "main"
+      ]
+    },
+    {
+      "name": "olmo2:7b",
+      "family": "olmo2",
+      "parameter_size": "7B",
+      "quantization": "Q4_K_M",
+      "size": 4831838208,
+      "purpose": "Fully open model (data and code published), Apache-2.0.",
+      "tags": [
+        "general",
+        "open"
+      ],
+      "roles": [
+        "main"
+      ]
+    },
+    {
+      "name": "smollm2:1.7b",
+      "family": "smollm2",
+      "parameter_size": "1.7B",
+      "quantization": "Q4_K_M",
+      "size": 1932735283,
+      "purpose": "Small on-device model; fine for routing and short answers.",
+      "tags": [
+        "general",
+        "tiny"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "tinyllama:1.1b",
+      "family": "tinyllama",
+      "parameter_size": "1.1B",
+      "quantization": "Q4_K_M",
+      "size": 644245094,
+      "purpose": "Smallest usable chat model. Mostly for smoke tests.",
+      "tags": [
+        "general",
+        "tiny"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "gpt-oss:20b",
+      "family": "gpt-oss",
+      "parameter_size": "20B",
+      "quantization": "MXFP4",
+      "size": 13793441244,
+      "purpose": "OpenAI's open-weight 20B with a reasoning-effort control and tool use.",
+      "tags": [
+        "general",
+        "reasoning",
+        "tools",
+        "large"
+      ],
+      "roles": [
+        "main",
+        "planning"
+      ]
+    },
+    {
+      "name": "deepseek-r1:1.5b",
+      "family": "deepseek-r1",
+      "parameter_size": "1.5B",
+      "quantization": "Q4_K_M",
+      "size": 1181116006,
+      "purpose": "Distilled R1. Shows its thinking; small enough to stay resident.",
+      "tags": [
+        "reasoning",
+        "tiny"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "deepseek-r1:7b",
+      "family": "deepseek-r1",
+      "parameter_size": "7B",
+      "quantization": "Q4_K_M",
+      "size": 5046586572,
+      "purpose": "Distilled R1 at 7B. Good step-by-step planning, slower per answer.",
+      "tags": [
+        "reasoning"
+      ],
+      "roles": [
+        "planning"
+      ]
+    },
+    {
+      "name": "deepseek-r1:8b",
+      "family": "deepseek-r1",
+      "parameter_size": "8B",
+      "quantization": "Q4_K_M",
+      "size": 5583457484,
+      "purpose": "Distilled R1 on a Llama 8B base.",
+      "tags": [
+        "reasoning"
+      ],
+      "roles": [
+        "planning"
+      ]
+    },
+    {
+      "name": "deepseek-r1:14b",
+      "family": "deepseek-r1",
+      "parameter_size": "14B",
+      "quantization": "Q4_K_M",
+      "size": 9663676416,
+      "purpose": "Distilled R1 at 14B; the best of the small R1s at planning.",
+      "tags": [
+        "reasoning"
+      ],
+      "roles": [
+        "planning"
+      ]
+    },
+    {
+      "name": "deepseek-r1:32b",
+      "family": "deepseek-r1",
+      "parameter_size": "32B",
+      "quantization": "Q4_K_M",
+      "size": 21474836480,
+      "purpose": "Distilled R1 at 32B. Needs the card to itself.",
+      "tags": [
+        "reasoning",
+        "large"
+      ],
+      "roles": [
+        "planning"
+      ]
+    },
+    {
+      "name": "magistral:24b",
+      "family": "magistral",
+      "parameter_size": "24B",
+      "quantization": "Q4_K_M",
+      "size": 15354508083,
+      "purpose": "Mistral's reasoning model; traces its steps in the answer.",
+      "tags": [
+        "reasoning",
+        "large"
+      ],
+      "roles": [
+        "planning"
+      ]
+    },
+    {
+      "name": "qwen2.5-coder:1.5b",
+      "family": "qwen2.5-coder",
+      "parameter_size": "1.5B",
+      "quantization": "Q4_K_M",
+      "size": 1073741824,
+      "purpose": "Tiny code model for completion.",
+      "tags": [
+        "code",
+        "tiny"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "qwen2.5-coder:3b",
+      "family": "qwen2.5-coder",
+      "parameter_size": "3B",
+      "quantization": "Q4_K_M",
+      "size": 2040109465,
+      "purpose": "Small code model; fill-in-the-middle completion.",
+      "tags": [
+        "code",
+        "small"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "qwen2.5-coder:7b",
+      "family": "qwen2.5-coder",
+      "parameter_size": "7B",
+      "quantization": "Q4_K_M",
+      "size": 5046586572,
+      "purpose": "Strong local coding model at 7B. Writes and fixes scripts.",
+      "tags": [
+        "code"
+      ],
+      "roles": [
+        "main"
+      ]
+    },
+    {
+      "name": "qwen2.5-coder:14b",
+      "family": "qwen2.5-coder",
+      "parameter_size": "14B",
+      "quantization": "Q4_K_M",
+      "size": 9663676416,
+      "purpose": "Coder at 14B: better at whole-file edits and refactors.",
+      "tags": [
+        "code"
+      ],
+      "roles": [
+        "main"
+      ]
+    },
+    {
+      "name": "qwen2.5-coder:32b",
+      "family": "qwen2.5-coder",
+      "parameter_size": "32B",
+      "quantization": "Q4_K_M",
+      "size": 21474836480,
+      "purpose": "The strongest local Qwen coder. Needs a quiet card.",
+      "tags": [
+        "code",
+        "large"
+      ],
+      "roles": [
+        "main"
+      ]
+    },
+    {
+      "name": "devstral:24b",
+      "family": "devstral",
+      "parameter_size": "24B",
+      "quantization": "Q4_K_M",
+      "size": 15354508083,
+      "purpose": "Mistral's agentic coding model: built to use tools and edit repositories.",
+      "tags": [
+        "code",
+        "tools",
+        "large"
+      ],
+      "roles": [
+        "main"
+      ]
+    },
+    {
+      "name": "codellama:7b",
+      "family": "codellama",
+      "parameter_size": "7B",
+      "quantization": "Q4_K_M",
+      "size": 4080218931,
+      "purpose": "Meta's code Llama. Older, still handy for completion.",
+      "tags": [
+        "code"
+      ],
+      "roles": []
+    },
+    {
+      "name": "codegemma:7b",
+      "family": "codegemma",
+      "parameter_size": "7B",
+      "quantization": "Q4_K_M",
+      "size": 5368709120,
+      "purpose": "Google's code model, good at fill-in-the-middle.",
+      "tags": [
+        "code"
+      ],
+      "roles": []
+    },
+    {
+      "name": "starcoder2:3b",
+      "family": "starcoder2",
+      "parameter_size": "3B",
+      "quantization": "Q4_K_M",
+      "size": 1825361100,
+      "purpose": "Permissive code completion model trained on The Stack v2.",
+      "tags": [
+        "code",
+        "small"
+      ],
+      "roles": []
+    },
+    {
+      "name": "llava:7b",
+      "family": "llava",
+      "parameter_size": "7B",
+      "quantization": "Q4_K_M",
+      "size": 5046586572,
+      "purpose": "Reads images: screenshots, diagrams, photos. The usual first vision model.",
+      "tags": [
+        "vision"
+      ],
+      "roles": []
+    },
+    {
+      "name": "llama3.2-vision:11b",
+      "family": "llama3.2-vision",
+      "parameter_size": "11B",
+      "quantization": "Q4_K_M",
+      "size": 8482560409,
+      "purpose": "Llama 3.2 with image understanding; good at screenshots and charts.",
+      "tags": [
+        "vision"
+      ],
+      "roles": []
+    },
+    {
+      "name": "minicpm-v:8b",
+      "family": "minicpm-v",
+      "parameter_size": "8B",
+      "quantization": "Q4_K_M",
+      "size": 5905580032,
+      "purpose": "Strong OCR and screenshot reading for its size.",
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "roles": []
+    },
+    {
+      "name": "moondream:1.8b",
+      "family": "moondream",
+      "parameter_size": "1.8B",
+      "quantization": "Q4_K_M",
+      "size": 1825361100,
+      "purpose": "Tiny vision model. Quick captions and yes/no questions about an image.",
+      "tags": [
+        "vision",
+        "tiny"
+      ],
+      "roles": []
+    },
+    {
+      "name": "qwen2.5vl:7b",
+      "family": "qwen2.5vl",
+      "parameter_size": "7B",
+      "quantization": "Q4_K_M",
+      "size": 6442450944,
+      "purpose": "Qwen vision-language: reads UI screenshots and documents, points at elements.",
+      "tags": [
+        "vision",
+        "ocr",
+        "ui"
+      ],
+      "roles": []
+    },
+    {
+      "name": "nomic-embed-text",
+      "family": "nomic-embed-text",
+      "parameter_size": "137M",
+      "quantization": "F16",
+      "size": 289910292,
+      "purpose": "Text embeddings for the knowledge base. Small and fast.",
+      "tags": [
+        "embedding",
+        "rag",
+        "tiny"
+      ],
+      "roles": []
+    },
+    {
+      "name": "mxbai-embed-large",
+      "family": "mxbai-embed-large",
+      "parameter_size": "335M",
+      "quantization": "F16",
+      "size": 719407022,
+      "purpose": "Larger embedding model; better retrieval than nomic at more cost.",
+      "tags": [
+        "embedding",
+        "rag"
+      ],
+      "roles": []
+    },
+    {
+      "name": "bge-m3",
+      "family": "bge-m3",
+      "parameter_size": "567M",
+      "quantization": "F16",
+      "size": 1288490188,
+      "purpose": "Multilingual embeddings, long inputs. Good for mixed-language notes.",
+      "tags": [
+        "embedding",
+        "rag",
+        "multilingual"
+      ],
+      "roles": []
+    },
+    {
+      "name": "embeddinggemma",
+      "family": "embeddinggemma",
+      "parameter_size": "308M",
+      "quantization": "F16",
+      "size": 665719930,
+      "purpose": "Google's small embedding model, 100+ languages.",
+      "tags": [
+        "embedding",
+        "rag",
+        "multilingual"
+      ],
+      "roles": []
+    },
+    {
+      "name": "gemma4:e2b",
+      "family": "gemma4",
+      "parameter_size": "2B",
+      "quantization": "Q4_K_M",
+      "size": 4587156505,
+      "purpose": "Gemma 4 effective-2B: text, image and audio input, thinking switchable; the smallest Gemma 4.",
+      "tags": [
+        "general",
+        "vision",
+        "audio",
+        "small"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "gemma4:e4b",
+      "family": "gemma4",
+      "parameter_size": "4.5B",
+      "quantization": "Q4_K_M",
+      "size": 6583656505,
+      "purpose": "Gemma 4 effective-4.5B (the library's gemma4:latest): text, image and audio input, thinking switchable.",
+      "tags": [
+        "general",
+        "vision",
+        "audio"
+      ],
+      "roles": [
+        "main",
+        "fast",
+        "final"
+      ]
+    },
+    {
+      "name": "gemma4:12b",
+      "family": "gemma4",
+      "parameter_size": "12B",
+      "quantization": "Q4_K_M",
+      "size": 8021618941,
+      "purpose": "Dense 12B Gemma 4 with image input and 256K context; the step up from e4b that still leaves room beside a fast model.",
+      "tags": [
+        "general",
+        "vision",
+        "tools",
+        "reasoning"
+      ],
+      "roles": [
+        "main",
+        "planning",
+        "final"
+      ]
+    },
+    {
+      "name": "gemma4:26b",
+      "family": "gemma4",
+      "parameter_size": "26B-A4B",
+      "quantization": "Q4_K_M",
+      "size": 18731025629,
+      "purpose": "Gemma 4 mixture-of-experts (25B total, a few billion active): fast decode for its size; 256K context.",
+      "tags": [
+        "general",
+        "vision",
+        "tools",
+        "reasoning",
+        "large"
+      ],
+      "roles": [
+        "main",
+        "planning",
+        "final"
+      ]
+    },
+    {
+      "name": "gemma4:31b",
+      "family": "gemma4",
+      "parameter_size": "31B",
+      "quantization": "Q4_K_M",
+      "size": 20385458234,
+      "purpose": "Dense 31B Gemma 4: the strongest Gemma 4, fills a 24 GB card by itself.",
+      "tags": [
+        "general",
+        "vision",
+        "tools",
+        "reasoning",
+        "large"
+      ],
+      "roles": [
+        "main",
+        "planning",
+        "final"
+      ]
+    },
+    {
+      "name": "qwen3.5:2b",
+      "family": "qwen3.5",
+      "parameter_size": "2B",
+      "quantization": "Q4_K_M",
+      "size": 2741192820,
+      "purpose": "Qwen 3.5 2B: a small fast model for votes and summaries.",
+      "tags": [
+        "general",
+        "small"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "qwen3.5:4b",
+      "family": "qwen3.5",
+      "parameter_size": "4B",
+      "quantization": "Q4_K_M",
+      "size": 3389983735,
+      "purpose": "Qwen 3.5 4B: a resident fast model with tool use.",
+      "tags": [
+        "general",
+        "tools",
+        "small"
+      ],
+      "roles": [
+        "fast"
+      ]
+    },
+    {
+      "name": "qwen3.5:9b",
+      "family": "qwen3.5",
+      "parameter_size": "9B",
+      "quantization": "Q4_K_M",
+      "size": 6594474711,
+      "purpose": "Qwen 3.5 9B: a mid-size general model with tool use and 256K context.",
+      "tags": [
+        "general",
+        "tools",
+        "reasoning"
+      ],
+      "roles": [
+        "main",
+        "planning",
+        "final"
+      ]
+    },
+    {
+      "name": "qwen3.5:27b",
+      "family": "qwen3.5",
+      "parameter_size": "27B",
+      "quantization": "Q4_K_M",
+      "size": 17420432728,
+      "purpose": "Qwen 3.5 27B dense: strong agentic coding and tool use; 256K context.",
+      "tags": [
+        "general",
+        "coding",
+        "tools",
+        "reasoning",
+        "large"
+      ],
+      "roles": [
+        "main",
+        "planning",
+        "final"
+      ]
+    },
+    {
+      "name": "qwen3.6:27b",
+      "family": "qwen3.6",
+      "parameter_size": "27B",
+      "quantization": "Q4_K_M",
+      "size": 17769076933,
+      "purpose": "Qwen 3.6 27B dense: the strongest open model that fits a 24 GB card (SWE-bench Verified 77.2); tool use, structured output, thinking switchable, 256K context.",
+      "tags": [
+        "general",
+        "coding",
+        "tools",
+        "reasoning",
+        "large"
+      ],
+      "roles": [
+        "main",
+        "planning",
+        "final"
+      ]
+    },
+    {
+      "name": "qwen3.6:35b",
+      "family": "qwen3.6",
+      "parameter_size": "35B-A3B",
+      "quantization": "Q4_K_M",
+      "size": 22621314381,
+      "purpose": "Qwen 3.6 35B mixture-of-experts: 3B active, fast decode; needs the whole 24 GB card.",
+      "tags": [
+        "general",
+        "coding",
+        "tools",
+        "reasoning",
+        "large"
+      ],
+      "roles": [
+        "main",
+        "planning",
+        "final"
+      ]
+    },
+    {
+      "name": "qwen3-coder:30b",
+      "family": "qwen3-coder",
+      "parameter_size": "30B-A3B",
+      "quantization": "Q4_K_M",
+      "size": 18556700761,
+      "purpose": "Qwen 3 Coder mixture-of-experts: agentic coding with 256K native context, small-model speed.",
+      "tags": [
+        "coding",
+        "tools",
+        "large"
+      ],
+      "roles": [
+        "main",
+        "planning"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "name": "close_app",
+  "description": "Close a running desktop application by name (asks first: unsaved work could be lost).",
+  "triggers": [
+    "^\\s*(?:(?:can|could|would|will)\\s+you\\s+)?(?:please\\s+)?(?:close|quit|exit)\\s+(?:the\\s+)?(?!process\\b)(?P<app>[a-z0-9](?:(?!\\s+(?:and|then|type|write|paste|,)\\b)[a-z0-9 \\-]){1,40}?)(?:\\s+(?:app|application|program|window))?(?:\\s+please)?[.!?]*\\s*$",
+    "^\\s*(?:(?:can|could|would|will)\\s+you\\s+)?(?:please\\s+)?(?:ensure|make\\s+sure)\\s+(?:that\\s+)?(?P<app>[a-z0-9](?:(?!\\s+(?:and|then|type|write|paste|,)\\b)[a-z0-9 \\-]){1,40}?)\\s+(?:is\\s+)?(?:not\\s+open|closed|not\\s+running|shut\\s+down)[.!?]*\\s*$",
+    "^\\s*(?P<app>[a-z0-9](?:(?!\\s+(?:and|then|type|write|paste|,)\\b)[a-z0-9 \\-]){1,40}?)\\s+(?:is\\s+)?(?:not\\s+open|closed|not\\s+running)[.!?]*\\s*$"
+  ],
+  "examples": [
+    "close notepad",
+    "quit calculator",
+    "exit chrome",
+    "make sure notepad is closed",
+    "ensure paint is not running",
+    "notepad is not running"
+  ],
+  "keywords": [
+    "close",
+    "quit",
+    "exit"
+  ],
+  "steps": [
+    {
+      "tool": "app_close",
+      "args": {
+        "app_id": "{{app.app_id}}"
+      }
+    },
+    {
+      "tool": "__sleep__",
+      "args": {
+        "ms": 800
+      }
+    },
+    {
+      "tool": "process_list",
+      "args": {
+        "filter": "{{app.process}}"
+      },
+      "optional": true,
+      "capture": {
+        "read_back_key": "process_state"
+      }
+    }
+  ],
+  "render": "Closed **{{app.title_hint}}**.",
+  "read_only": false,
+  "destructive": true,
+  "confirm": true,
+  "confirm_prompt": "Close {{app.title_hint}}? Anything unsaved in it could be lost."
+}

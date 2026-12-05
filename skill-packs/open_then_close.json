@@ -1,0 +1,73 @@
+{
+  "name": "open_then_close",
+  "description": "Launch an app, wait for its window, then close only the instance it launched and confirm it is gone (a round-trip check of desktop control).",
+  "triggers": [
+    "^\\s*(?:(?:can|could|would|will)\\s+you\\s+)?(?:please\\s+)?(?:open|launch|start|run)\\s+(?:up\\s+)?(?:the\\s+)?(?!ports\\b|url\\b|link\\b|folder\\b|file\\b|directory\\b|windows\\b|a\\s|an\\s|my\\s|this\\s|that\\s)(?P<app>[a-z0-9](?:(?!\\s+(?:and|then|type|write|paste|,)\\b)[a-z0-9 \\-]){1,40}?)\\s*(?:[,;]\\s*(?:and\\s+)?(?:then\\s+)?|\\s+and\\s+(?:then\\s+)?|\\s+then\\s+)(?:close|quit|exit)\\s+(?:it|the\\s+app|the\\s+application|the\\s+window)(?:\\s+again)?[.!?]*\\s*$"
+  ],
+  "examples": [
+    "Open Paint, then close it again",
+    "launch calc and close it",
+    "open notepad then close it",
+    "start notepad and then quit it"
+  ],
+  "keywords": [
+    "open",
+    "close",
+    "then",
+    "again"
+  ],
+  "steps": [
+    {
+      "tool": "app_launch",
+      "args": {
+        "app_id": "{{app.app_id}}"
+      },
+      "capture": {
+        "read_back_key": "launched",
+        "fields": {
+          "launched_pid": "pid"
+        }
+      }
+    },
+    {
+      "tool": "window_wait",
+      "args": {
+        "process": "{{app.process}}",
+        "title": "{{app.title_hint}}",
+        "timeout_ms": 8000
+      },
+      "optional": true
+    },
+    {
+      "tool": "__sleep__",
+      "args": {
+        "ms": 1000
+      }
+    },
+    {
+      "tool": "app_close",
+      "args": {
+        "pid": "{{launched_pid}}"
+      }
+    },
+    {
+      "tool": "__sleep__",
+      "args": {
+        "ms": 800
+      }
+    },
+    {
+      "tool": "process_list",
+      "args": {
+        "filter": "{{app.process}}"
+      },
+      "capture": {
+        "read_back_key": "process_state"
+      }
+    }
+  ],
+  "render": "Opened **{{app.title_hint}}** (pid {{launched_pid}}), then closed it. {{app.process}} processes still running: {{process_state.count}}.",
+  "read_only": false,
+  "destructive": false,
+  "confirm": false
+}

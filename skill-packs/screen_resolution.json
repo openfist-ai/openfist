@@ -1,0 +1,46 @@
+{
+  "name": "screen_resolution",
+  "description": "Report the display resolution(s).",
+  "triggers": [
+    "\\b(?:screen|display|monitor)\\s+resolution\\b",
+    "\\bwhat\\s+resolution\\s+(?:is|am\\s+i)\\b",
+    "\\bhow\\s+many\\s+(?:monitors|displays|screens)\\b"
+  ],
+  "examples": [
+    "screen resolution",
+    "what resolution is my monitor",
+    "how many monitors do I have"
+  ],
+  "keywords": [
+    "screen",
+    "display",
+    "monitor",
+    "resolution"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { '{0}  {1}x{2}{3}' -f $_.DeviceName, $_.Bounds.Width, $_.Bounds.Height, ($(if ($_.Primary) { ' (primary)' } else { '' })) }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "system_profiler SPDisplaysDataType | grep -E 'Resolution|Display Type' | sed 's/^ *//'"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "xrandr --query 2>/dev/null | grep ' connected' || echo 'No X display available.'"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Displays:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

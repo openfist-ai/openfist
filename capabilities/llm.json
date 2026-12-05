@@ -1,0 +1,35 @@
+{
+  "name": "llm",
+  "description": "The agent's reasoning model, served by Ollama. On the hot path of every planning, verification and step decision.",
+  "weights": {
+    "source": "ollama",
+    "repo": "gemma4",
+    "note": "pulled by `ollama pull` into the llm container's volume, not downloaded by the installer"
+  },
+  "runtime": {
+    "accelerator": "cuda",
+    "note": "container: llm. Needs a GPU passthrough override or Ollama silently runs on CPU at ~1/15 the speed."
+  },
+  "service": {
+    "port": 11434,
+    "health_path": "/api/tags",
+    "unload_path": "/api/generate",
+    "unload_note": "Ollama has no /unload endpoint: a model lets go when a request sets keep_alive to 0. _broker_unload special-cases api.shape=='ollama' and reads /api/ps back afterwards, because an unload that did not happen must never be reported as room made.",
+    "url_env": "OPENFIST_LLM_API",
+    "unload_style": "ollama"
+  },
+  "vram": {
+    "load_mb": 10100,
+    "cold_start_seconds": 15.0,
+    "pinned": false,
+    "evictable": true,
+    "measured": "gemma4 Q4_K_M at num_ctx 8192 with q8_0 KV: weights 8.9 GiB + KV 163.6 MiB + compute graph 218 MiB = 9.9 GiB (`ollama ps` size_vram 10,586,274,688 B), measured on the RTX 3090 2026-09-05. The previous 3600 was an estimate written before the model was chosen, and it understated the pin by 3x.",
+    "cold_start_note": "15 s is the normal figure. Measured 115 s on 2026-09-05 when the card was already at 21.8 GB from desktop apps and WDDM had to page the weights in -- the reason to watch non-AI VRAM, not a reason to change the estimate.",
+    "min_idle_seconds": 180.0,
+    "why_not_pinned": "Unpinned 2026-09-05. A 10,100 MB pin on a 24 GB card that the desktop already holds 11 GB of means SDXL (7,000 MB) can never be resident beside it -- measured 500 MB free with the LLM warm. Many capabilities on one card is the whole point of this system, and a pin is a decision made once at build time against a card whose free space moves all day. The broker's own idle/cold_start policy already protects a 15 s-reload model on merit; min_idle_seconds is the floor under it so the reasoning model is never evicted between two steps of the same agent run."
+  },
+  "api": {
+    "shape": "ollama",
+    "tools_exposed": []
+  }
+}

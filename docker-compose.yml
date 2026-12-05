@@ -1,0 +1,376 @@
+services:
+  llm:
+    container_name: llm
+    build:
+      context: ./llm
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4}
+      OLLAMA_NUM_GPU: ${OPENFIST_GPU_MAX_LAYERS:-999}
+      # Single-GPU serving defaults (see PERFORMANCE_SPEEDUP_PLAN.md / audit):
+      #  - flash attention + q8_0 KV cache roughly halve KV-cache VRAM at the same quality
+      #  - NUM_PARALLEL=1: Ollama otherwise picks up to 4 slots and multiplies KV memory by 4
+      #  - MAX_LOADED_MODELS=2: a small "fast" model can stay resident next to gemma4 without evicting it
+      #  - KEEP_ALIVE: 30m, NOT -1. This is a real decision, not a default (2026-09-05).
+      #    gemma4 holds 10,100 MB. Pinning it on a 24 GB card the desktop already uses 11 GB of
+      #    means SDXL (7,000 MB) can never be resident beside it -- measured 500 MB free with the
+      #    LLM warm. The VRAM broker protects the model on merit instead (idle/cold_start, with a
+      #    180 s floor from capabilities/llm.json), which is what lets several capabilities live
+      #    on one card. NOTE: the per-request keep_alive the service sends WINS over this value,
+      #    so OPENFIST_LLM_KEEP_ALIVE in .env is the one that actually decides; they are kept
+      #    equal here so reading either one tells the truth, and a test asserts they agree.
+      OLLAMA_FLASH_ATTENTION: ${OLLAMA_FLASH_ATTENTION:-1}
+      OLLAMA_KV_CACHE_TYPE: ${OLLAMA_KV_CACHE_TYPE:-q8_0}
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-1}
+      OLLAMA_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:-3}   # 11db: main + fast + the embedding model, so a third never evicts the first
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
+    ports:
+      - "${OLLAMA_BIND:-127.0.0.1}:${OLLAMA_PORT:-11434}:11434"
+    networks:
+      - openfist_net
+    volumes:
+      # 11bn: one model store, two runtimes. By default the models live in the named volume
+      # llm_data, which is inside the Rancher WSL distro -- when Docker is down, so are they, and
+      # a native Ollama would have to download its own 10 GB gemma4. Set
+      # OPENFIST_OLLAMA_MODELS_DIR in .env to a Windows folder (e.g. D:\openfist\models) and
+      # point the native Ollama's OLLAMA_MODELS at the same folder, and both runtimes share ONE
+      # copy of every model. Opt-in, because switching moves where the blobs live: copy them out
+      # of the volume first (docker cp openfist-llm-1:/root/.ollama/. D:\openfist\models).
+      - ${OPENFIST_OLLAMA_MODELS_DIR:-llm_data}:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:11434/api/tags >/dev/null || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 600s
+    restart: unless-stopped
+
+  openfist-runner:
+    container_name: openfist-runner
+    # Every OPENFIST_* setting in .env reaches the container, not only the ones spelled out
+    # below. Without this, compose reads .env purely for ${...} substitution and any setting
+    # that is not listed under environment: is silently ignored inside the container -- which
+    # is exactly how a correct OPENFIST_IMAGE_API_URL still produced "no image generator
+    # configured" on 2026-09-05. Explicit environment: entries still win, so they keep
+    # supplying the documented defaults.
+    env_file:
+      - .env
+    build:
+      context: ./openfist-runner
+    environment:
+      RUNNER_HOST: 0.0.0.0
+      RUNNER_PORT: 8090
+      WORKSPACE_ROOT: /workspace
+      OPENFIST_ALLOWED_COMMANDS: ${OPENFIST_ALLOWED_COMMANDS:-ls,cat,echo,pwd,python,python3,pip,node,npm,git,curl,grep,find,head,tail,wc,sed,awk,cp,mv,mkdir,touch}
+      OPENFIST_ARTIFACT_SCAN_MAX_FILES: ${OPENFIST_ARTIFACT_SCAN_MAX_FILES:-5000}
+      OPENFIST_ARTIFACT_LIST_MAX_FILES: ${OPENFIST_ARTIFACT_LIST_MAX_FILES:-5000}
+      OPENFIST_ARTIFACT_LIST_CACHE_SECONDS: ${OPENFIST_ARTIFACT_LIST_CACHE_SECONDS:-3}
+      OPENFIST_HOST_CONTROL_ENABLED: ${OPENFIST_HOST_CONTROL_ENABLED:-true}
+      OPENFIST_HOST_CONTROL_URL: ${OPENFIST_HOST_CONTROL_URL:-http://host.docker.internal:8091}
+      OPENFIST_HOST_CONTROL_FALLBACK_URLS: ${OPENFIST_HOST_CONTROL_FALLBACK_URLS:-http://host.rancher-desktop.internal:8091}
+      OPENFIST_HOST_CONTROL_API_KEY: ${OPENFIST_HOST_CONTROL_API_KEY:-}
+      OPENFIST_ALLOWED_HOST_TOOLS: ${OPENFIST_ALLOWED_HOST_TOOLS:-browser_open,keyboard_type,keyboard_hotkey,mouse_move,mouse_click,screenshot,screen_capture,app_launch,app_close,window_list,window_focus,window_wait,window_bounds,process_list,clipboard_read,clipboard_write,notification_send,text_insert,active_window_read,file_create,file_read,file_update,file_delete,folder_list,folder_create,file_search,file_fetch,folder_scan,file_move,browser_session_open,browser_navigate,browser_wait,browser_extract,browser_click,browser_type,browser_find_element,browser_screenshot,browser_select_option,browser_owner_view,browser_owner_input,browser_session_tabs,target_discover,observe_state,browser_close,run_script,ui_tree,ui_find,ui_click,ui_set_value,ui_wait_change,screenshot_marks,browser_accessibility,browser_attach,browser_tabs,browser_download,editor_new_document,focused_document,stack_control,gpu_status}
+    networks:
+      - openfist_net
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${OPENFIST_RUNNER_BIND:-127.0.0.1}:${OPENFIST_RUNNER_PORT:-8090}:8090"  # /run and /tool have no auth; keep off the LAN
+    volumes:
+      - openfist_workspace:/workspace
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=5)\" || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  openfist:
+    container_name: openfist
+    # Every OPENFIST_* setting in .env reaches the container, not only the ones spelled out
+    # below. Without this, compose reads .env purely for ${...} substitution and any setting
+    # that is not listed under environment: is silently ignored inside the container -- which
+    # is exactly how a correct OPENFIST_IMAGE_API_URL still produced "no image generator
+    # configured" on 2026-09-05. Explicit environment: entries still win, so they keep
+    # supplying the documented defaults.
+    env_file:
+      - .env
+    build:
+      context: ./openfist-service
+    depends_on:
+      llm:
+        condition: service_healthy
+      openfist-runner:
+        condition: service_healthy
+      openfist-voice:
+        condition: service_started
+    environment:
+      OPENFIST_HOST: 0.0.0.0
+      OPENFIST_PORT: ${OPENFIST_PORT:-8080}
+      OPENFIST_LLM_API: ${OPENFIST_LLM_API:-http://llm:11434}
+      OPENFIST_TOOL_RUNNER_URL: ${OPENFIST_TOOL_RUNNER_URL:-http://openfist-runner:8090}
+      OPENFIST_VOICE_SERVICE_URL: ${OPENFIST_VOICE_SERVICE_URL:-http://openfist-voice:8095}
+      OPENFIST_MATRIX_URL: ${OPENFIST_MATRIX_URL:-http://openfist-matrix:6167}   # 11cw: the stack's own chat server
+      OPENFIST_MATRIX_SERVER_NAME: ${OPENFIST_MATRIX_SERVER_NAME:-openfist.local}
+      OPENFIST_MATRIX_REGISTRATION_TOKEN: ${OPENFIST_MATRIX_REGISTRATION_TOKEN:-}
+      OPENFIST_MEMORY_DB: ${OPENFIST_MEMORY_DB:-/data/openfist.db}
+      OPENFIST_AGENT_MAX_STEPS: ${OPENFIST_AGENT_MAX_STEPS:-12}
+      OPENFIST_TOOL_TIMEOUT_SECONDS: ${OPENFIST_TOOL_TIMEOUT_SECONDS:-30}
+      OPENFIST_AGENT_STAGE1_TIMEOUT_SECONDS: ${OPENFIST_AGENT_STAGE1_TIMEOUT_SECONDS:-90}
+      OPENFIST_AGENT_RETRY_ATTEMPTS: ${OPENFIST_AGENT_RETRY_ATTEMPTS:-2}
+      OPENFIST_AGENT_RETRY_BACKOFF_SECONDS: ${OPENFIST_AGENT_RETRY_BACKOFF_SECONDS:-0.75}
+      OPENFIST_AGENT_ADAPTIVE_STEP_BONUS: ${OPENFIST_AGENT_ADAPTIVE_STEP_BONUS:-4}
+      OPENFIST_AGENT_PERSISTENCE_MAX_STEPS: ${OPENFIST_AGENT_PERSISTENCE_MAX_STEPS:-16}
+      OPENFIST_AGENT_DECISION_RETRY_LIMIT: ${OPENFIST_AGENT_DECISION_RETRY_LIMIT:-3}
+      OPENFIST_AGENT_DEAD_END_STREAK: ${OPENFIST_AGENT_DEAD_END_STREAK:-3}
+      OPENFIST_AGENT_ESCALATION_LADDER: ${OPENFIST_AGENT_ESCALATION_LADDER:-replan,alternate_tool,alternate_model,narrower_subgoal,clarification_prompt}
+      OPENFIST_AGENT_VERIFIER_ENABLED: ${OPENFIST_AGENT_VERIFIER_ENABLED:-true}
+      OPENFIST_AGENT_VERIFIER_MIN_CONFIDENCE: ${OPENFIST_AGENT_VERIFIER_MIN_CONFIDENCE:-0.74}
+      OPENFIST_AGENT_POLICY_MATRIX_ENABLED: ${OPENFIST_AGENT_POLICY_MATRIX_ENABLED:-true}
+      OPENFIST_AGENT_TASK_CLASS_MIN_CONFIDENCE: ${OPENFIST_AGENT_TASK_CLASS_MIN_CONFIDENCE:-general:0.74,artifact_generation:0.8,desktop_control:0.7,automation_workflow:0.82,information_lookup:0.66}
+      OPENFIST_AGENT_SUBGOAL_MIN_SCORE: ${OPENFIST_AGENT_SUBGOAL_MIN_SCORE:-0.6}
+      OPENFIST_AGENT_REASONING_SUMMARY_VERBOSITY: ${OPENFIST_AGENT_REASONING_SUMMARY_VERBOSITY:-balanced}
+      OPENFIST_GPU_ENABLED: ${OPENFIST_GPU_ENABLED:-true}
+      OPENFIST_GPU_USAGE_PERCENT: ${OPENFIST_GPU_USAGE_PERCENT:-100}
+      OPENFIST_GPU_MAX_LAYERS: ${OPENFIST_GPU_MAX_LAYERS:-999}
+      # --- single-GPU efficiency / grounding settings (audit batch) ---
+      OPENFIST_LLM_NUM_CTX: ${OPENFIST_LLM_NUM_CTX:-8192}
+      OPENFIST_LLM_JSON_MODE: ${OPENFIST_LLM_JSON_MODE:-true}
+      OPENFIST_LLM_HTTP_TIMEOUT_SECONDS: ${OPENFIST_LLM_HTTP_TIMEOUT_SECONDS:-120}
+      OPENFIST_LLM_KEEP_ALIVE: ${OPENFIST_LLM_KEEP_ALIVE:-30m}
+      OPENFIST_LLM_TELEMETRY_ENABLED: ${OPENFIST_LLM_TELEMETRY_ENABLED:-true}
+      OPENFIST_AGENT_WALL_CLOCK_BUDGET_SECONDS: ${OPENFIST_AGENT_WALL_CLOCK_BUDGET_SECONDS:-900}
+      OPENFIST_AGENT_VISION_ENABLED: ${OPENFIST_AGENT_VISION_ENABLED:-false}
+      OPENFIST_AGENT_VISION_MAX_WIDTH: ${OPENFIST_AGENT_VISION_MAX_WIDTH:-1280}
+      OPENFIST_MEMORY_MIN_RELEVANCE: ${OPENFIST_MEMORY_MIN_RELEVANCE:-0.10}
+      # --- model tiers / thinking budget (phase 4) ---
+      OPENFIST_AGENT_FAST_MODEL: ${OPENFIST_AGENT_FAST_MODEL:-}
+      OPENFIST_AGENT_FINAL_MODEL: ${OPENFIST_AGENT_FINAL_MODEL:-}
+      OPENFIST_AGENT_PLANNING_MODEL: ${OPENFIST_AGENT_PLANNING_MODEL:-}
+      OPENFIST_AGENT_STEP_CASCADE: ${OPENFIST_AGENT_STEP_CASCADE:-true}
+      OPENFIST_AGENT_DETERMINISTIC_DESKTOP_SUMMARY: ${OPENFIST_AGENT_DETERMINISTIC_DESKTOP_SUMMARY:-true}
+      OPENFIST_AGENT_PERSONA_IN_STRUCTURED_CALLS: ${OPENFIST_AGENT_PERSONA_IN_STRUCTURED_CALLS:-false}
+      OPENFIST_AGENT_VERIFIER_SAMPLES: ${OPENFIST_AGENT_VERIFIER_SAMPLES:-3}
+      OPENFIST_LLM_NO_THINK_MODELS: ${OPENFIST_LLM_NO_THINK_MODELS:-gemma4,qwen3,deepseek-r1,gpt-oss}
+      OPENFIST_AGENT_FAST_PATHS_ENABLED: ${OPENFIST_AGENT_FAST_PATHS_ENABLED:-true}
+      OPENFIST_AGENT_FAILED_ACTION_RETRIES: ${OPENFIST_AGENT_FAILED_ACTION_RETRIES:-1}
+      OPENFIST_LEARNED_SKILLS_ENABLED: ${OPENFIST_LEARNED_SKILLS_ENABLED:-true}
+      OPENFIST_LEARNED_SKILLS_MIN_RELIABILITY: ${OPENFIST_LEARNED_SKILLS_MIN_RELIABILITY:-0.5}
+      OPENFIST_LEARNED_SKILLS_FUZZY: ${OPENFIST_LEARNED_SKILLS_FUZZY:-true}
+      OPENFIST_AGENT_SKIP_PLANNER_SIMPLE: ${OPENFIST_AGENT_SKIP_PLANNER_SIMPLE:-true}
+      OPENFIST_AGENT_VERIFIER_RETRY: ${OPENFIST_AGENT_VERIFIER_RETRY:-true}
+      OPENFIST_AGENT_STEP_CASCADE_MIN_CONFIDENCE: ${OPENFIST_AGENT_STEP_CASCADE_MIN_CONFIDENCE:-0.7}
+      OPENFIST_TOOL_STATS_FLUSH_EVERY: ${OPENFIST_TOOL_STATS_FLUSH_EVERY:-10}
+      OPENFIST_ADAPTIVE_TOOL_TIMEOUT: ${OPENFIST_ADAPTIVE_TOOL_TIMEOUT:-true}
+      OPENFIST_LLM_CACHE_SECONDS: ${OPENFIST_LLM_CACHE_SECONDS:-45}
+      OPENFIST_LLM_CACHE_MAX_ITEMS: ${OPENFIST_LLM_CACHE_MAX_ITEMS:-500}
+      OPENFIST_PARALLEL_SAFE_TOOLS: ${OPENFIST_PARALLEL_SAFE_TOOLS:-screenshot}
+      OPENFIST_TOOL_RESULT_CACHE_SECONDS: ${OPENFIST_TOOL_RESULT_CACHE_SECONDS:-2}
+      OPENFIST_AGENT_SPECULATIVE_PLAN_ENABLED: ${OPENFIST_AGENT_SPECULATIVE_PLAN_ENABLED:-true}
+      OPENFIST_AGENT_PARALLEL_TOOL_MAX_CALLS: ${OPENFIST_AGENT_PARALLEL_TOOL_MAX_CALLS:-4}
+      OPENFIST_METRIC_WINDOW_SIZE: ${OPENFIST_METRIC_WINDOW_SIZE:-2000}
+      OPENFIST_SPAN_LIMIT: ${OPENFIST_SPAN_LIMIT:-4000}
+      OPENFIST_HEALTH_TIMEOUT_SECONDS: ${OPENFIST_HEALTH_TIMEOUT_SECONDS:-2.5}
+      OPENFIST_AGENT_HOST_TOOLS: ${OPENFIST_AGENT_HOST_TOOLS:-browser_open,keyboard_type,keyboard_hotkey,mouse_move,mouse_click,screenshot,screen_capture,app_launch,app_close,window_list,window_focus,window_wait,window_bounds,process_list,clipboard_read,clipboard_write,notification_send,text_insert,active_window_read,file_create,file_read,file_update,file_delete,folder_list,folder_create,file_search,file_fetch,folder_scan,file_move,browser_session_open,browser_navigate,browser_wait,browser_extract,browser_click,browser_type,browser_find_element,browser_screenshot,browser_select_option,target_discover,observe_state,browser_close,run_script,ui_tree,ui_find,ui_click,ui_set_value,ui_wait_change,screenshot_marks,browser_accessibility,browser_attach,browser_tabs,browser_download,editor_new_document,focused_document,gpu_status}
+      OPENFIST_INTENT_ALIGNMENT_SCENARIO_FILE: ${OPENFIST_INTENT_ALIGNMENT_SCENARIO_FILE:-/app/evaluation/intent_alignment_scenarios.json}
+      OPENFIST_INTENT_CLARIFICATION_CONFIDENCE_THRESHOLD: ${OPENFIST_INTENT_CLARIFICATION_CONFIDENCE_THRESHOLD:-0.68}
+      OPENFIST_INTENT_ALIGNMENT_EVAL_MAX_SCENARIOS: ${OPENFIST_INTENT_ALIGNMENT_EVAL_MAX_SCENARIOS:-30}
+      OPENFIST_INTENT_ALIGNMENT_STRICT_REPLAN_ENABLED: ${OPENFIST_INTENT_ALIGNMENT_STRICT_REPLAN_ENABLED:-true}
+      OPENFIST_DESKTOP_PROTOCOL: ${OPENFIST_DESKTOP_PROTOCOL:-openfist}
+      OPENFIST_DESKTOP_UI_URL: ${OPENFIST_DESKTOP_UI_URL:-http://localhost:8080}
+      OPENFIST_DESKTOP_DOWNLOAD_URL: ${OPENFIST_DESKTOP_DOWNLOAD_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4}
+      OPENFIST_AGENT_PERSONA: ${OPENFIST_AGENT_PERSONA:-}
+      OPENFIST_DEFAULT_CONSTRAINT: ${OPENFIST_DEFAULT_CONSTRAINT:-}
+      OPENFIST_AGENT_REFUSAL_OVERRIDE_ENABLED: ${OPENFIST_AGENT_REFUSAL_OVERRIDE_ENABLED:-true}
+      OPENFIST_LLM_TEMPERATURE: ${OPENFIST_LLM_TEMPERATURE:-0.7}
+      OPENFIST_LLM_NUM_PREDICT: ${OPENFIST_LLM_NUM_PREDICT:-2048}
+      OPENFIST_LLM_TOP_P: ${OPENFIST_LLM_TOP_P:-0.9}
+      OPENFIST_LLM_REPEAT_PENALTY: ${OPENFIST_LLM_REPEAT_PENALTY:-1.1}
+      # --- image generation (REQUIREMENTS "Image generation - settled") ---
+      # The service is in a container: 127.0.0.1 here is the container, not the machine, so the
+      # local image daemon has to be addressed through host.docker.internal. Without these lines
+      # the value in .env is used only for compose substitution and never reaches the service.
+      OPENFIST_IMAGE_API_URL: ${OPENFIST_IMAGE_API_URL:-http://host.docker.internal:7860}
+      OPENFIST_IMAGE_STEPS: ${OPENFIST_IMAGE_STEPS:-4}
+      OPENFIST_IMAGE_WIDTH: ${OPENFIST_IMAGE_WIDTH:-1024}
+      OPENFIST_IMAGE_HEIGHT: ${OPENFIST_IMAGE_HEIGHT:-1024}
+      OPENFIST_IMAGE_BROWSER_SERVICE_URL: ${OPENFIST_IMAGE_BROWSER_SERVICE_URL:-}
+      OPENFIST_MCP_SERVERS: ${OPENFIST_MCP_SERVERS:-}
+      OPENFIST_MCP_TIMEOUT_SECONDS: ${OPENFIST_MCP_TIMEOUT_SECONDS:-45}
+      OPENFIST_MCP_ALLOW_REMOTE: ${OPENFIST_MCP_ALLOW_REMOTE:-false}
+      OPENFIST_MCP_ALLOW_SECRET_EGRESS: ${OPENFIST_MCP_ALLOW_SECRET_EGRESS:-false}
+      OPENFIST_MCP_TRUST: ${OPENFIST_MCP_TRUST:-local}
+      OPENFIST_MCP_REGISTRY: ${OPENFIST_MCP_REGISTRY:-https://registry.modelcontextprotocol.io/v0/servers}
+      OPENFIST_MCP_TRUST_FILE: ${OPENFIST_MCP_TRUST_FILE:-/data/mcp_trust.json}
+    ports:
+      # OPENFIST_BIND=127.0.0.1 in native-front mode: the only way in from the LAN or the
+      # internet is then through Caddy, which is what makes its X-Forwarded-For trustworthy.
+      - "${OPENFIST_BIND:-0.0.0.0}:${OPENFIST_PORT:-8080}:8080"
+    networks:
+      - openfist_net
+    volumes:
+      - openfist_data:/data
+      # The settings editor reads and writes the real .env. Single-file bind mount,
+      # so the service must write it in place rather than replacing it.
+      - ./.env:/app/.env
+      # Capability manifests live at the repo root because the installer reads them
+      # too, which puts them outside this service's build context. Mounting keeps one
+      # source of truth AND means adding a capability is a restart, not a rebuild.
+      - ./capabilities:/app/capabilities:ro
+      # Skill packs (§11af): declarative host-automation skills, one JSON file each. Mounted for
+      # the same reason as the capability packs: adding or editing a skill is a restart (or a
+      # POST /api/skill-packs/reload), never a rebuild.
+      - ./skill-packs:/app/skill-packs:ro
+      # §11an: the downloadable-model suggestions behind the Settings download box.
+      - ./model-catalog.json:/app/model-catalog.json:ro
+      # §11ai: drafts the system writes from its own clean runs; the one writable corner of the skill tree.
+      - ./skill-packs/drafts:/app/skill-packs/drafts
+      # Read-only, and only so the service can answer "does an installer for this
+      # capability actually exist?". Without it the offer says "there is no installer"
+      # for a capability whose installer is sitting right there on the host — the same
+      # boundary mistake as .env not crossing into the container.
+      - ./scripts:/app/scripts:ro
+      - ./tls/data:/app/tls-data:ro   # the local CA, so /trust can hand it to phones over plain http too
+      - ./tls/conf.d:/app/tls-conf:ro  # so /trust and /api/tls know when the public certificate is active
+      - ./native:/app/native-front:ro  # ...and the native front's Caddyfile, which carries the public names (11u)
+      - ./security:/app/security      # banned-addresses.txt: the ban list, at the repo root, deletable
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)\" || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  openfist-matrix:
+    # 11cw: the owner's own chat server (REQUIREMENTS.md 11cw). The phone talks to OpenFist through it;
+    # nothing leaves the owner's machines. Conduit: one small binary, one data directory. It federates
+    # with nobody (ALLOW_FEDERATION false), phones home to nobody (ALLOW_CHECK_FOR_UPDATES false), and
+    # takes a new account only with the registration token the installer wrote into .env. No port is
+    # published: the service proxies /_matrix/* to it through the same HTTPS front as the page, and only
+    # after "connect my phone". Pinned image: an unpinned tag is an unreviewed upgrade on every pull.
+    container_name: openfist-matrix
+    image: matrixconduit/matrix-conduit:v0.10.15
+    environment:
+      CONDUIT_CONFIG: ""                      # configure by environment only
+      CONDUIT_SERVER_NAME: ${OPENFIST_MATRIX_SERVER_NAME:-openfist.local}
+      CONDUIT_DATABASE_BACKEND: rocksdb
+      CONDUIT_DATABASE_PATH: /var/lib/matrix-conduit/
+      CONDUIT_ADDRESS: 0.0.0.0
+      CONDUIT_PORT: "6167"
+      CONDUIT_MAX_REQUEST_SIZE: "20000000"
+      CONDUIT_ALLOW_REGISTRATION: "true"
+      CONDUIT_REGISTRATION_TOKEN: ${OPENFIST_MATRIX_REGISTRATION_TOKEN:-}
+      CONDUIT_ALLOW_FEDERATION: "false"
+      CONDUIT_ALLOW_CHECK_FOR_UPDATES: "false"
+      CONDUIT_TRUSTED_SERVERS: "[]"
+      CONDUIT_LOG: "warn,state_res=warn"
+    networks:
+      - openfist_net
+    volumes:
+      - matrix_data:/var/lib/matrix-conduit
+    restart: unless-stopped
+
+  openfist-search:
+    # 11dn: the owner's own metasearch for long tasks (REQUIREMENTS.md 11dn). OFF unless he switches it on with
+    # OPENFIST_SEARCH_BACKEND=searxng in .env -- the start scripts then start this profile, and remove the container
+    # again when the switch is off. SearXNG asks several search engines at once and answers in JSON, so a long task is
+    # not cut off by one engine. No port is published: only the service reaches it, on this network, and every query
+    # the service sends it is in OpenFist's egress log. Settings: searxng/settings.yml (JSON on, no limiter, no image
+    # proxy, no metrics, no autocomplete). The secret key is made fresh at each start and never written down. Pinned
+    # image: an unpinned tag is an unreviewed upgrade on every pull.
+    container_name: openfist-search
+    image: searxng/searxng:2026.10.16-8252c0bf6
+    profiles: ["search"]
+    entrypoint: ["/bin/sh", "-c", "export SEARXNG_SECRET=$$(od -An -N24 -tx1 /dev/urandom | tr -d ' \\n'); exec /usr/local/searxng/entrypoint.sh"]
+    environment:
+      SEARXNG_BASE_URL: http://openfist-search:8080/
+    networks:
+      - openfist_net
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    restart: unless-stopped
+
+  openfist-voice:
+    container_name: openfist-voice
+    build:
+      context: ./openfist-voice
+    environment:
+      VOICE_HOST: 0.0.0.0
+      VOICE_PORT: ${OPENFIST_VOICE_PORT:-8095}
+      WHISPER_MODEL_SIZE: ${OPENFIST_WHISPER_MODEL:-small}
+      WHISPER_DEVICE: ${OPENFIST_WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: ${OPENFIST_WHISPER_COMPUTE_TYPE:-int8}
+      DEFAULT_VOICE: ${OPENFIST_DEFAULT_VOICE:-en_US-lessac-medium}
+      DEFAULT_VOICE_SPEED: ${OPENFIST_DEFAULT_VOICE_SPEED:-1.0}
+      HF_HUB_OFFLINE: "1"          # 11i/11ct: Whisper ships in the image; the loader must never phone huggingface.co
+      VAD_THRESHOLD: ${OPENFIST_VAD_THRESHOLD:-0.5}
+      VAD_SILENCE_DURATION_MS: ${OPENFIST_VAD_SILENCE_MS:-1200}
+    ports:
+      - "${OPENFIST_BIND:-0.0.0.0}:${OPENFIST_VOICE_PORT:-8095}:8095"
+    networks:
+      - openfist_net
+    volumes:
+      - voice_data:/app/voices
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8095/health', timeout=5)\" || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+    restart: unless-stopped
+
+  openfist-tls:
+    # HTTPS front (REQUIREMENTS.md 11h). Caddy issues a certificate from its own local CA for
+    # every name in OPENFIST_TLS_SITES and proxies to the service. "tls internal" makes no
+    # outbound connection; the public-certificate route lives in docker-compose.public-tls.yml
+    # and is opt-in. Pinned image: an unpinned "caddy:latest" is an unreviewed upgrade on every
+    # rebuild.
+    container_name: openfist-tls
+    # Only in container-front mode (`--profile tls-container`). On Windows/macOS the installer runs
+    # Caddy natively instead (REQUIREMENTS.md 11n), because Docker masquerades client addresses.
+    profiles: ["tls-container"]
+    build:
+      context: ./tls        # caddy 2.10.0 + DNS-challenge modules (porkbun, cloudflare, acmedns); pinned in tls/Dockerfile
+    env_file:
+      - .env
+    depends_on:
+      openfist:
+        condition: service_started
+    ports:
+      - "${OPENFIST_TLS_PORT:-8443}:8443"
+    networks:
+      - openfist_net
+    volumes:
+      - ./tls/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./tls/conf.d:/etc/caddy/conf.d:ro   # public.caddy is written here by the installer when a domain is configured
+      - ./tls/data:/data     # the CA lives here so the installer can read root.crt and trust it
+      - tls_config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://127.0.0.1:8443/health"]
+      interval: 20s
+      timeout: 10s
+      retries: 6
+      start_period: 20s
+    restart: unless-stopped
+
+networks:
+  openfist_net:
+    name: openfist_net
+    driver: bridge
+
+volumes:
+  llm_data:
+    name: openfist_llm_data
+  openfist_data:
+    name: openfist_data
+  openfist_workspace:
+    name: openfist_workspace
+  voice_data:
+    name: openfist_voice_data
+  matrix_data:
+    name: openfist_matrix_data
+  tls_config:
+    name: openfist_tls_config

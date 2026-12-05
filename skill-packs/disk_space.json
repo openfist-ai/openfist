@@ -1,0 +1,49 @@
+{
+  "name": "disk_space",
+  "description": "Report free and total space on every local drive/volume.",
+  "triggers": [
+    "\\bhow\\s+much\\s+(?:disk|drive|storage|hard[\\s-]*drive|free)\\s*(?:space|storage)?\\b",
+    "\\b(?:disk|drive|storage|hard[\\s-]*drive|hard[\\s-]*disk|ssd)\\s+(?:space|usage|capacity)\\b",
+    "\\bfree\\s+(?:disk|drive)\\s+space\\b",
+    "\\b(?:disk|drive|storage)\\s+space\\s+(?:left|remaining|available|used|free)\\b"
+  ],
+  "examples": [
+    "how much disk space is on my system",
+    "how much disk space do I have",
+    "free disk space",
+    "check my drive space"
+  ],
+  "keywords": [
+    "disk",
+    "drive",
+    "storage",
+    "space"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {",
+        "  '{0} {1:N1} GB free of {2:N1} GB ({3:N0}% free)' -f $_.DeviceID, ($_.FreeSpace/1GB), ($_.Size/1GB), (100.0*$_.FreeSpace/$_.Size) }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "df -h | awk 'NR==1 || /^\\/dev\\//'"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "df -h --output=source,size,used,avail,pcent,target -x tmpfs -x devtmpfs 2>/dev/null || df -h"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Disk space on this system:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

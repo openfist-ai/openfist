@@ -1,0 +1,47 @@
+{
+  "name": "open_app",
+  "description": "Launch a desktop application by name and confirm its window came up.",
+  "triggers": [
+    "^\\s*(?:(?:can|could|would|will)\\s+you\\s+)?(?:please\\s+)?(?:open|launch|start|run)\\s+(?:up\\s+)?(?:the\\s+)?(?!ports\\b|url\\b|link\\b|folder\\b|file\\b|directory\\b|windows\\b|a\\s|an\\s|my\\s|this\\s|that\\s)(?P<app>[a-z0-9](?:(?!\\s+(?:and|then|type|write|paste|,)\\b)[a-z0-9 \\-]){1,40}?)(?:\\s+(?:in|on)\\s+(?:windows|my\\s+pc|this\\s+pc|the\\s+desktop))?(?:\\s+for\\s+me)?(?:\\s+(?:only|please))?[.!?]*\\s*$"
+  ],
+  "examples": [
+    "open notepad",
+    "launch calculator",
+    "start paint",
+    "launch the calculator app please",
+    "run notepad local desktop application",
+    "open notepad in windows",
+    "can you open chrome for me"
+  ],
+  "keywords": [
+    "open",
+    "launch",
+    "start",
+    "app"
+  ],
+  "steps": [
+    {
+      "tool": "app_launch",
+      "args": {
+        "app_id": "{{app.app_id}}"
+      },
+      "capture": {
+        "read_back_key": "launched"
+      }
+    },
+    {
+      "tool": "window_wait",
+      "args": {
+        "process": "{{app.process}}",
+        "title": "{{app.title_hint}}",
+        "timeout_ms": 8000
+      },
+      "optional": true,
+      "capture": {
+        "read_back_key": "window"
+      }
+    }
+  ],
+  "render": "Opened **{{app.title_hint}}** (pid {{launched.pid}}); window \"{{window.window.title}}\" is up.",
+  "read_only": false
+}

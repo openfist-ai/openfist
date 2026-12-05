@@ -1,0 +1,43 @@
+{
+  "name": "empty_recycle_bin",
+  "description": "Permanently delete everything in the Recycle Bin / Trash (asks first).",
+  "triggers": [
+    "\\bempty\\s+(?:the\\s+|my\\s+)?(?:recycle\\s+bin|recycling\\s+bin|trash)\\b",
+    "\\b(?:clear|clean)\\s+(?:out\\s+)?(?:the\\s+|my\\s+)?(?:recycle\\s+bin|trash)\\b"
+  ],
+  "examples": [
+    "empty the recycle bin",
+    "empty trash",
+    "clear out the recycle bin"
+  ],
+  "keywords": [
+    "recycle",
+    "trash",
+    "empty"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Clear-RecycleBin -Force -ErrorAction SilentlyContinue; 'Recycle Bin emptied.'"
+      ]
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "rm -rf ~/.Trash/* 2>/dev/null; echo 'Trash emptied.'"
+      ]
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "rm -rf ~/.local/share/Trash/files/* ~/.local/share/Trash/info/* 2>/dev/null; echo 'Trash emptied.'"
+      ]
+    }
+  },
+  "render": "{{stdout}}",
+  "read_only": false,
+  "destructive": true,
+  "confirm": true,
+  "confirm_prompt": "Permanently delete everything in the Recycle Bin? This cannot be undone."
+}

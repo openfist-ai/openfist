@@ -1,0 +1,46 @@
+{
+  "name": "network_info",
+  "description": "Show network adapters that are up, their addresses and link speed.",
+  "triggers": [
+    "\\bnetwork\\s+(?:adapters?|interfaces?|info|status|connections?)\\b",
+    "\\b(?:am\\s+i|is\\s+this\\s+(?:machine|pc))\\s+(?:on\\s+)?(?:wifi|wi-fi|ethernet|wired)\\b",
+    "\\bwhat\\s+network\\s+am\\s+i\\s+on\\b"
+  ],
+  "examples": [
+    "network adapters",
+    "am I on wifi or ethernet",
+    "network status"
+  ],
+  "keywords": [
+    "network",
+    "adapter",
+    "wifi",
+    "ethernet"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object { $ip = (Get-NetIPAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress; '{0,-24} {1,-10} {2}  {3}' -f $_.Name, $_.LinkSpeed, $_.MacAddress, ($ip -join ',') }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "networksetup -listallhardwareports | grep -E 'Hardware Port|Device'; echo; ifconfig | grep -E '^[a-z]|inet ' | grep -B1 'inet ' | grep -v '127.0.0.1'"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "ip -brief link | grep -v ' DOWN '; echo; ip -4 -brief addr | grep -v ' lo '"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Network:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

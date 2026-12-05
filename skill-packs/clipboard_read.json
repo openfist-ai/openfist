@@ -1,0 +1,28 @@
+{
+  "name": "clipboard_read",
+  "description": "Show what is currently on the clipboard.",
+  "triggers": [
+    "\\bwhat(?:'s|\\s+is)\\s+(?:in|on)\\s+(?:my\\s+|the\\s+)?clipboard\\b",
+    "\\b(?:read|show|paste)\\s+(?:me\\s+)?(?:my\\s+|the\\s+)?clipboard\\b",
+    "\\bclipboard\\s+contents?\\b"
+  ],
+  "examples": [
+    "what is on my clipboard",
+    "show the clipboard",
+    "clipboard contents"
+  ],
+  "keywords": [
+    "clipboard",
+    "copied"
+  ],
+  "steps": [
+    {
+      "tool": "clipboard_read",
+      "args": {},
+      "capture": {
+        "read_back_key": "clip"
+      }
+    }
+  ],
+  "render": "Clipboard ({{clip.bytes}} bytes):\n\n```\n{{clip.text}}\n```"
+}

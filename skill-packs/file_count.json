@@ -1,0 +1,46 @@
+{
+  "name": "file_count",
+  "description": "Count the files in a named folder.",
+  "triggers": [
+    "\\bhow\\s+many\\s+(?:files|items)\\s+(?:are\\s+)?in\\s+(?:the\\s+|my\\s+)?(?P<name>[A-Za-z0-9_.\\-]{2,40})(?:\\s+(?:folder|directory))?\\b",
+    "\\bcount\\s+(?:the\\s+)?files\\s+in\\s+(?:the\\s+|my\\s+)?(?P<name>[A-Za-z0-9_.\\-]{2,40})(?:\\s+(?:folder|directory))?\\b"
+  ],
+  "examples": [
+    "how many files are in my Downloads folder",
+    "count the files in Documents",
+    "how many items in the Desktop folder"
+  ],
+  "keywords": [
+    "files",
+    "count",
+    "folder",
+    "many"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$p = Join-Path $env:USERPROFILE '{{name}}'; if (-not (Test-Path $p)) { $p = '{{name}}' }",
+        "if (-not (Test-Path $p)) { 'No folder named {{name}} under your profile' } else { $n = (Get-ChildItem -LiteralPath $p -File -Force -ErrorAction SilentlyContinue | Measure-Object).Count; $d = (Get-ChildItem -LiteralPath $p -Directory -Force -ErrorAction SilentlyContinue | Measure-Object).Count; '{0}: {1} files, {2} folders (top level)' -f $p, $n, $d }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "p=\"$HOME/{{name}}\"; [ -d \"$p\" ] || p=\"{{name}}\"; [ -d \"$p\" ] && echo \"$p: $(find \"$p\" -maxdepth 1 -type f | wc -l | tr -d ' ') files, $(find \"$p\" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ') folders (top level)\" || echo \"No folder named {{name}}\""
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "p=\"$HOME/{{name}}\"; [ -d \"$p\" ] || p=\"{{name}}\"; [ -d \"$p\" ] && echo \"$p: $(find \"$p\" -maxdepth 1 -type f | wc -l | tr -d ' ') files, $(find \"$p\" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ') folders (top level)\" || echo \"No folder named {{name}}\""
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "File count:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

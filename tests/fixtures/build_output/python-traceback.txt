@@ -1,0 +1,8 @@
+Traceback (most recent call last):
+  File "/home/dev/rider/crash.py", line 7, in <module>
+    main()
+  File "/home/dev/rider/crash.py", line 5, in main
+    load({"host": "x"})
+  File "/home/dev/rider/crash.py", line 2, in load
+    return cfg["port"]
+KeyError: 'port'

@@ -1,0 +1,45 @@
+{
+  "name": "printers",
+  "description": "List the printers installed on this machine and which one is the default.",
+  "triggers": [
+    "\\b(?:what|which|list|show)\\s+printers?\\b",
+    "\\bprinters?\\s+(?:installed|available|list|do\\s+i\\s+have)\\b",
+    "\\bdefault\\s+printer\\b"
+  ],
+  "examples": [
+    "what printers do I have",
+    "list printers",
+    "which is the default printer"
+  ],
+  "keywords": [
+    "printer",
+    "printers",
+    "print"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-Printer | ForEach-Object { $d = if ((Get-CimInstance Win32_Printer -Filter \"Name='$($_.Name)'\").Default) { ' (default)' } else { '' }; '{0}{1} - {2} - {3}' -f $_.Name, $d, $_.DriverName, $_.PrinterStatus }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "lpstat -p -d 2>/dev/null || echo 'no printers configured'"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "lpstat -p -d 2>/dev/null || echo 'no printers configured'"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Printers:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

@@ -1,0 +1,2798 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate, max-age=0" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Open Fist" />
+  <!-- iOS ignores the manifest icons for Add to Home Screen and wants this one. -->
+  <link rel="apple-touch-icon" href="/static/logo.jpg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/jpeg" href="/static/logo.jpg" />
+  <title>Open Fist Agentic UI</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css" crossorigin="anonymous">
+  <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js" crossorigin="anonymous"></script>
+  <style>
+    /* ---------------------------------------------------------------------
+       Design tokens. Dark is the default; light overrides only the values
+       that change, so every component is written once.
+       --------------------------------------------------------------------- */
+    :root {
+      color-scheme: dark;
+
+      /* Surfaces: a near-black slate that lets the accent carry the emphasis. */
+      --bg: #0a0d14;
+      --bg-subtle: #0e121b;
+      --panel-bg: #12161f;
+      --panel-bg-raised: #161b26;
+      --surface-muted: #0f131c;
+      --panel-border: #222937;
+      --hairline: rgba(255, 255, 255, 0.07);
+
+      --text: #e6e9ef;
+      --text-strong: #f6f8fb;
+      --muted: #8b94a7;
+      --muted-dim: #646d80;
+
+      /* One accent, used sparingly, so "primary" actually means something. */
+      --accent: #5e6ad2;
+      --accent-hover: #6d79e3;
+      --accent-active: #4f5abd;
+      --accent-soft: rgba(94, 106, 210, 0.16);
+      --accent-text: #aeb6ff;
+      --ring: rgba(94, 106, 210, 0.45);
+
+      --success: #3dd68c;
+      --success-soft: rgba(61, 214, 140, 0.14);
+      --warn: #f5a524;
+      --warn-soft: rgba(245, 165, 36, 0.14);
+      --danger: #f0616d;
+      --danger-soft: rgba(240, 97, 109, 0.14);
+
+      --input-bg: #0e121b;
+      --input-border: #2a3141;
+      --terminal-bg: #0b0f17;
+      --terminal-border: #202736;
+
+      --button-bg: #5e6ad2;
+      --button-text: #ffffff;
+      --button-border: transparent;
+      --button-bg-hover: #6d79e3;
+
+      --chat-user-bg: #1a2030;
+      --chat-user-color: #e6e9ef;
+      --chat-reasoning-bg: #11151e;
+      --chat-reasoning-color: #98a1b3;
+      --chat-result-bg: rgba(61, 214, 140, 0.09);
+      --chat-result-color: #a7e9c8;
+
+      --radius-sm: 6px;
+      --radius: 10px;
+      --radius-lg: 14px;
+      --radius-pill: 999px;
+
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+      --shadow: 0 4px 16px rgba(0, 0, 0, 0.34);
+      --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.5);
+
+      --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
+                   "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", "SF Mono", Menlo,
+                   Consolas, "Liberation Mono", monospace;
+
+      --speed: 130ms;
+      --ease: cubic-bezier(0.2, 0, 0.1, 1);
+    }
+    body[data-theme="light"] {
+      color-scheme: light;
+
+      --bg: #f6f7f9;
+      --bg-subtle: #eef0f4;
+      --panel-bg: #ffffff;
+      --panel-bg-raised: #ffffff;
+      --surface-muted: #f4f5f8;
+      --panel-border: #e3e6ec;
+      --hairline: rgba(16, 24, 40, 0.08);
+
+      --text: #1a1f2b;
+      --text-strong: #0b0f18;
+      --muted: #667085;
+      --muted-dim: #98a1b3;
+
+      --accent: #5e6ad2;
+      --accent-hover: #4f5abd;
+      --accent-active: #444ea8;
+      --accent-soft: rgba(94, 106, 210, 0.1);
+      --accent-text: #4b56b8;
+      --ring: rgba(94, 106, 210, 0.35);
+
+      --success: #17914f;
+      --success-soft: rgba(23, 145, 79, 0.1);
+      --warn: #b26b00;
+      --warn-soft: rgba(178, 107, 0, 0.1);
+      --danger: #c9333f;
+      --danger-soft: rgba(201, 51, 63, 0.1);
+
+      --input-bg: #ffffff;
+      --input-border: #d7dbe3;
+      --terminal-bg: #fbfcfd;
+      --terminal-border: #e3e6ec;
+
+      --button-bg: #5e6ad2;
+      --button-text: #ffffff;
+      --button-border: transparent;
+      --button-bg-hover: #4f5abd;
+
+      --chat-user-bg: #eef0f6;
+      --chat-user-color: #1a1f2b;
+      --chat-reasoning-bg: #f4f5f8;
+      --chat-reasoning-color: #667085;
+      --chat-result-bg: rgba(23, 145, 79, 0.08);
+      --chat-result-color: #12683a;
+
+      --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
+      --shadow: 0 4px 14px rgba(16, 24, 40, 0.08);
+      --shadow-lg: 0 20px 48px rgba(16, 24, 40, 0.14);
+    }
+    html, body { max-width: 100%; overflow-x: hidden; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: Arial, sans-serif;
+      margin: 1rem;
+      max-width: 1280px;
+      background: var(--bg);
+      color: var(--text);
+    }
+    h1, h2, h3 { margin-top: 0; }
+    .page-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-left: auto;
+    }
+    .page-header #openDesktopAppBtn,
+    .page-header #openSettingsBtn {
+      margin-top: 0;
+      margin-right: 0;
+      white-space: nowrap;
+    }
+    #openSettingsBtn {
+      min-width: 42px;
+      padding: 0.5rem 0.65rem;
+      font-size: 1rem;
+    }
+    textarea, input[type=text], select {
+      width: 100%;
+      font-family: Consolas, monospace;
+      background: var(--input-bg);
+      color: var(--text);
+      border: 1px solid var(--input-border);
+      border-radius: 6px;
+      padding: 0.55rem;
+      margin-top: 0.4rem;
+    }
+    textarea { min-height: 120px; }
+    input[type=range] { width: 100%; margin-top: 0.35rem; }
+    button {
+      margin-top: 0.5rem;
+      margin-right: 0.5rem;
+      padding: 0.65rem 1rem;
+      border-radius: 6px;
+      border: 1px solid var(--button-border);
+      background: var(--button-bg);
+      color: var(--button-text);
+      cursor: pointer;
+    }
+    button:hover { background: var(--button-bg-hover); }
+    button:disabled { opacity: 0.65; cursor: not-allowed; }
+    #result, #trace, #memory, #agents {
+      white-space: pre-wrap;
+      border: 1px solid var(--panel-border);
+      background: var(--surface-muted);
+      padding: 1rem;
+      margin-top: 0.75rem;
+      min-height: 90px;
+      border-radius: 8px;
+    }
+    #agentsStatus, #desktopStatus, #desktopShellStatus {
+      white-space: pre-wrap;
+      border: 1px solid var(--panel-border);
+      background: var(--surface-muted);
+      padding: 0.75rem;
+      margin-top: 0.75rem;
+      min-height: 2.5rem;
+      border-radius: 8px;
+    }
+    #desktopFrame {
+      width: 100%;
+      max-height: 700px;
+      object-fit: contain;
+      border: 1px solid var(--panel-border);
+      margin-top: 0.75rem;
+      background: #111;
+      border-radius: 8px;
+    }
+    .main-layout { display: flex; gap: 0; align-items: flex-start; }
+    .panel-left { flex: 1; min-width: 0; margin-right: 1.2rem; }
+    .panel-right { width: 460px; flex-shrink: 0; }
+    .side-panel-handle {
+      flex-shrink: 0;
+      width: 22px;
+      min-height: 200px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 0 8px 8px 0;
+      user-select: none;
+    }
+    .side-panel-handle span {
+      writing-mode: vertical-lr;
+      font-size: 0.78rem;
+      color: var(--muted);
+      padding: 0.5rem 0;
+    }
+    .panel {
+      border: 1px solid var(--panel-border);
+      background: var(--panel-bg);
+      padding: 1rem;
+      border-radius: 10px;
+      min-width: 0;
+    }
+    .panel-secondary {
+      display: flex;
+      flex-direction: column;
+    }
+    .muted { color: var(--muted); }
+    .small { font-size: 0.9rem; }
+    .memory-section {
+      margin-top: auto;
+      padding-top: 1rem;
+    }
+    .memory-expander summary {
+      cursor: pointer;
+      font-weight: bold;
+    }
+    .memory-actions {
+      margin-top: 0.5rem;
+    }
+    #nativeShellResult {
+      white-space: pre-wrap;
+      border: 1px solid var(--panel-border);
+      background: var(--surface-muted);
+      padding: 0.75rem;
+      margin-top: 0.75rem;
+      min-height: 2.5rem;
+      border-radius: 8px;
+    }
+    #connectionStatus, #filesStatus, #result, #trace, #memory, #agents, #agentsStatus, #desktopStatus, #desktopShellStatus, #nativeShellResult {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      max-width: 100%;
+    }
+    .chat-shell {
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+    .chat-history {
+      border: 1px solid var(--terminal-border);
+      border-radius: 8px;
+      background: var(--terminal-bg);
+      height: 420px;
+      min-height: 120px;
+      overflow: auto;
+      padding: 0.7rem;
+      font-family: var(--font-sans);
+    }
+    .chat-resize-handle {
+      height: 6px;
+      cursor: ns-resize;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      user-select: none;
+      touch-action: none;
+      border-radius: 3px;
+      transition: background 0.15s;
+    }
+    .chat-resize-handle::after {
+      content: '';
+      display: block;
+      width: 48px;
+      height: 3px;
+      border-radius: 2px;
+      background: var(--panel-border);
+      transition: background 0.15s;
+    }
+    .chat-resize-handle:hover, .chat-resize-handle.dragging {
+      background: var(--surface-muted);
+    }
+    .chat-resize-handle:hover::after, .chat-resize-handle.dragging::after {
+      background: var(--accent, #60a5fa);
+    }
+    .agent-screenshots {
+      display: none;
+      margin-top: 0.75rem;
+    }
+    .agent-screenshots-heading {
+      color: var(--muted);
+      font-size: 0.85rem;
+      margin-bottom: 0.35rem;
+    }
+    .agent-screenshot {
+      margin: 0 0 0.75rem 0;
+    }
+    .agent-screenshot img {
+      display: block;
+      max-width: 100%;
+      border: 1px solid var(--border, #333);
+    }
+    .agent-screenshot-caption {
+      color: var(--muted);
+      font-size: 0.75rem;
+      margin-top: 0.25rem;
+      word-break: break-all;
+    }
+    .chat-empty {
+      color: var(--muted);
+      padding: 0.4rem;
+    }
+    /* Transcript layout (2026-09-06). Stacked, not a grid: a small who/when line, then the
+       message at full width. The previous three-column grid gave the bubble ~40% of a phone
+       and made a two-line reply into a tall sliver. Prose is set in the UI face; monospace is
+       reserved for code, paths and the execution trace, where alignment actually matters. */
+    .chat-line {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      margin-bottom: 0.9rem;
+      position: relative;
+    }
+    .chat-head {
+      display: flex;
+      align-items: baseline;
+      gap: 0.5rem;
+      padding: 0 0.15rem;
+    }
+    .chat-role {
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      font-weight: 650;
+      letter-spacing: 0.01em;
+      color: var(--muted);
+    }
+    .chat-user .chat-role { color: var(--chat-user-color); }
+    .chat-ai_result .chat-role { color: var(--chat-result-color); }
+    .chat-time {
+      font-family: var(--font-sans);
+      font-size: 0.72rem;
+      color: var(--muted);
+      opacity: 0.8;
+      white-space: nowrap;
+    }
+    .chat-text {
+      margin: 0;
+      padding: 0.7rem 0.85rem;
+      border-radius: 10px;
+      border: 1px solid var(--terminal-border);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-family: var(--font-sans);
+      font-size: 0.95rem;
+      line-height: 1.5;
+    }
+    .chat-text code, .chat-text pre, .chat-text .chat-inline-code, .chat-text details {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+    }
+    .chat-ai_result .chat-text { border-left: 3px solid rgba(134, 239, 172, 0.7); }
+    .chat-user .chat-text { border-left: 3px solid var(--chat-user-color); }
+
+    /* Consecutive reasoning/system rows fold into one block. Eight "AI REASONING" rows between
+       a goal and its answer are three screens on a phone; here they are one line that opens. */
+    .chat-thinking {
+      margin: 0 0 0.9rem;
+      border: 1px dashed var(--terminal-border);
+      border-radius: 10px;
+      background: rgba(148, 163, 184, 0.05);
+      font-family: var(--font-sans);
+    }
+    .chat-thinking > summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: baseline;
+      gap: 0.5rem;
+      padding: 0.45rem 0.75rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+      min-width: 0;
+    }
+    .chat-thinking > summary::-webkit-details-marker { display: none; }
+    .chat-thinking > summary::before { content: "\25B8"; font-size: 0.8em; flex-shrink: 0; }
+    .chat-thinking[open] > summary::before { content: "\25BE"; }
+    .chat-thinking-label { font-weight: 650; flex-shrink: 0; }
+    .chat-thinking-count { flex-shrink: 0; opacity: 0.8; }
+    .chat-thinking-last {
+      flex: 1; min-width: 0;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-style: italic; opacity: 0.85;
+    }
+    .chat-thinking[open] .chat-thinking-last { display: none; }
+    .chat-thinking-row {
+      display: grid;
+      grid-template-columns: 4.2rem 1fr;
+      gap: 0.5rem;
+      padding: 0.3rem 0.75rem;
+      font-size: 0.8rem;
+      color: var(--chat-reasoning-color);
+      border-top: 1px solid rgba(148, 163, 184, 0.08);
+    }
+    .chat-thinking-row .chat-time { padding-top: 0.1rem; }
+    .chat-thinking-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 0.78rem; }
+    .chat-user .chat-text {
+      background: var(--chat-user-bg);
+      color: var(--chat-user-color);
+    }
+    .chat-ai_reasoning .chat-text {
+      background: var(--chat-reasoning-bg);
+      color: var(--chat-reasoning-color);
+    }
+    .chat-ai_result .chat-text {
+      background: var(--chat-result-bg);
+      color: var(--chat-result-color);
+      border-color: rgba(134, 239, 172, 0.45);
+    }
+    .chat-system .chat-text {
+      background: rgba(15, 23, 42, 0.6);
+      color: var(--muted);
+    }
+    .chat-text a.chat-link {
+      color: #60a5fa;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      word-break: break-all;
+    }
+    .chat-text a.chat-link:hover {
+      color: #93bbfd;
+    }
+    .chat-text a.chat-link:visited {
+      color: #a78bfa;
+    }
+    .chat-text a.chat-file-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3em;
+      padding: 0.15rem 0.5rem;
+      background: rgba(96, 165, 250, 0.12);
+      border: 1px solid rgba(96, 165, 250, 0.3);
+      border-radius: 6px;
+      color: #60a5fa;
+      text-decoration: none;
+      font-size: 0.92em;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .chat-text a.chat-file-link:hover {
+      background: rgba(96, 165, 250, 0.22);
+      border-color: rgba(96, 165, 250, 0.5);
+      color: #93bbfd;
+    }
+    .chat-text code.chat-inline-code {
+      background: rgba(148, 163, 184, 0.18);
+      padding: 0.1rem 0.35rem;
+      border-radius: 3px;
+      font-size: 0.92em;
+    }
+    .code-block-wrapper {
+      margin: 0.5rem 0;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--panel-border);
+      background: #0d1117;
+    }
+    .code-block-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.25rem 0.75rem;
+      background: rgba(255,255,255,0.05);
+      border-bottom: 1px solid var(--panel-border);
+      font-size: 0.8em;
+    }
+    .code-lang-label {
+      color: var(--muted);
+      text-transform: uppercase;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+    }
+    .code-copy-btn {
+      background: transparent;
+      border: 1px solid var(--panel-border);
+      color: var(--muted);
+      padding: 0.15rem 0.5rem;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.85em;
+    }
+    .code-copy-btn:hover { color: var(--text); border-color: var(--text); }
+    .code-block {
+      margin: 0;
+      padding: 0.75rem 1rem;
+      overflow-x: auto;
+      font-size: 0.88em;
+      line-height: 1.5;
+      background: #0d1117;
+    }
+    .code-block code {
+      font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+      background: transparent;
+      padding: 0;
+    }
+    .chat-quote {
+      display: block;
+      margin: 0.35rem 0;
+      padding: 0.4rem 0.75rem;
+      border-left: 3px solid var(--accent, #6366f1);
+      background: rgba(127, 127, 127, 0.08);
+      border-radius: 0 6px 6px 0;
+    }
+    /* On a wide monitor a 1,600 px line is unreadable; cap the measure and let the bubble
+       hug its text instead of stretching across the panel. */
+    .chat-text { max-width: 90ch; }
+    .chat-text strong.chat-heading {
+      display: block;
+      margin: 0.3rem 0 0.15rem;
+    }
+    .chat-text .chat-heading-1 { font-size: 1.15em; }
+    .chat-text .chat-heading-2 { font-size: 1.05em; }
+    .chat-text .chat-heading-3 { font-size: 1.0em; }
+    .chat-text .chat-math-block {
+      display: block;
+      text-align: center;
+      margin: 0.5rem 0;
+      overflow-x: auto;
+    }
+    .chat-text .chat-math-inline { }
+    .chat-text .chat-list-item {
+      display: block;
+      padding-left: 1.2em;
+    }
+    .chat-text .chat-hr {
+      display: block;
+      border: none;
+      border-top: 1px solid var(--terminal-border);
+      margin: 0.5rem 0;
+    }
+    /* Collapsible details sections for evidence/trace */
+    .chat-text details {
+      margin: 0.5rem 0;
+      padding: 0;
+    }
+    .chat-text details summary {
+      cursor: pointer;
+      font-size: 0.88em;
+      color: var(--muted);
+      padding: 0.3rem 0;
+      user-select: none;
+    }
+    .chat-text details summary:hover {
+      color: var(--text);
+    }
+    .chat-text details[open] summary {
+      margin-bottom: 0.25rem;
+    }
+    .chat-text details > .chat-list-item {
+      font-size: 0.85em;
+      padding-left: 1.5em;
+    }
+    /* Actions sit in their own row under the bubble (flow layout, not absolute) so they can
+       never cover the last line of a reply. Copy on the right, Regenerate on the left. */
+    .chat-actions {
+      display: flex;
+      gap: 0.25rem;
+      margin-left: auto;
+      opacity: 0;
+      transition: opacity 0.15s;
+      white-space: nowrap;
+    }
+    .chat-line:hover .chat-actions { opacity: 1; }
+    .chat-regen {
+      display: flex;
+      opacity: 0;
+      transition: opacity 0.15s;
+      white-space: nowrap;
+    }
+    .chat-line:hover .chat-regen { opacity: 1; }
+    .chat-foot {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      min-height: 1.4rem;
+    }
+    .chat-action-btn {
+      background: transparent;
+      border: 1px solid var(--panel-border);
+      color: var(--muted);
+      padding: 0.1rem 0.4rem;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.78em;
+      font-family: var(--font-sans);
+    }
+    .chat-action-btn:hover { color: var(--text); border-color: var(--text); }
+    .goal-entry label {
+      display: block;
+      margin-bottom: 0.2rem;
+      font-family: Consolas, monospace;
+    }
+    .action-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      margin-top: 0.45rem;
+    }
+    .action-row button {
+      margin-top: 0;
+      margin-right: 0;
+    }
+    .file-action-btn {
+      margin-top: 0;
+      margin-right: 0;
+      white-space: nowrap;
+    }
+    a.file-action-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.65rem 1rem;
+      border-radius: 6px;
+      border: 1px solid var(--button-border);
+      background: var(--button-bg);
+      color: var(--button-text);
+      cursor: pointer;
+      text-decoration: none;
+      line-height: 1.2;
+    }
+    a.file-action-btn:hover {
+      background: var(--button-bg-hover);
+    }
+    a.file-action-btn:visited {
+      color: var(--button-text);
+    }
+    .settings-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.55);
+      z-index: 70;
+      display: none;
+    }
+    .settings-modal {
+      position: fixed;
+      right: 1rem;
+      top: 1rem;
+      width: min(430px, calc(100vw - 2rem));
+      max-height: calc(100vh - 2rem);
+      overflow: auto;
+      z-index: 80;
+      display: none;
+      border: 1px solid var(--panel-border);
+      background: var(--panel-bg);
+      border-radius: 10px;
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35);
+      padding: 0.9rem;
+    }
+    .settings-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 0.65rem;
+    }
+    .settings-section {
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      padding: 0.65rem;
+      margin-top: 0.7rem;
+      background: var(--surface-muted);
+    }
+    .settings-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.55rem;
+    }
+    .settings-grid label {
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+    .settings-grid input[type="color"] {
+      width: 100%;
+      height: 2.1rem;
+      padding: 0.12rem;
+      border-radius: 6px;
+      border: 1px solid var(--input-border);
+      background: transparent;
+      margin-top: 0.25rem;
+    }
+    /* Voice toggle styles */
+    .settings-toggle {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+    .settings-toggle input[type="checkbox"] {
+      width: 1.1rem;
+      height: 1.1rem;
+      cursor: pointer;
+    }
+    /* Voice mic button */
+    /* Voice mode: one flip to talk instead of type. Always visible, unlike the mic button,
+       which only appears once voice is on -- the point is that you should not have to find a
+       settings page to start talking. */
+    /* Specificity matters here: .voice-mic-btn (below) sets a 44px circle, and a bare
+       .voice-mode-btn rule written above it silently lost -- the pill rendered as a circle with
+       "Voice on" spilling out of it (2026-09-06 phone screenshot). */
+    .goal-input-row textarea { flex: 1 1 auto; min-width: 0; }
+    .voice-mic-btn.voice-mode-btn {
+      width: auto; min-width: 0; height: 44px;
+      padding: 0 1rem 0 0.8rem; gap: 0.45rem;
+      border-radius: 22px;
+      font-family: var(--font-sans); font-size: 0.9rem; font-weight: 600;
+      white-space: nowrap; line-height: 1;
+      color: var(--text); border-color: var(--accent, #5e6ad2);
+      background: color-mix(in srgb, var(--accent, #5e6ad2) 12%, var(--surface-muted));
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent, #5e6ad2) 35%, transparent);
+    }
+    .voice-mode-dot { width:9px; height:9px; border-radius:50%; background:var(--muted, #888); display:inline-block; flex-shrink:0; }
+    /* 11cz: "the voice on button is like barely visible" (the owner, 2026-09-30). Off: a real button -- accent border,
+       the page's text colour, a tint behind it. On: filled, and the dot gives way to a live level meter that moves
+       with the microphone, so "on" and "hearing you" are both visible from across the room. */
+    .voice-mic-btn.voice-mode-btn .voice-mode-dot { background: var(--accent, #5e6ad2); }
+    .voice-mic-btn.voice-mode-btn:hover { background: color-mix(in srgb, var(--accent, #5e6ad2) 22%, var(--surface-muted)); }
+    .voice-mic-btn.voice-mode-btn[aria-pressed="true"] { background:var(--accent, #3b82f6); color:#fff; border-color:var(--accent, #3b82f6); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #5e6ad2) 30%, transparent); }
+    .voice-mic-btn.voice-mode-btn[aria-pressed="true"] .voice-mode-dot { display:none; }
+    .voice-level { display:none; align-items:flex-end; gap:2px; height:14px; width:16px; flex-shrink:0; }
+    .voice-mic-btn.voice-mode-btn[aria-pressed="true"] .voice-level { display:inline-flex; }
+    .voice-level i { display:block; width:3px; min-height:3px; height:calc(3px + var(--lvl, 0) * 11px); background:#fff; border-radius:2px; transition: height 70ms linear; opacity:0.95; }
+    .voice-level i:nth-child(1) { height:calc(3px + var(--lvl, 0) * 6px); }
+    .voice-level i:nth-child(3) { height:calc(3px + var(--lvl, 0) * 8px); }
+    .voice-mic-btn.voice-mode-btn[aria-pressed="true"][data-level="0"] .voice-level i { animation: voiceIdleBar 1.6s ease-in-out infinite; }
+    .voice-mic-btn.voice-mode-btn[aria-pressed="true"][data-level="0"] .voice-level i:nth-child(2) { animation-delay: 0.2s; }
+    .voice-mic-btn.voice-mode-btn[aria-pressed="true"][data-level="0"] .voice-level i:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes voiceIdleBar { 0%,100% { opacity:0.55; } 50% { opacity:1; } }
+    .voice-mic-btn.voice-mode-btn.voice-unavailable { opacity:0.7; border-style:dashed; box-shadow:none; }
+    .voice-note {
+      margin: 0.4rem 0 0; padding: 0.55rem 0.75rem;
+      font-family: var(--font-sans); font-size: 0.9rem; line-height: 1.45;
+      color: var(--text); background: var(--surface-muted);
+      border: 1px solid var(--panel-border); border-left: 3px solid #f59e0b; border-radius: 8px;
+    }
+    @keyframes voicePulse { 0%,100% { opacity:1; transform:scale(1); } 50% { opacity:0.45; transform:scale(0.7); } }
+    .voice-mic-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 44px;
+      height: 44px;
+      min-width: 44px;
+      border-radius: 50%;
+      border: 2px solid var(--input-border);
+      background: var(--surface-muted);
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.2s ease;
+      flex-shrink: 0;
+    }
+    .voice-mic-btn:hover {
+      border-color: #60a5fa;
+      color: #60a5fa;
+    }
+    .voice-mic-btn.voice-active {
+      border-color: #22c55e;
+      color: #22c55e;
+      animation: voice-pulse 2s infinite;
+    }
+    .voice-mic-btn.voice-speaking {
+      border-color: #ef4444;
+      color: #ef4444;
+      background: rgba(239, 68, 68, 0.1);
+      animation: voice-pulse-fast 0.5s infinite;
+    }
+    .voice-mic-btn.voice-tts-playing {
+      border-color: #a855f7;
+      color: #a855f7;
+      animation: voice-pulse 1.5s infinite;
+    }
+    @keyframes voice-pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.3); }
+      50% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
+    }
+    @keyframes voice-pulse-fast {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+      50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+    }
+    .voice-status-indicator {
+      font-size: 0.78rem;
+      color: var(--muted);
+      min-height: 1.1rem;
+      margin-top: 0.15rem;
+    }
+    @media (max-width: 1000px) {
+      #rightPanel { width: 100% !important; margin-left: 0 !important; }
+      .side-panel-handle { display: none !important; }
+      .panel-left { margin-right: 0 !important; }
+    }
+    @media (max-width: 760px) {
+      .page-header {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .header-actions {
+        margin-left: 0;
+        justify-content: flex-start;
+      }
+    }
+    @media (max-width: 640px) {
+      /* Phone legibility (2026-09-06): the transcript is the page. */
+      .chat-text { font-size: 1rem; line-height: 1.55; padding: 0.75rem 0.85rem; }
+      .chat-head { padding: 0 0.1rem; }
+      .chat-thinking > summary { padding: 0.5rem 0.65rem; font-size: 0.8rem; }
+      .chat-thinking-row { grid-template-columns: 3.6rem 1fr; padding: 0.35rem 0.65rem; }
+      .chat-actions, .chat-regen { opacity: 1; } /* no hover on a phone: keep Copy reachable */
+      .goal-input-row { flex-wrap: wrap; }
+      .goal-input-row textarea { flex: 1 1 100%; }
+      .goal-input-row #fileUploadBtn { margin-left: auto; }
+      .chat-action-btn { min-height: 32px; }
+    }
+    @media (max-width: 480px) {
+      body { font-size: 14px; }
+      .goal-entry { padding: 0.5rem; }
+      .goal-entry textarea { min-height: 60px; font-size: 16px; }
+      .action-row { flex-direction: column; gap: 0.35rem; }
+      .action-row button { width: 100%; }
+      .settings-modal {
+        right: 0; top: auto; bottom: 0; left: 0;
+        width: 100vw; max-height: 85vh;
+        border-radius: 16px 16px 0 0;
+      }
+      .container { padding: 0 0.5rem; }
+      .panel { padding: 0.5rem; }
+      h3 { font-size: 1em; }
+      #setupWizard > div { padding: 1.2rem; margin: 2vh 0.5rem; }
+    }
+
+    /* =====================================================================
+       Modern pass. Appended last on purpose: it re-skins the existing
+       components by cascade order instead of rewriting 650 lines of rules
+       that the JS depends on. Every id and class above is untouched.
+       ===================================================================== */
+
+    /* --- Type and page frame ------------------------------------------- */
+    body {
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      margin: 0 auto;
+      padding: 0 1.25rem 3rem;
+      max-width: 1320px;
+      background:
+        radial-gradient(1200px 520px at 50% -220px, var(--accent-soft), transparent 70%),
+        var(--bg);
+      background-attachment: fixed;
+    }
+    h1, h2, h3, h4 {
+      font-weight: 600;
+      letter-spacing: -0.011em;
+      color: var(--text-strong);
+    }
+    h1 { font-size: 1.125rem; }
+    h2 { font-size: 1rem; }
+    /* Section headings read as labels above their panel, not as page titles. */
+    h3 {
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin: 1.5rem 0 0.6rem;
+    }
+    .panel > h3:first-child { margin-top: 0; }
+    code, pre, kbd, samp { font-family: var(--font-mono); }
+    ::selection { background: var(--accent-soft); }
+
+    /* --- App bar --------------------------------------------------------- */
+    .page-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      align-items: center;
+      gap: 1rem;
+      margin: 0 -1.25rem 1.25rem;
+      padding: 0.7rem 1.25rem;
+      background: color-mix(in srgb, var(--bg) 82%, transparent);
+      backdrop-filter: saturate(180%) blur(14px);
+      -webkit-backdrop-filter: saturate(180%) blur(14px);
+      border-bottom: 1px solid var(--hairline);
+    }
+    .page-header h1 {
+      font-size: 1rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .page-header img {
+      height: 28px !important;
+      width: 28px !important;
+      border-radius: 8px !important;
+      box-shadow: var(--shadow-sm);
+    }
+    .header-actions { gap: 0.4rem; }
+    .header-actions button { margin: 0; }
+
+    /* --- Buttons: one primary, everything else recedes ------------------- */
+    button {
+      font: inherit;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      line-height: 1.2;
+      margin: 0;
+      padding: 0.5rem 0.85rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--panel-border);
+      background: var(--panel-bg-raised);
+      color: var(--text);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background var(--speed) var(--ease),
+                  border-color var(--speed) var(--ease),
+                  color var(--speed) var(--ease),
+                  transform var(--speed) var(--ease);
+    }
+    button:hover:not(:disabled) {
+      background: var(--panel-bg-raised);
+      border-color: var(--muted-dim);
+      color: var(--text-strong);
+    }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px var(--ring);
+      border-color: var(--accent);
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    button.btn-primary {
+      background: var(--button-bg);
+      border-color: transparent;
+      /* §11aw: was a hardcoded #fff. Fine while the accent was always indigo; white on Dracula's
+         lilac, Nord's cyan or Homebrew's green is 1.4:1 -- a button you cannot read. --button-text
+         is chosen from the accent's own luminance, so it is black on a pale accent. */
+      color: var(--button-text);
+      font-weight: 600;
+      box-shadow: var(--shadow-sm);
+    }
+    button.btn-primary:hover:not(:disabled) {
+      background: var(--button-bg-hover);
+      border-color: transparent;
+      color: var(--button-text);
+    }
+    button.btn-primary:active:not(:disabled) { background: var(--button-bg-hover); filter: brightness(0.94); }
+
+    button.btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--muted);
+    }
+    button.btn-ghost:hover:not(:disabled) {
+      background: var(--surface-muted);
+      border-color: var(--hairline);
+      color: var(--text);
+    }
+
+    button.btn-danger {
+      background: var(--danger-soft);
+      border-color: transparent;
+      color: var(--danger);
+    }
+    button.btn-danger:hover:not(:disabled) {
+      background: var(--danger-soft);
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+
+    button.btn-icon {
+      min-width: 34px;
+      padding: 0.45rem 0.55rem;
+      font-size: 0.95rem;
+      line-height: 1;
+    }
+    #openSettingsBtn { min-width: 34px; padding: 0.45rem 0.55rem; font-size: 0.95rem; }
+
+    /* The action rows become toolbars rather than a wall of identical pills. */
+    .action-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem;
+      margin-top: 0.7rem;
+    }
+    .action-row + .action-row {
+      margin-top: 0.5rem;
+      padding-top: 0.55rem;
+      border-top: 1px solid var(--hairline);
+    }
+
+    /* --- Panels ---------------------------------------------------------- */
+    .panel {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      padding: 1.1rem 1.15rem;
+    }
+    #result, #trace, #memory, #agents,
+    #agentsStatus, #desktopStatus, #desktopShellStatus {
+      border: 1px solid var(--hairline);
+      background: var(--surface-muted);
+      border-radius: var(--radius);
+      font-family: var(--font-mono);
+      font-size: 0.8125rem;
+      line-height: 1.6;
+    }
+    #result:empty::after,
+    #trace:empty::after {
+      content: "Nothing yet.";
+      color: var(--muted-dim);
+      font-family: var(--font-sans);
+      font-style: italic;
+    }
+
+    /* --- Inputs ---------------------------------------------------------- */
+    textarea, input[type=text], input[type=password], input[type=number], select {
+      font-family: var(--font-sans);
+      font-size: 0.875rem;
+      background: var(--input-bg);
+      border: 1px solid var(--input-border);
+      border-radius: var(--radius);
+      padding: 0.6rem 0.7rem;
+      transition: border-color var(--speed) var(--ease), box-shadow var(--speed) var(--ease);
+    }
+    #goal { font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.6; }
+    textarea:focus, input[type=text]:focus, input[type=password]:focus,
+    input[type=number]:focus, select:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--ring);
+    }
+    textarea::placeholder, input::placeholder { color: var(--muted-dim); }
+    label { color: var(--text); }
+    .muted, .small.muted { color: var(--muted); }
+
+    /* --- Chat ------------------------------------------------------------ */
+    .chat-shell {
+      border-radius: var(--radius-lg);
+      overflow: visible;
+    }
+    .chat-history {
+      background: var(--terminal-bg);
+      border: 1px solid var(--terminal-border);
+      border-radius: var(--radius-lg);
+      padding: 1rem;
+      font-family: var(--font-mono);
+      font-size: 0.8125rem;
+      line-height: 1.65;
+      scrollbar-width: thin;
+      scrollbar-color: var(--panel-border) transparent;
+    }
+    .chat-history::-webkit-scrollbar { width: 10px; }
+    .chat-history::-webkit-scrollbar-thumb {
+      background: var(--panel-border);
+      border-radius: var(--radius-pill);
+      border: 3px solid transparent;
+      background-clip: content-box;
+    }
+    .chat-history::-webkit-scrollbar-thumb:hover { background-color: var(--muted-dim); }
+    .chat-resize-handle {
+      height: 10px;
+      margin: 0.35rem 0 0.15rem;
+      border-radius: var(--radius-pill);
+      background: transparent;
+      cursor: ns-resize;
+      position: relative;
+    }
+    .chat-resize-handle::after {
+      content: "";
+      position: absolute;
+      inset: 4px 46% 4px 46%;
+      border-radius: var(--radius-pill);
+      background: var(--panel-border);
+      transition: background var(--speed) var(--ease);
+    }
+    .chat-resize-handle:hover::after { background: var(--accent); }
+
+    .goal-entry { margin-top: 0.9rem; }
+    .goal-entry > label {
+      display: block;
+      margin-bottom: 0.35rem;
+      font-size: 0.8125rem;
+      font-weight: 500;
+    }
+    #fileUploadBtn {
+      width: 36px !important;
+      height: 36px !important;
+      border-radius: var(--radius) !important;
+      border: 1px solid var(--input-border) !important;
+      background: var(--panel-bg-raised) !important;
+      font-size: 1rem !important;
+      transition: border-color var(--speed) var(--ease);
+    }
+    #fileUploadBtn:hover { border-color: var(--accent) !important; }
+
+    /* --- Details / disclosure -------------------------------------------- */
+    details.memory-expander {
+      margin-top: 1rem;
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius);
+      background: var(--surface-muted);
+      padding: 0.15rem 0.85rem 0.85rem;
+    }
+    details.memory-expander > summary {
+      cursor: pointer;
+      padding: 0.65rem 0;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--muted);
+      list-style: none;
+    }
+    details.memory-expander > summary:hover { color: var(--text); }
+    details.memory-expander > summary::-webkit-details-marker { display: none; }
+    details.memory-expander > summary::before {
+      content: "\203A";
+      display: inline-block;
+      width: 1em;
+      color: var(--muted-dim);
+      transition: transform var(--speed) var(--ease);
+    }
+    details.memory-expander[open] > summary::before { transform: rotate(90deg); }
+
+    /* --- Settings modal --------------------------------------------------- */
+    .settings-modal {
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--panel-border);
+      box-shadow: var(--shadow-lg);
+      background: var(--panel-bg);
+    }
+    .settings-overlay { backdrop-filter: blur(3px); }
+    .settings-header {
+      border-bottom: 1px solid var(--hairline);
+      padding-bottom: 0.75rem;
+    }
+    .settings-section + .settings-section {
+      border-top: 1px solid var(--hairline);
+      padding-top: 1rem;
+      margin-top: 1rem;
+    }
+    .settings-section h4 {
+      font-size: 0.78rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    /* --- Motion ----------------------------------------------------------- */
+    @media (prefers-reduced-motion: reduce) {
+      * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+    }
+
+    /* --- Small screens: the phone is a first-class target ----------------- */
+    @media (max-width: 640px) {
+      body { padding: 0 0.75rem 2.5rem; font-size: 15px; }
+      .page-header { margin: 0 -0.75rem 1rem; padding: 0.6rem 0.75rem; }
+      .page-header h1 { font-size: 0.9rem; }
+      .panel { padding: 0.9rem; border-radius: var(--radius); }
+      .action-row button { flex: 1 1 auto; }
+      button { padding: 0.6rem 0.8rem; }  /* comfortable touch target */
+    }
+
+    /* --- Refinements after looking at it running -------------------------- */
+
+    /* The label was inheriting the monospace stack from the textarea rules. */
+    .goal-entry > label {
+      font-family: var(--font-sans);
+      color: var(--text);
+    }
+    .goal-entry > label .muted { font-weight: 400; }
+
+    /* The side rail read as a browser artifact stuck to the edge. Give it the
+       same card language as everything else and centre it vertically. */
+    /* The rail is laid out statically inside a flex row, so positioning it with
+       top/transform moved it off-screen and clipped the label. Centre it the
+       flex way instead, and let it size to its own text. */
+    .side-panel-handle {
+      align-self: center;
+      height: auto;
+      overflow: visible;
+      padding: 0.3rem 0;
+      border-radius: 0 var(--radius) var(--radius) 0;
+      border-left: none;
+      box-shadow: var(--shadow-sm);
+      transition: background var(--speed) var(--ease), color var(--speed) var(--ease);
+    }
+    .side-panel-handle:hover { background: var(--panel-bg-raised); }
+    .side-panel-handle:hover span { color: var(--text); }
+    .side-panel-handle span { letter-spacing: 0.02em; font-size: 0.72rem; }
+
+    @media (max-width: 640px) {
+      /* One row, no wrapping: the app bar is the smallest thing on a phone. */
+      .page-header { flex-wrap: nowrap; gap: 0.5rem; }
+      .page-header h1 { font-size: 0.95rem; white-space: nowrap; }
+      .title-rest { display: none; }
+      .header-actions { flex-shrink: 0; }
+      #openDesktopAppBtn { display: none; }   /* there is no desktop app on a phone */
+
+      /* 420px of empty chat pushed the input box off the screen. */
+      .chat-history { height: 42vh !important; min-height: 180px; }
+
+      .goal-entry > label { font-size: 0.78rem; }
+      .goal-entry > label .muted { display: block; margin-top: 0.15rem; }
+      .side-panel-handle { display: none; }   /* the rail has nowhere to go at 375px */
+    }
+
+    /* --- Reconciling with the pre-existing 760px / 480px rules ------------
+       Those stacked the app bar into a column and forced every action button
+       to full width, which on a phone pushed the goal box below the fold.
+       This layer is later in the file, so it wins -- but it has to name the
+       same properties, not just flex-wrap. -------------------------------- */
+    @media (max-width: 760px) {
+      .page-header {
+        flex-direction: row;
+        align-items: center;
+      }
+      .header-actions {
+        margin-left: auto;
+        justify-content: flex-end;
+      }
+    }
+    @media (max-width: 480px) {
+      /* Two per row beats one per row: fewer taps to reach the fold. */
+      .action-row { flex-direction: row; flex-wrap: wrap; }
+      .action-row button {
+        width: auto;
+        flex: 1 1 calc(50% - 0.25rem);
+        min-height: 40px;
+        /* Long labels with nowrap have a min-content width wider than half the
+           row, which silently forced one button per line. Let them wrap. */
+        white-space: normal;
+        min-width: 0;
+        text-align: center;
+        line-height: 1.25;
+      }
+      .action-row button.btn-primary { flex-basis: 100%; }
+      .goal-entry textarea { font-size: 16px; }  /* iOS zooms anything smaller */
+    }
+
+    /* --- Capabilities panel ---------------------------------------------- */
+    .cap-list { display: flex; flex-direction: column; gap: 0.4rem; }
+    .cap-row {
+      display: flex;
+      align-items: baseline;
+      gap: 0.6rem;
+      padding: 0.5rem 0.6rem;
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-sm);
+      background: var(--surface-muted);
+      font-size: 0.8125rem;
+    }
+    .cap-row .cap-name { font-weight: 500; color: var(--text); }
+    .cap-row { flex-wrap: wrap; }
+    .cap-row .cap-meta { margin-left: auto; color: var(--muted); font-family: var(--font-mono); font-size: 0.75rem; white-space: normal; overflow-wrap: anywhere; min-width: 0; text-align: right; }
+    .cap-row .cap-actions { flex-basis: 100%; display: flex; justify-content: flex-end; gap: 0.4rem; margin-top: 0.2rem; }
+    .cap-row .cap-actions button { font-size: 0.75rem; padding: 0.25rem 0.6rem; }
+    .cap-pill {
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 0.1rem 0.4rem;
+      border-radius: var(--radius-pill);
+    }
+    .cap-pill.on  { background: var(--success-soft); color: var(--success); }
+    .cap-pill.off { background: var(--danger-soft);  color: var(--danger); }
+    .cap-empty { color: var(--muted-dim); font-style: italic; font-size: 0.8125rem; }
+
+    /* Diagnostics block inside Status */
+    .diag-row {
+      display: flex;
+      align-items: baseline;
+      gap: 0.5rem;
+      padding: 0.35rem 0;
+      border-bottom: 1px solid var(--hairline);
+      font-size: 0.8125rem;
+    }
+    .diag-row:last-child { border-bottom: none; }
+    .diag-row .diag-why { color: var(--muted); font-size: 0.75rem; }
+    .diag-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; }
+    .diag-dot.ok { background: var(--success); }
+    .diag-dot.no { background: var(--danger); }
+
+    /* --- Desktop frame: a placeholder beats a broken-image icon ----------- */
+    .frame-wrap { margin-top: 0.75rem; }
+    .frame-placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+      text-align: center;
+      padding: 2rem 1.25rem;
+      min-height: 190px;
+      border: 1px dashed var(--panel-border);
+      border-radius: var(--radius);
+      background:
+        repeating-linear-gradient(45deg, var(--surface-muted) 0 10px, transparent 10px 20px),
+        var(--panel-bg);
+      color: var(--muted);
+    }
+    .frame-placeholder-icon { font-size: 1.9rem; color: var(--muted-dim); line-height: 1; }
+    .frame-placeholder-title { font-weight: 600; color: var(--text); font-size: 0.875rem; }
+    .frame-placeholder-hint { font-size: 0.78rem; max-width: 42ch; line-height: 1.5; }
+    #desktopFrame {
+      border-radius: var(--radius);
+      border: 1px solid var(--panel-border);
+      cursor: zoom-in;
+      display: block;
+    }
+    /* display:block above beats the [hidden] attribute's UA rule, which left a
+       broken-image bar under the placeholder. Name it explicitly. */
+    #desktopFrame[hidden] { display: none !important; }
+    /* The drawer has its own close button; the old collapse chevron would be a
+       second control doing the same thing. */
+    #rightPanel.drawer-open #closeSidePanelBtn { display: none; }
+
+    /* --- Image viewer ----------------------------------------------------- */
+    .image-viewer {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 120;
+      background: rgba(4, 6, 11, 0.86);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      flex-direction: column;
+    }
+    .image-viewer.open { display: flex; }
+    .image-viewer-bar {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.6rem 0.9rem;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      color: #e6e9ef;
+    }
+    .image-viewer-title {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: #c3cad8;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-right: auto;
+    }
+    .image-viewer .btn-like {
+      font-size: 0.8125rem;
+      font-weight: 500;
+      padding: 0.45rem 0.8rem;
+      border-radius: var(--radius-sm);
+      background: var(--accent);
+      color: #fff;
+      text-decoration: none;
+    }
+    .image-viewer .btn-like:hover { background: var(--accent-hover); }
+    .image-viewer .btn-icon { color: #e6e9ef; }
+    .image-viewer-stage {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      overflow: auto;
+      min-height: 0;
+    }
+    .image-viewer-stage img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-lg);
+      background: #0b0f17;
+    }
+
+    /* --- The output rail as a drawer where the vertical handle cannot fit -- */
+    @media (max-width: 1000px) {
+      #rightPanel.drawer-open {
+        display: block !important;
+        position: fixed;
+        inset: 0;
+        z-index: 110;
+        width: 100% !important;
+        max-width: none;
+        margin: 0 !important;
+        border-radius: 0;
+        overflow-y: auto;
+        padding: 0.9rem 0.9rem 3rem;
+        background: var(--bg);
+      }
+      #closeOutputPanelBtn { display: inline-flex !important; }
+    }
+    @media (min-width: 1001px) {
+      #openOutputPanelBtn { display: none; }
+    }
+    #closeOutputPanelBtn { display: none; }
+    .drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.5rem;
+    }
+
+    /* File rows */
+    .file-row { border-bottom: 1px solid var(--hairline) !important; }
+
+    /* --- Environment settings editor -------------------------------------- */
+    .env-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.6rem;
+      flex-wrap: wrap;
+    }
+    .env-toolbar input[type=text] { flex: 1 1 180px; margin-top: 0; }
+    .env-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .env-toggle input { width: auto; margin: 0; }
+
+    .env-list {
+      max-height: 46vh;
+      overflow-y: auto;
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius);
+      background: var(--surface-muted);
+      padding: 0.4rem;
+      scrollbar-width: thin;
+    }
+    .env-group {
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--muted-dim);
+      padding: 0.7rem 0.3rem 0.3rem;
+    }
+    .env-group:first-child { padding-top: 0.2rem; }
+
+    .env-item {
+      padding: 0.45rem 0.4rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+    }
+    .env-item.dirty {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .env-key {
+      display: flex;
+      align-items: baseline;
+      gap: 0.4rem;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text);
+      word-break: break-all;
+    }
+    .env-note { font-size: 0.72rem; color: var(--muted); margin: 0.15rem 0 0.3rem; line-height: 1.45; }
+    .env-input-row { display: flex; gap: 0.35rem; align-items: center; }
+    .env-input-row input[type=text] {
+      margin-top: 0;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      padding: 0.4rem 0.5rem;
+    }
+    .env-input-row button { padding: 0.35rem 0.55rem; font-size: 0.72rem; }
+    .env-item input:disabled { opacity: 0.55; cursor: not-allowed; }
+    .env-tag {
+      font-size: 0.62rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 0.05rem 0.35rem;
+      border-radius: var(--radius-pill);
+      white-space: nowrap;
+    }
+    .env-tag.pending { background: var(--warn-soft); color: var(--warn); }
+    .env-tag.secret  { background: var(--accent-soft); color: var(--accent-text); }
+    .env-tag.locked  { background: var(--surface-muted); color: var(--muted-dim); border: 1px solid var(--hairline); }
+    .env-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.7rem; }
+    .env-status-ok   { color: var(--success); }
+    .env-status-warn { color: var(--warn); }
+    .env-status-bad  { color: var(--danger); }
+
+    @media (max-width: 640px) {
+      .env-list { max-height: 52vh; }
+      .env-actions button { flex: 1 1 calc(50% - 0.2rem); }
+      .env-input-row input[type=text] { font-size: 16px; }  /* no iOS zoom on focus */
+    }
+
+  
+    /* =====================================================================
+       Settings as a full overlay (REQUIREMENTS 11p): a rail of sections on
+       the left, one section at a time on the right, an X and Esc to leave.
+       Only #settingsModal carries .settings-full; the status modal keeps
+       the small card.
+       ===================================================================== */
+    .settings-modal.settings-full {
+      inset: 1.25rem;
+      right: 1.25rem; top: 1.25rem; left: 1.25rem; bottom: 1.25rem;
+      width: auto; max-height: none; height: auto;
+      display: none; flex-direction: column;
+      padding: 0; overflow: hidden;
+      z-index: 80;
+    }
+    .settings-modal.settings-full.open { display: flex; }
+    .settings-full .settings-header {
+      margin: 0; padding: 0.8rem 1rem;
+      border-bottom: 1px solid var(--hairline);
+      flex: 0 0 auto;
+    }
+    .settings-crumb { color: var(--muted); font-size: 0.9em; margin-left: 0.5rem; }
+    .settings-crumb:not(:empty)::before { content: "/ "; opacity: 0.6; }
+    .settings-body { display: flex; flex: 1 1 auto; min-height: 0; }
+    .settings-nav {
+      flex: 0 0 250px; overflow-y: auto; padding: 0.6rem;
+      border-right: 1px solid var(--hairline);
+      display: flex; flex-direction: column; gap: 2px;
+      background: color-mix(in srgb, var(--panel-bg) 85%, black 15%);
+    }
+    body[data-theme="light"] .settings-nav { background: color-mix(in srgb, var(--panel-bg) 92%, black 8%); }
+    .settings-nav button {
+      display: flex; align-items: center; gap: 0.5rem;
+      width: 100%; text-align: left; padding: 0.55rem 0.7rem;
+      background: transparent; border: 1px solid transparent; border-radius: 8px;
+      color: var(--text); font: inherit; font-size: 0.92em; cursor: pointer;
+      line-height: 1.25;
+    }
+    .settings-nav button > span:last-child { white-space: normal; }
+    .settings-nav button:not(:has(.nav-icon)) { padding-left: calc(0.7rem + 1.4em + 0.5rem); }
+    .settings-nav button:hover { background: var(--surface-muted); }
+    .settings-nav button.active { background: var(--accent-soft, var(--surface-muted)); border-color: var(--panel-border); font-weight: 600; }
+    .settings-nav .nav-icon { width: 1.4em; text-align: center; flex: 0 0 auto; }
+    .settings-content { flex: 1 1 auto; overflow-y: auto; padding: 1rem 1.25rem 2rem; min-width: 0; }
+    .settings-content > .settings-section { display: none; border: none; padding: 0; margin: 0; max-width: 980px; }
+    .settings-content > .settings-section.active { display: block; }
+    .settings-content > .settings-section > h4 { font-size: 1.15em; margin-bottom: 0.6rem !important; }
+    @media (max-width: 720px) {
+      .settings-modal.settings-full { inset: 0; border-radius: 0; }
+      .settings-body { flex-direction: column; }
+      .settings-nav {
+        flex: 0 0 auto; flex-direction: row; overflow-x: auto; overflow-y: hidden;
+        border-right: none; border-bottom: 1px solid var(--hairline);
+        padding: 0.4rem 0.5rem; gap: 0.3rem; -webkit-overflow-scrolling: touch;
+      }
+      .settings-nav button { width: auto; white-space: nowrap; padding: 0.45rem 0.65rem; }
+      .settings-nav button > span:last-child { white-space: nowrap; }
+      .settings-nav button:not(:has(.nav-icon)) { padding-left: 0.65rem; }
+      .settings-content { padding: 0.75rem 0.75rem calc(2rem + env(safe-area-inset-bottom)); }
+    }
+
+    /* The owner's answer to a waiting run (sign in / abort) */
+    .pending-input {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
+      margin: 0.5rem 0; padding: 0.6rem 0.75rem;
+      border: 1px solid #f59e0b88; background: #f59e0b1a; border-radius: 10px;
+      font-size: 0.9em;
+    }
+    .pending-input > span { flex: 1 1 auto; min-width: 12ch; font-weight: 600; }
+    .pending-input button { padding: 0.4rem 0.75rem; border-radius: 8px; font-size: 0.95em; }
+    @media (max-width: 640px) {
+      .pending-input { flex-direction: column; align-items: stretch; }
+      .pending-input button { width: 100%; }
+    }
+
+    /* --- Sign-in pop-up (REQUIREMENTS 11x): a run waiting on the owner ------ */
+    .signin-modal {
+      display: none; position: fixed; inset: 0; z-index: 9000;
+      background: rgba(4, 6, 11, 0.72);
+      backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+      align-items: center; justify-content: center; padding: 1rem;
+    }
+    .signin-modal.open { display: flex; }
+    .signin-card {
+      width: 100%; max-width: 30rem; box-sizing: border-box;
+      background: var(--surface, #12161f); color: var(--fg, #e6e9ef);
+      border: 1px solid #f59e0b88; border-radius: 14px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+      padding: 1.1rem 1.2rem 1.2rem;
+    }
+    .signin-card h3 { margin: 0 0 0.5rem 0; font-size: 1.1rem; display: flex; align-items: center; gap: 0.5rem; }
+    .signin-card h3 .signin-min { margin-left: auto; background: none; border: none; color: var(--muted, #9aa4b2);
+      font-size: 1.2rem; line-height: 1; cursor: pointer; padding: 0.15rem 0.4rem; }
+    .signin-body { font-size: 0.95rem; line-height: 1.5; margin: 0 0 0.5rem 0; }
+    .signin-note { font-size: 0.82rem; color: var(--muted, #9aa4b2); margin: 0.25rem 0 0.9rem 0; }
+    .restart-fields { display: flex; flex-direction: column; gap: 0.6rem; margin: 0.4rem 0 0.9rem 0; }
+    .restart-label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.82rem; color: var(--muted, #9aa4b2); text-align: left; }
+    .restart-input { padding: 0.5rem 0.6rem; border-radius: 8px; border: 1px solid var(--border, #33405a); background: var(--panel, #0f1626); color: inherit; font-size: 1rem; }
+    .restart-hint { font-size: 0.75rem; color: var(--muted, #9aa4b2); margin: 0; }
+    .signin-actions { display: flex; gap: 0.6rem; flex-wrap: wrap; }
+    .signin-actions button { flex: 1 1 auto; padding: 0.7rem 1rem; border-radius: 10px; font-size: 1rem; font-weight: 600; }
+    .signin-wait { font-size: 0.78rem; color: var(--muted, #9aa4b2); margin: 0.7rem 0 0 0; }
+    /* Minimised: a floating chip so the pop-up never traps the whole UI. */
+    .signin-chip {
+      display: none; position: fixed; right: 0.9rem; bottom: 0.9rem; z-index: 8999;
+      background: #f59e0b; color: #1a1206; border: none; border-radius: 999px;
+      padding: 0.6rem 1rem; font-weight: 700; font-size: 0.9rem; cursor: pointer;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4); animation: signinpulse 2s ease-in-out infinite;
+    }
+    .signin-chip.show { display: inline-flex; align-items: center; gap: 0.4rem; }
+    @keyframes signinpulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+    @media (max-width: 640px) {
+      .signin-actions button { flex-basis: 100%; }
+      .signin-chip { left: 0.9rem; right: 0.9rem; justify-content: center; }
+    }
+
+    /* Remote sign-in live view (11z-B): the owner signs in from here; the AI never types. */
+    .signin-card { max-height: 92vh; overflow-y: auto; }
+    .signin-here-btn { background: #f59e0b !important; color: #1a1206 !important; }
+    .signin-live { margin-top: 0.8rem; border-top: 1px solid var(--panel-border, #2a2f3a); padding-top: 0.8rem; }
+    .signin-live-title { font-size: 0.9rem; font-weight: 700; margin: 0 0 0.5rem; }
+    .signin-view-wrap { position: relative; border: 1px solid var(--panel-border, #2a2f3a); border-radius: 10px;
+      overflow: hidden; background: #000; min-height: 120px; }
+    #signInView { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: manipulation; }
+    .signin-view-empty { color: var(--muted, #9aa4b2); font-size: 0.85rem; padding: 1.2rem; text-align: center; }
+    .signin-view-hint { font-size: 0.8rem; color: var(--muted, #9aa4b2); margin: 0.4rem 0 0; }
+    .signin-type-row { display: flex; gap: 0.5rem; margin-top: 0.7rem; }
+    .signin-type-field { flex: 1 1 auto; min-width: 0; padding: 0.65rem 0.7rem; border-radius: 10px;
+      border: 1px solid var(--input-border, #3a4150); background: var(--input-bg, #0e131b); color: var(--fg, #e6e9ef); font-size: 1rem; }
+    .signin-type-row button { flex: 0 0 auto; padding: 0.65rem 1rem; border-radius: 10px; font-weight: 600; }
+    .signin-key-row { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+    .signin-key-row button { flex: 1 1 auto; padding: 0.55rem; border-radius: 10px; font-size: 0.95rem; }
+    .signin-relay-note { font-size: 0.76rem; color: var(--muted, #9aa4b2); margin: 0.6rem 0 0; }
+    .signin-focus-box { position: absolute; border: 2px solid #f59e0b; border-radius: 4px; pointer-events: none;
+      box-shadow: 0 0 0 2px rgba(245,158,11,0.25); transition: left .12s ease, top .12s ease, width .12s ease, height .12s ease; }
+    .signin-focus { font-size: 0.85rem; margin: 0.5rem 0 0; color: var(--fg, #e6e9ef); font-weight: 600; }
+    .signin-focus.idle { color: var(--muted, #9aa4b2); font-weight: 400; }
+    .signin-steps { font-size: 0.8rem; color: var(--muted, #9aa4b2); margin: 0.4rem 0 0; line-height: 1.6; }
+    .signin-steps b { color: #f59e0b; }
+    .signin-mask { flex: 0 0 auto; padding: 0.65rem 0.7rem !important; font-size: 1rem; }
+    .signin-page-label { font-size: 0.78rem; color: var(--muted, #9aa4b2); margin: 0 0 0.35rem;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .signin-status { font-size: 0.85rem; margin: 0.6rem 0 0; padding: 0.5rem 0.6rem; border-radius: 8px;
+      background: rgba(220,38,38,0.12); border: 1px solid rgba(220,38,38,0.45); color: #fca5a5; }
+    .signin-status.ok { background: rgba(34,197,94,0.12); border-color: rgba(34,197,94,0.4); color: #86efac; }
+
+    /* Browser picker (11z) */
+    .browser-list { display: flex; flex-direction: column; gap: 0.5rem; }
+    .browser-opt { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.7rem 0.8rem;
+      border: 1px solid var(--panel-border); border-radius: 10px; cursor: pointer; background: var(--surface-muted); }
+    .browser-opt.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+    .browser-opt.disabled { opacity: 0.55; cursor: not-allowed; }
+    .browser-opt input { margin-top: 0.2rem; }
+    .browser-opt .b-label { font-weight: 600; }
+    .browser-opt .b-sub { font-size: 0.82em; color: var(--muted); margin-top: 0.1rem; }
+
+    /* Models panel */
+    .models-gpu { margin: 0 0 0.6rem; }
+    .model-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0.5rem; margin-bottom: 0.75rem; }
+    .model-role { border: 1px solid var(--panel-border); border-radius: 8px; padding: 0.5rem 0.6rem; background: var(--surface-muted); }
+    .model-role label { display: block; font-weight: 600; font-size: 0.85em; margin-bottom: 0.25rem; text-transform: capitalize; }
+    .model-role select { width: 100%; padding: 0.35rem; background: var(--input-bg); color: var(--text); border: 1px solid var(--input-border); border-radius: 6px; }
+    .model-role .role-help { display: block; color: var(--muted); font-size: 0.75em; margin-top: 0.25rem; line-height: 1.3; }
+    .models-warn { border: 1px solid #f59e0b66; background: #f59e0b1a; border-radius: 8px; padding: 0.45rem 0.6rem; margin-bottom: 0.6rem; }
+    .models-table-wrap { overflow-x: auto; border: 1px solid var(--panel-border); border-radius: 8px; }
+    .models-table { width: 100%; border-collapse: collapse; font-size: 0.88em; }
+    .models-table th, .models-table td { text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--hairline); vertical-align: middle; white-space: nowrap; }
+    .models-table th { color: var(--muted); font-weight: 600; font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.03em; }
+    .models-table tr:last-child td { border-bottom: none; }
+    .models-table tr.is-disabled td { opacity: 0.55; }
+    .models-table .model-name { font-weight: 600; }
+    .models-table .model-meta { color: var(--muted); font-size: 0.85em; }
+    .badge { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 999px; font-size: 0.78em; border: 1px solid var(--panel-border); margin-right: 0.25rem; }
+    .badge.role { background: var(--accent-soft, var(--surface-muted)); font-weight: 600; }
+    .badge.resident { border-color: #22c55e88; color: #22c55e; }
+    .badge.disabled { border-color: #f59e0b88; color: #f59e0b; }
+    .badge.fit-yes { color: #22c55e; }
+    .badge.fit-swap { color: #eab308; }
+    .badge.fit-no { color: #ef4444; }
+    .models-table .row-actions { display: flex; gap: 0.3rem; justify-content: flex-end; }
+    .models-table .row-actions button { padding: 0.25rem 0.55rem; font-size: 0.85em; }
+    .models-pull { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
+    .models-pull input { flex: 1; padding: 0.45rem 0.6rem; background: var(--input-bg); color: var(--text); border: 1px solid var(--input-border); border-radius: 6px; }
+    /* 11an: the downloadable-model suggestions under the Download box. */
+    .models-pull { position: relative; }
+    .pull-suggest {
+      position: absolute; top: calc(100% + 0.3rem); left: 0; right: 0; z-index: 40;
+      max-height: min(22rem, 52vh); overflow-y: auto;
+      background: var(--panel-bg); border: 1px solid var(--panel-border);
+      border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.38); padding: 0.25rem;
+    }
+    .pull-suggest[hidden] { display: none; }
+    .pull-suggest .suggest-empty { color: var(--muted); font-size: 0.8125rem; padding: 0.5rem 0.6rem; }
+    .pull-suggest .suggest-refresh { margin: 0 0.6rem 0.5rem; font-size: 0.78rem; background: none; border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem 0.5rem; color: var(--text); cursor: pointer; }
+    .suggest-row {
+      display: flex; align-items: flex-start; gap: 0.6rem; width: 100%; text-align: left;
+      padding: 0.45rem 0.55rem; border-radius: 7px; cursor: pointer; border: 1px solid transparent;
+    }
+    .suggest-row:hover, .suggest-row.active { background: var(--surface-muted); border-color: var(--hairline); }
+    .suggest-row .suggest-main { min-width: 0; flex: 1; }
+    .suggest-row .suggest-name { font-weight: 600; color: var(--text); font-size: 0.875rem; word-break: break-all; }
+    .suggest-row .suggest-name b { color: var(--accent, #818cf8); font-weight: 700; }
+    .suggest-row .suggest-meta { color: var(--muted); font-family: var(--font-mono); font-size: 0.72rem; margin-top: 0.1rem; }
+    .suggest-row .suggest-why { color: var(--muted-dim, var(--muted)); font-size: 0.75rem; margin-top: 0.15rem; }
+    .suggest-row .suggest-fit.no { color: #ef4444; }
+    .suggest-row .suggest-fit.swap { color: #f59e0b; }
+    .suggest-row .suggest-fit.yes { color: #22c55e; }
+    .suggest-row .suggest-action { flex-shrink: 0; align-self: center; }
+    .suggest-row .suggest-action button { font-size: 0.75rem; padding: 0.25rem 0.6rem; white-space: nowrap; }
+    .suggest-row .suggest-ondisk { flex-shrink: 0; align-self: center; font-size: 0.7rem; color: var(--muted); white-space: nowrap; }
+    @media (max-width: 560px) {
+      .suggest-row { flex-wrap: wrap; }
+      .suggest-row .suggest-action, .suggest-row .suggest-ondisk { align-self: flex-start; }
+    }
+    .pull-jobs { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.5rem; }
+    .pull-job { border: 1px solid var(--panel-border); border-radius: 8px; padding: 0.45rem 0.6rem; font-size: 0.85em; }
+    .pull-job .pull-head { display: flex; justify-content: space-between; gap: 0.5rem; align-items: center; }
+    .pull-job .pull-bar { height: 6px; background: var(--surface-muted); border-radius: 3px; overflow: hidden; margin-top: 0.35rem; }
+    .pull-job .pull-bar > div { height: 100%; background: #22c55e; transition: width 0.4s; }
+    .pull-job.failed { border-color: #ef444488; }
+    .pull-job.failed .pull-bar > div { background: #ef4444; }
+    .pull-job .pull-detail { color: var(--muted); margin-top: 0.2rem; word-break: break-word; white-space: normal; }
+
+    /* ====================================================================
+       §11at — APP SHELL
+       --------------------------------------------------------------------
+       "I'd like the web interface to be more like an app, with room to view
+        the main chat and make it less like a website. I'd like the UI to be
+        pinned and responsive where it needs to be."  (2026-09-12, with a
+        phone screenshot: a browser URL bar, a card labelled TERMINAL CHAT, a
+        chat box scrolling INSIDE a page that also scrolls, and the composer
+        pushed most of a screen below it.)
+
+       A chat app has exactly one scrolling region and two pinned edges. So:
+       the page itself never scrolls, the header and the composer are the
+       first and last items of a full-height flex column, and the message
+       list is the only thing between them that moves.
+
+       100dvh, not 100vh: on iOS Safari 100vh is the height WITH the URL bar
+       collapsed, so a vh-sized composer sits below the fold until you
+       scroll. dvh follows the bar. The vh line is the fallback for older
+       engines and must stay first.
+       ==================================================================== */
+    html { height: 100%; }
+    body {
+      margin: 0;
+      max-width: none;
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;              /* the PAGE never scrolls; one region does */
+      padding: 0 0 env(safe-area-inset-bottom);
+    }
+    body > .page-header {
+      flex: 0 0 auto;
+      margin: 0;
+      padding: 0.55rem max(0.9rem, env(safe-area-inset-left)) 0.55rem max(0.9rem, env(safe-area-inset-right));
+      border-bottom: 1px solid var(--panel-border);
+      border-radius: 0;
+    }
+    .main-layout {
+      flex: 1 1 auto;
+      min-height: 0;                 /* without this a flex child refuses to shrink and
+                                        the composer is pushed off the bottom */
+      align-items: stretch;
+      padding: 0 max(0.75rem, env(safe-area-inset-left)) 0 max(0.75rem, env(safe-area-inset-right));
+      gap: 0;
+    }
+    .panel-left {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      margin-right: 0;
+      padding-bottom: 0;
+      /* An ultrawide is not a reason for 1200px-wide lines of chat. */
+      width: 100%;
+      max-width: 1100px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+    .panel-left > h3 { display: none; }          /* "Terminal Chat" — the app bar already says where you are */
+    .chat-shell {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      position: relative;
+      padding-top: 0.75rem;
+    }
+    .chat-history {
+      flex: 1 1 auto;
+      min-height: 0;
+      height: auto !important;       /* beats the 420px and the 42vh, and the drag handle's inline px */
+      overflow-y: auto;
+      overscroll-behavior: contain;  /* stops a rubber-band at the top scrolling the page behind */
+      -webkit-overflow-scrolling: touch;
+      scroll-padding-bottom: 1rem;
+    }
+    .chat-resize-handle { display: none !important; }   /* the chat already fills the space */
+    .goal-entry {
+      flex: 0 0 auto;
+      margin-top: 0 !important;
+      padding-bottom: 0.6rem;
+    }
+    .goal-entry > label { display: none; }       /* the hint lives in the placeholder now */
+    .panel-extras {
+      flex: 0 0 auto;
+      border-top: 1px solid var(--panel-border);
+      padding: 0.4rem 0 0.5rem;
+      margin-top: 0.2rem;
+      max-height: 40vh;
+      overflow-y: auto;
+    }
+    .panel-extras > summary {
+      cursor: pointer;
+      font-size: 0.78rem;
+      color: var(--muted);
+      list-style: none;
+      padding: 0.15rem 0;
+    }
+    .panel-extras > summary::-webkit-details-marker { display: none; }
+    .panel-extras > summary::before { content: "▸ "; }
+    .panel-extras[open] > summary::before { content: "▾ "; }
+    .panel-right { align-self: stretch; overflow-y: auto; min-height: 0; }
+
+    /* --- Composer -------------------------------------------------------- */
+    /* One row, always. An earlier phone rule gave the textarea `flex: 1 1 100%`, which pushed the
+       send button onto a line of its own and cost ~55px of conversation. */
+    .goal-input-row {
+      align-items: flex-end !important;
+      flex-wrap: nowrap !important;
+      gap: 0.4rem !important;
+    }
+    .goal-input-row textarea { flex: 1 1 auto !important; min-width: 0 !important; }
+    #goal {
+      resize: none;                  /* it grows to fit instead */
+      min-height: 44px !important;   /* one line, not the old 115px empty box */
+      max-height: 35vh;
+      overflow-y: auto;
+      padding-top: 0.65rem;
+      padding-bottom: 0.65rem;
+    }
+    .composer-btn {
+      width: 44px; height: 44px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      border-radius: 999px;
+      border: 1px solid var(--panel-border);
+      background: var(--surface-muted);
+      color: var(--text);
+      cursor: pointer;
+      padding: 0;
+    }
+    .composer-send {
+      background: var(--button-bg);
+      color: var(--button-text);
+      border-color: transparent;
+    }
+    .composer-send[disabled] { opacity: 0.45; cursor: default; }
+    .composer-mic-icon { display: none; }
+    .composer-send.is-mic .composer-send-icon { display: none; }
+    .composer-send.is-mic .composer-mic-icon { display: block; }
+    .composer-send.is-mic {
+      background: var(--surface-muted);
+      color: var(--text);
+      border-color: var(--panel-border);
+      opacity: 1;
+    }
+    .composer-more { font-size: 1.4rem; line-height: 1; }
+    .composer-more[aria-expanded="true"] { transform: rotate(45deg); }
+    .composer-btn, .composer-more { display: none; }   /* phone only — see the query below */
+
+    /* --- Jump to latest --------------------------------------------------- */
+    .jump-latest {
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: 0.2rem;
+      z-index: 5;
+      border: 1px solid var(--panel-border);
+      background: var(--panel-bg-raised, var(--surface-muted));
+      color: var(--text);
+      border-radius: 999px;
+      padding: 0.3rem 0.8rem;
+      font-size: 0.75rem;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+    }
+    .jump-latest[hidden] { display: none; }
+
+    /* --- Phone: strip it down to a chat app ------------------------------- */
+    @media (max-width: 640px) {
+      body > .page-header { padding-top: max(0.5rem, env(safe-area-inset-top)); }
+      .main-layout { padding-left: 0; padding-right: 0; }
+      .chat-shell { padding-top: 0; gap: 0.45rem; }
+      .chat-history {
+        border-left: 0; border-right: 0; border-top: 0;
+        border-radius: 0;
+        padding: 0.75rem max(0.75rem, env(safe-area-inset-left));
+      }
+      .goal-entry {
+        padding: 0.5rem max(0.6rem, env(safe-area-inset-left)) 0.5rem max(0.6rem, env(safe-area-inset-right));
+        border-top: 1px solid var(--panel-border);
+      }
+      .composer-btn { display: flex; }
+      /* 390px does not fit attach + Voice + "+" + send AND a usable input. Attach is the one that
+         can wait behind "+"; Voice is a primary way to talk to this thing on a phone and stays. */
+      /* 390px does not fit attach + Voice + "+" + send AND a usable input -- with all four the
+         box was 158px, about twenty characters, and a one-line message wrapped to five lines.
+         The row is [+] [input] [send], where send is a MIC while there is nothing to send (the
+         pattern every chat app uses). Attach and Voice live behind "+". */
+      .goal-input-row #fileUploadBtn,
+      .goal-input-row .voice-mode-btn { display: none !important; }
+      .goal-entry.actions-open .goal-input-row { flex-wrap: wrap !important; }
+      .goal-entry.actions-open .goal-input-row #fileUploadBtn,
+      .goal-entry.actions-open .goal-input-row .voice-mode-btn { display: flex !important; }
+      /* The five action buttons are two full rows of chrome between the chat and the keyboard.
+         They live behind "+" now; Run Agent is the send arrow. */
+      .goal-entry .action-row { display: none; }
+      .goal-entry.actions-open .action-row { display: flex; flex-direction: column; gap: 0.35rem; }
+      .goal-entry.actions-open { max-height: 60vh; overflow-y: auto; }
+      .goal-entry.actions-open .action-row button { width: 100%; }
+      .panel-extras { display: none; }       /* the Output panel already shows all of this */
+      #fileUploadBtn { width: 40px !important; height: 40px !important; }
+      .voice-mode-btn { height: 40px; }
+    }
+
+    /* --- §11au: iOS must not zoom when you tap the box -------------------
+       Safari zooms the page whenever a focused form control is under 16px, and it does NOT zoom
+       back out on blur -- so one tap on the composer left the whole app magnified until it was
+       pinched out by hand, every single time.
+
+       The fix was already here and had never worked: `.goal-entry textarea { font-size: 16px }`
+       at two places, one of them commented "iOS zooms anything smaller" -- both beaten by
+       `#goal { font-size: 0.8125rem }`, because an ID (1-0-0) outranks a class+type (0-1-1) no
+       matter how late it appears. Specificity, not order, was the bug.
+
+       Keyed on `pointer: coarse` rather than a width, because an iPad at 1024px auto-zooms too
+       and a desktop at 500px does not. Listing #goal explicitly is what carries the ID
+       specificity; each selector in the list is scored on its own. */
+    @media (pointer: coarse) {
+      /* Bare `input`, not input[type="text"]: nine controls in Settings are written
+         `<input id="..." placeholder="...">` with no type attribute at all, so an attribute
+         selector never matched them and they stayed at 13.3px. Excluding by type instead of
+         listing types means a control added tomorrow is covered without anyone remembering. */
+      #goal,
+      textarea,
+      select,
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]) {
+        font-size: 16px;
+      }
+    }
+
+    /* --- §11au: one mic, not two ----------------------------------------
+       Turning voice mode on runs `voiceMicBtn.style.display = 'inline-flex'`, which put a second
+       microphone in the composer row beside the send button that is ALREADY a microphone while
+       the box is empty. Push-to-talk lives behind "+" with attach and Voice. */
+    @media (max-width: 640px) {
+      .goal-input-row #voiceMicBtn { display: none !important; }
+      .goal-entry.actions-open .goal-input-row #voiceMicBtn { display: inline-flex !important; }
+    }
+
+    /* Installed to the home screen there is no browser chrome to allow for, so the app bar
+       can hug the status bar. */
+    @media (display-mode: standalone) {
+      body > .page-header { padding-top: max(0.75rem, env(safe-area-inset-top)); }
+    }
+
+    /* --- §11aw: theme gallery ------------------------------------------- */
+    .theme-gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+      gap: 0.5rem;
+    }
+    .theme-swatch {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.4rem;
+      padding: 0.55rem 0.6rem;
+      border: 1px solid transparent;
+      border-radius: var(--radius);
+      cursor: pointer;
+      text-align: left;
+      min-height: 58px;
+      transition: transform var(--speed) var(--ease), box-shadow var(--speed) var(--ease);
+    }
+    .theme-swatch:hover { transform: translateY(-1px); box-shadow: var(--shadow); }
+    .theme-swatch.is-active { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .theme-swatch-dots { display: flex; gap: 4px; }
+    .theme-swatch-dots i {
+      width: 12px; height: 12px; border-radius: 50%;
+      display: inline-block;
+      box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.35);
+    }
+    .theme-swatch-name { font-size: 0.78rem; font-weight: 600; line-height: 1.2; }
+    @media (max-width: 640px) {
+      .theme-gallery { grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); }
+    }
+  </style>
+</head>
+<body data-ui-version="__UI_VERSION__">
+  <!-- Setup Wizard Overlay -->
+  <div id="setupWizard" style="display:none; position:fixed; inset:0; z-index:10000; background:rgba(0,0,0,0.85); backdrop-filter:blur(8px); overflow-y:auto;">
+    <div style="max-width:560px; margin:5vh auto; background:var(--panel-bg); border:1px solid var(--panel-border); border-radius:16px; padding:2.5rem; color:var(--text);">
+      <div id="wizStep1" class="wiz-step">
+        <div style="text-align:center; margin-bottom:1.5rem;">
+          <img src="/static/logo.jpg" alt="Open Fist" style="height:80px;width:80px;border-radius:16px;object-fit:cover;box-shadow:0 4px 24px rgba(37,99,235,0.3);">
+          <h2 style="margin:0.5rem 0 0.25rem;">Welcome to Open Fist</h2>
+          <p style="color:var(--muted); margin:0;">Your personal AI assistant with desktop control, voice, and agentic workflows.</p>
+        </div>
+        <div style="background:var(--surface-muted); border-radius:8px; padding:1rem; margin:1rem 0;">
+          <strong>What Open Fist can do:</strong>
+          <ul style="margin:0.5rem 0 0; padding-left:1.2rem; color:var(--muted); line-height:1.8;">
+            <li>Answer questions using local AI models</li>
+            <li>Control your desktop — launch apps, type, click, browse</li>
+            <li>Generate files, code, and documents</li>
+            <li>Voice conversations with speech-to-text and text-to-speech</li>
+            <li>Learn your workflows and remember your preferences</li>
+          </ul>
+        </div>
+        <button onclick="wizardNext(2)" style="width:100%; padding:0.75rem; background:var(--button-bg); color:var(--button-text); border:none; border-radius:8px; font-size:1rem; cursor:pointer; margin-top:1rem;">Get Started →</button>
+      </div>
+      <div id="wizStep2" class="wiz-step" style="display:none;">
+        <h2 style="margin-top:0;">Step 1: LLM Connection</h2>
+        <p style="color:var(--muted);">Checking connection to your AI model...</p>
+        <div id="wizLlmStatus" style="padding:1rem; border-radius:8px; margin:1rem 0; background:var(--surface-muted);">
+          <span id="wizLlmIcon">⏳</span> <span id="wizLlmText">Checking Ollama connection...</span>
+        </div>
+        <div id="wizModelList" style="display:none; margin:1rem 0;">
+          <label style="display:block; margin-bottom:0.5rem; font-weight:600;">Select Default Model:</label>
+          <select id="wizModelSelect" style="width:100%; padding:0.5rem; background:var(--input-bg); color:var(--text); border:1px solid var(--input-border); border-radius:6px;"></select>
+        </div>
+        <div style="display:flex; gap:0.5rem; margin-top:1rem;">
+          <button onclick="wizardNext(1)" style="flex:1; padding:0.6rem; background:transparent; color:var(--muted); border:1px solid var(--panel-border); border-radius:8px; cursor:pointer;">← Back</button>
+          <button onclick="wizardNext(3)" id="wizStep2Next" style="flex:2; padding:0.6rem; background:var(--button-bg); color:var(--button-text); border:none; border-radius:8px; cursor:pointer;">Next →</button>
+        </div>
+      </div>
+      <div id="wizStep3" class="wiz-step" style="display:none;">
+        <h2 style="margin-top:0;">Step 2: Choose a Persona</h2>
+        <p style="color:var(--muted);">Select how you'd like Open Fist to respond. You can change this anytime.</p>
+        <div id="wizPresetList" style="display:flex; flex-direction:column; gap:0.5rem; margin:1rem 0;"></div>
+        <div style="display:flex; gap:0.5rem; margin-top:1rem;">
+          <button onclick="wizardNext(2)" style="flex:1; padding:0.6rem; background:transparent; color:var(--muted); border:1px solid var(--panel-border); border-radius:8px; cursor:pointer;">← Back</button>
+          <button onclick="wizardNext(4)" style="flex:2; padding:0.6rem; background:var(--button-bg); color:var(--button-text); border:none; border-radius:8px; cursor:pointer;">Next →</button>
+        </div>
+      </div>
+      <div id="wizStep4" class="wiz-step" style="display:none;">
+        <h2 style="margin-top:0;">Step 3: Voice (Optional)</h2>
+        <p style="color:var(--muted);">Enable voice to talk to Open Fist using your microphone.</p>
+        <label style="display:flex; align-items:center; gap:0.75rem; padding:1rem; background:var(--surface-muted); border-radius:8px; cursor:pointer; margin:1rem 0;">
+          <input type="checkbox" id="wizVoiceEnable" style="width:20px; height:20px;">
+          <div>
+            <strong>Enable Voice</strong>
+            <div style="color:var(--muted); font-size:0.9em;">Requires microphone access. Uses Whisper for speech recognition and Piper for text-to-speech.</div>
+          </div>
+        </label>
+        <div style="display:flex; gap:0.5rem; margin-top:1rem;">
+          <button onclick="wizardNext(3)" style="flex:1; padding:0.6rem; background:transparent; color:var(--muted); border:1px solid var(--panel-border); border-radius:8px; cursor:pointer;">← Back</button>
+          <button onclick="wizardNext(5)" style="flex:2; padding:0.6rem; background:var(--button-bg); color:var(--button-text); border:none; border-radius:8px; cursor:pointer;">Next →</button>
+        </div>
+      </div>
+      <div id="wizStep5" class="wiz-step" style="display:none;">
+        <div style="text-align:center;">
+          <img src="/static/logo.jpg" alt="Open Fist" style="height:64px;width:64px;border-radius:12px;object-fit:cover;margin-bottom:0.25rem;">
+          <h2 style="margin:0.5rem 0;">You're All Set!</h2>
+          <p style="color:var(--muted);">Open Fist is ready. Type a goal below or click "Run Agent" to get started.</p>
+        </div>
+        <div style="background:var(--surface-muted); border-radius:8px; padding:1rem; margin:1.5rem 0;">
+          <strong>Quick tips:</strong>
+          <ul style="margin:0.5rem 0 0; padding-left:1.2rem; color:var(--muted); line-height:1.8;">
+            <li>Type a goal like <em>"Open Chrome and search for weather"</em></li>
+            <li>Use <em>"Quick Ask"</em> for fast questions without the agent</li>
+            <li>Press <kbd style="background:var(--surface-muted);border:1px solid var(--panel-border);padding:0.1rem 0.4rem;border-radius:3px;">Ctrl+/</kbd> to focus the input box anytime</li>
+            <li>Click ⚙ to customize themes, voices, and models</li>
+          </ul>
+        </div>
+        <button onclick="wizardFinish()" style="width:100%; padding:0.75rem; background:var(--success); color:#04140b; border:none; border-radius:8px; font-size:1.05rem; cursor:pointer; font-weight:600;">Start Using Open Fist</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="page-header">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
+      <img src="/static/logo.jpg" alt="Open Fist" style="height:40px;width:40px;border-radius:8px;object-fit:cover;">
+      <h1 style="margin:0;">Open&nbsp;Fist<span class="title-rest"> Agentic UI</span></h1>
+    </div>
+    <div class="header-actions">
+      <button id="openSettingsBtn" class="btn-ghost btn-icon" title="Open settings" aria-label="Open settings">⚙</button>
+      <button id="openOutputPanelBtn" class="btn-ghost" title="Live desktop, agent activity and your files" aria-label="Open output panel">▤ Output</button>
+      <button id="openStatusBtn" class="btn-ghost" title="System status" aria-label="System status">◎ Status</button>
+      <button id="openTasksBtn" class="btn-ghost" title="Long work OpenFist is doing in the background" aria-label="Tasks">▶ Tasks</button>
+      <button id="openTrayBtn" class="btn-ghost" title="What OpenFist is waiting on you for" aria-label="Needs you">☐ Needs you</button>
+      <button id="stopEverythingBtn" class="btn-ghost" title="Stop everything OpenFist is doing: tasks, its jobs, schedules" aria-label="Stop everything">⏹ Stop all</button>
+      <button id="openDesktopAppBtn" class="btn-primary">➚ Desktop App</button>
+    </div>
+  </div>
+  <div id="taskBanner" class="task-banner" role="status" aria-live="polite" title="Open the task"></div>
+
+  <div id="settingsOverlay" class="settings-overlay"></div>
+  <div id="settingsModal" class="settings-modal settings-full" role="dialog" aria-modal="true" aria-label="Settings">
+    <div class="settings-header">
+      <div style="display:flex;align-items:center;gap:0.5rem;"><img src="/static/logo.jpg" alt="" style="height:24px;width:24px;border-radius:5px;object-fit:cover;"><h3 style="margin:0;">Settings</h3><span id="settingsCrumb" class="settings-crumb"></span></div>
+      <button id="closeSettingsBtn" class="btn-ghost btn-icon" aria-label="Close settings" title="Close (Esc)">✕</button>
+    </div>
+    <div class="settings-body">
+      <nav id="settingsNav" class="settings-nav" aria-label="Settings sections"></nav>
+      <div id="settingsContent" class="settings-content">
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">Style</h4>
+      <label class="small muted" style="display:block;margin-bottom:0.4rem;">Theme &mdash; one click</label>
+      <div id="themePresetGallery" class="theme-gallery"></div>
+      <label for="themeSelect" class="small muted" style="display:block;margin-top:0.9rem;">Base mode</label>
+      <select id="themeSelect">
+        <option value="dark">Dark</option>
+        <option value="light">Light</option>
+      </select>
+    </div>
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">Chat</h4>
+      <p class="small muted" style="margin-top:0;">Style AI reasoning, AI result, and User Goal steering requests.</p>
+      <div class="settings-grid">
+        <label>User Goal background
+          <input id="userGoalBgInput" type="color" value="#1f2937" />
+        </label>
+        <label>User Goal text
+          <input id="userGoalColorInput" type="color" value="#e5e7eb" />
+        </label>
+        <label>AI reasoning background
+          <input id="aiReasoningBgInput" type="color" value="#111827" />
+        </label>
+        <label>AI reasoning text
+          <input id="aiReasoningColorInput" type="color" value="#9ca3af" />
+        </label>
+        <label>AI result background
+          <input id="aiResultBgInput" type="color" value="#052e16" />
+        </label>
+        <label>AI result text
+          <input id="aiResultColorInput" type="color" value="#bbf7d0" />
+        </label>
+      </div>
+      <button id="resetChatStyleBtn" style="margin-top:0.75rem;">Reset Chat Style Defaults</button>
+    </div>
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">Reasoning Summary</h4>
+      <p class="small muted" style="margin-top:0;">Configure safe reasoning_summary event verbosity and how summaries are displayed in chat.</p>
+      <label for="reasoningSummaryVerbositySelect" class="small muted">Requested verbosity (sent to server)</label>
+      <select id="reasoningSummaryVerbositySelect">
+        <option value="auto">Auto (use server default)</option>
+        <option value="concise">Concise</option>
+        <option value="balanced">Balanced</option>
+        <option value="detailed">Detailed</option>
+      </select>
+      <label for="reasoningSummaryDisplayModeSelect" class="small muted" style="display:block; margin-top:0.55rem;">Display mode in chat</label>
+      <select id="reasoningSummaryDisplayModeSelect">
+        <option value="server">Server text</option>
+        <option value="concise">Concise template</option>
+        <option value="balanced">Balanced template</option>
+        <option value="detailed">Detailed template</option>
+      </select>
+      <button id="resetReasoningSummaryBtn" style="margin-top:0.75rem;">Reset Reasoning Summary Defaults</button>
+    </div>
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">🤖 AI Response</h4>
+      <p class="small muted" style="margin-top:0;">Controls how much of the AI result is read aloud by voice. This does not affect the text shown on screen.</p>
+
+      <label for="aiResponseReadbackDetailSelect" class="small muted" style="display:block; margin-top:0.55rem;">Voice readback detail</label>
+      <select id="aiResponseReadbackDetailSelect">
+        <option value="summary">Summary + Completion Criteria (default)</option>
+        <option value="criteria_only">Completion Criteria only</option>
+        <option value="full">Full text (everything)</option>
+      </select>
+      <p class="small muted" style="margin-top:0.2rem;">Summary reads the top-level result and completion criteria. Criteria only reads the pass/fail status. Full reads the entire response including evidence detail.</p>
+      <button id="resetAiResponseSettingsBtn" style="margin-top:0.75rem;">Reset AI Response Defaults</button>
+    </div>
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">🎙 Voice &amp; Audio</h4>
+      <p class="small muted" style="margin-top:0;">Talk to Open Fist using your microphone. AI responses will be spoken aloud. Requires the openfist-voice service.</p>
+
+      <label class="settings-toggle">
+        <input type="checkbox" id="voiceEnabledToggle" />
+        <span>Enable voice mode</span>
+      </label>
+
+      <label class="settings-toggle" style="margin-top:0.4rem;">
+        <input type="checkbox" id="voiceSpeakResponsesToggle" checked />
+        <span>Speak AI responses aloud</span>
+      </label>
+
+      <label class="settings-toggle" style="margin-top:0.4rem;">
+        <input type="checkbox" id="voiceAutoSendToggle" checked />
+        <span>Auto-submit after speech ends</span>
+      </label>
+
+      <label for="voiceInputModeSelect" class="small muted" style="display:block; margin-top:0.75rem;">Input mode</label>
+      <select id="voiceInputModeSelect">
+        <option value="push_to_talk">Push to Talk (hold mic button)</option>
+        <option value="continuous">Continuous (auto-detect speech)</option>
+      </select>
+
+      <label for="audioInputDeviceSelect" class="small muted" style="display:block; margin-top:0.75rem;">Microphone (input device)</label>
+      <select id="audioInputDeviceSelect">
+        <option value="">System default</option>
+      </select>
+
+      <label for="audioOutputDeviceSelect" class="small muted" style="display:block; margin-top:0.75rem;">Speaker (output device)</label>
+      <select id="audioOutputDeviceSelect">
+        <option value="">System default</option>
+      </select>
+
+      <label for="voiceIdSelect" class="small muted" style="display:block; margin-top:0.75rem;">AI Voice</label>
+      <div style="display:flex; gap:0.5rem; align-items:center;">
+        <select id="voiceIdSelect" style="flex:1; min-width:0;">
+          <option value="en_US-lessac-medium">Loading voices...</option>
+        </select>
+        <button type="button" id="voicePreviewBtn" class="btn-secondary" title="Hear this voice">&#9654; Preview</button>
+      </div>
+
+      <label for="voiceSpeedSlider" class="small muted" style="display:block; margin-top:0.75rem;">
+        Speech speed: <span id="voiceSpeedValue">1.0x</span>
+      </label>
+      <input type="range" id="voiceSpeedSlider" min="0.5" max="2.0" step="0.1" value="1.0" style="width:100%;" />
+
+      <label for="voiceVadThresholdSlider" class="small muted" style="display:block; margin-top:0.75rem;">
+        Speech detection sensitivity: <span id="voiceVadThresholdValue">0.50</span>
+      </label>
+      <input type="range" id="voiceVadThresholdSlider" min="0.1" max="0.9" step="0.05" value="0.5" style="width:100%;" />
+
+      <label for="voiceVadSilenceSlider" class="small muted" style="display:block; margin-top:0.75rem;">
+        Silence wait (before send): <span id="voiceVadSilenceValue">1200ms</span>
+      </label>
+      <input type="range" id="voiceVadSilenceSlider" min="400" max="4000" step="100" value="1200" style="width:100%;" />
+
+      <div id="voiceServiceStatus" class="small muted" style="margin-top:0.75rem;">Voice service: checking...</div>
+      <button id="resetVoiceSettingsBtn" style="margin-top:0.75rem;">Reset Voice Defaults</button>
+    </div>
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">⚡ LLM Acceleration (CPU ↔ GPU)</h4>
+      <p class="small muted" style="margin-top:0;">Toggle GPU use and move the fader to shift model layers from CPU to GPU. Requires GPU-enabled container runtime.</p>
+      <label class="small">
+        <input type="checkbox" id="gpuEnabledToggle" checked /> Enable GPU acceleration
+      </label>
+      <label for="gpuUsageSlider">GPU usage fader: <b><span id="gpuUsageValue">100</span>%</b></label>
+      <input type="range" id="gpuUsageSlider" min="0" max="100" step="5" value="100" />
+      <label for="gpuMaxLayersSlider">Max GPU layers: <b><span id="gpuMaxLayersValue">80</span></b></label>
+      <input type="range" id="gpuMaxLayersSlider" min="1" max="200" step="1" value="80" />
+      <div class="action-row">
+        <button id="applyAccelerationBtn">Apply Acceleration</button>
+        <button id="refreshAccelerationBtn">Refresh Acceleration Status</button>
+      </div>
+      <div id="accelerationStatus">Acceleration status: loading...</div>
+    </div>
+    <div class="settings-section" id="browserSection">
+      <h4 style="margin:0 0 0.5rem 0;">🌐 Browser</h4>
+      <p class="small muted" style="margin-top:0;">Which web browser OpenFist drives for tasks on the web. Pick one of the browsers installed on this computer, or OpenFist’s own — change it any time. The choice applies the next time OpenFist opens a browser; no restart.</p>
+      <div id="browserList" class="browser-list"><p class="muted small">Loading browsers…</p></div>
+      <p id="browserNote" class="small muted" style="margin-top:0.5rem;"></p>
+      <p class="small muted" style="margin:0.4rem 0 0;">A real browser is signed in once (its window opens on this PC and the login sticks). OpenFist’s own browser always works and needs no other browser installed, but some sign-ins (e.g. Google) may reject it.</p>
+    </div>
+    <div class="settings-section" id="modelsSection">
+      <h4 style="margin:0 0 0.5rem 0;">🧠 Models</h4>
+      <p class="small muted" style="margin-top:0;">Which model does what, what is on disk, what fits the card. Changes apply immediately — no restart.</p>
+      <div id="modelsGpu" class="small muted models-gpu"></div>
+      <div id="modelRoles" class="model-roles"></div>
+      <div id="modelsWarn" class="small models-warn" hidden></div>
+      <div class="models-table-wrap">
+        <table class="models-table" id="modelsTable">
+          <thead><tr><th>Model</th><th>Size</th><th>State</th><th>Fits</th><th></th></tr></thead>
+          <tbody id="modelsList"><tr><td colspan="5" class="muted">Loading models…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="models-pull">
+        <input id="pullModelInput" type="text" placeholder="Download a model — type a few letters, e.g. qwen, code, vision" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="pullSuggestions" aria-autocomplete="list" />
+        <button id="pullModelBtn" class="btn-primary" style="white-space:nowrap;">Download</button>
+        <div id="pullSuggestions" class="pull-suggest" role="listbox" aria-label="Models you can download" hidden></div>
+      </div>
+      <p class="small muted" style="margin:0.3rem 0 0;">Type a few letters to search the model list — a name (<code>qwen</code>, <code>llama</code>), or what it is for (<code>code</code>, <code>vision</code>, <code>embed</code>). Suggestions are filtered on this machine; any Ollama tag works even if it is not listed. Downloading reaches registry.ollama.ai and only ever happens when you press Download; each pull is logged.</p>
+      <div id="pullJobs" class="pull-jobs"></div>
+      <div id="pullModelStatus" class="small muted" style="margin-top:0.3rem; display:none;"></div>
+    </div>
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">🎭 System Presets</h4>
+      <p class="small muted" style="margin-top:0;">Choose a persona that shapes how AI responds.</p>
+      <div id="presetsList" style="display:flex; flex-direction:column; gap:0.35rem; margin-bottom:0.5rem;">Loading presets...</div>
+      <details style="margin-top:0.5rem;">
+        <summary style="cursor:pointer; color:var(--muted); font-size:0.85em;">+ Create custom preset</summary>
+        <div style="margin-top:0.5rem;">
+          <input id="newPresetName" type="text" placeholder="Preset name" style="width:100%; padding:0.35rem; margin-bottom:0.35rem; background:var(--input-bg); color:var(--text); border:1px solid var(--input-border); border-radius:4px;" />
+          <textarea id="newPresetPrompt" placeholder="System prompt..." rows="3" style="width:100%; padding:0.35rem; background:var(--input-bg); color:var(--text); border:1px solid var(--input-border); border-radius:4px; resize:vertical;"></textarea>
+          <button id="createPresetBtn" style="margin-top:0.35rem;">Create Preset</button>
+        </div>
+      </details>
+    </div>
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">💬 Conversations</h4>
+      <p class="small muted" style="margin-top:0;">Server-saved conversation history. Switch between past conversations.</p>
+      <input id="convSearchInput" type="text" placeholder="Search conversations..." style="width:100%; padding:0.4rem; margin-bottom:0.5rem; background:var(--input-bg); color:var(--text); border:1px solid var(--input-border); border-radius:4px;" />
+      <div id="conversationsList" style="max-height:250px; overflow-y:auto;">Loading...</div>
+      <div style="display:flex; gap:0.5rem; margin-top:0.5rem;">
+        <button id="newConversationBtn" style="flex:1;">+ New Conversation</button>
+        <button id="exportConversationsBtn" style="flex:1;">Export All</button>
+      </div>
+    </div>
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">🔌 LLM Providers</h4>
+      <div id="providersList" style="max-height:200px; overflow-y:auto; margin-bottom:0.75rem;"><span class="muted small">Loading...</span></div>
+      <details style="margin-top:0.5rem;">
+        <summary style="cursor:pointer; font-size:0.85em; color:var(--muted);">+ Add Provider</summary>
+        <div style="display:grid; gap:0.4rem; margin-top:0.5rem;">
+          <select id="newProviderType" style="padding:0.3rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px;">
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+            <option value="google">Google (Gemini)</option>
+            <option value="openai-compatible">OpenAI-Compatible</option>
+          </select>
+          <input id="newProviderName" placeholder="Display name (e.g. GPT-4o)" style="padding:0.3rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px;">
+          <input id="newProviderUrl" placeholder="API Base URL (optional)" style="padding:0.3rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px;">
+          <input id="newProviderKey" type="password" placeholder="API Key" style="padding:0.3rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px;">
+          <input id="newProviderModel" placeholder="Default model (e.g. gpt-4o)" style="padding:0.3rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px;">
+          <button id="addProviderBtn" style="padding:0.4rem; background:var(--button-bg); color:var(--button-text); border:none; border-radius:4px; cursor:pointer;">Add Provider</button>
+        </div>
+      </details>
+    </div>
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">📚 Knowledge Base (RAG)</h4>
+      <p class="small muted" style="margin-top:0;">Upload documents to give the AI context about your files. Use "Ask Docs" to chat with your documents.</p>
+      <div id="ragDocsList" style="max-height:150px; overflow-y:auto; margin-bottom:0.5rem;"><span class="muted small">Loading...</span></div>
+      <div style="display:flex; gap:0.4rem; align-items:center;">
+        <label style="flex:1;display:flex;align-items:center;justify-content:center;padding:0.4rem;background:var(--surface-muted);border:1px dashed var(--panel-border);border-radius:6px;cursor:pointer;font-size:0.85em;color:var(--muted);">
+          📄 Upload Documents
+          <input type="file" id="ragUploadInput" multiple accept=".txt,.md,.csv,.json,.py,.js,.ts,.html,.css,.log,.xml,.yaml,.yml" style="display:none;">
+        </label>
+      </div>
+      <div id="ragUploadStatus" style="display:none; margin-top:0.4rem; font-size:0.8em; color:var(--muted);"></div>
+    </div>
+    <div class="settings-section" id="envSettingsSection">
+      <h4 style="margin:0 0 0.35rem 0;">&#9881; Environment settings (.env)</h4>
+      <p class="small muted" style="margin-top:0;">Edit the real <code>.env</code> on the machine. Changes are saved to the file; the app has to restart to run with them.</p>
+      <div id="envMeta" class="small muted" style="margin-bottom:0.5rem;"></div>
+      <div class="env-toolbar">
+        <input type="text" id="envFilter" placeholder="Filter settings&hellip;" autocomplete="off" aria-label="Filter settings">
+        <label class="env-toggle"><input type="checkbox" id="envChangedOnly"> <span>Changed only</span></label>
+      </div>
+      <div id="envList" class="env-list"><span class="muted small">Loading settings&hellip;</span></div>
+      <div class="env-actions">
+        <button id="envSaveBtn" class="btn-primary" type="button" disabled>Save</button>
+        <button id="envRevertBtn" class="btn-ghost" type="button" disabled>Revert</button>
+        <button id="envReloadBtn" class="btn-ghost" type="button">Reload from file</button>
+        <button id="envRestartBtn" class="btn-ghost" type="button" title="Recreate the container so saved settings take effect">Restart app to apply</button>
+      </div>
+      <div id="envSaveStatus" class="small" style="margin-top:0.5rem;"></div>
+    </div>
+    <div class="settings-section" id="authSettingsSection" style="display:none;">
+      <h4 style="margin:0 0 0.5rem 0;">🔐 Users &amp; Authentication</h4>
+      <div id="authStatusInfo" style="font-size:0.85em; margin-bottom:0.5rem;"></div>
+      <div id="authUsersList" style="max-height:180px; overflow-y:auto; margin-bottom:0.5rem;"></div>
+      <!-- Second factor (REQUIREMENTS.md 11m): enrol an authenticator app. -->
+      <div id="totpPanel" style="margin:0.5rem 0; padding:0.6rem 0.75rem; border:1px solid var(--panel-border); border-radius:8px; font-size:0.85em;">
+        <div id="totpStatus"></div>
+        <button id="totpSetupBtn" style="margin-top:0.4rem; padding:0.35rem 0.6rem; background:var(--button-bg); color:var(--button-text); border:none; border-radius:4px; cursor:pointer;">Set up authenticator app</button>
+        <div id="totpEnroll" hidden style="margin-top:0.6rem;">
+          <div id="totpQr" style="background:#fff; display:inline-block; padding:6px; border-radius:6px;"></div>
+          <div style="margin-top:0.4rem;">Scan with Google Authenticator, Authy, 1Password, Microsoft Authenticator… or enter the key by hand:</div>
+          <code id="totpSecret" style="display:block; margin:0.3rem 0; word-break:break-all; user-select:all;"></code>
+          <div style="display:flex; gap:0.4rem; align-items:center; margin-top:0.4rem;">
+            <input id="totpCode" inputmode="numeric" placeholder="6-digit code" style="width:9rem; padding:0.35rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px; letter-spacing:0.2em; font-family:var(--font-mono);">
+            <button id="totpConfirmBtn" style="padding:0.35rem 0.6rem; background:var(--button-bg); color:var(--button-text); border:none; border-radius:4px; cursor:pointer;">Confirm</button>
+          </div>
+          <div id="totpErr" style="color:#ef4444; margin-top:0.3rem;"></div>
+        </div>
+        <div id="totpRecovery" hidden style="margin-top:0.6rem; padding:0.5rem 0.6rem; border-left:3px solid #f59e0b; background:var(--surface-muted); border-radius:6px;">
+          <strong>Recovery codes — shown once.</strong> Each works one time if you lose the phone. Save them somewhere safe.
+          <pre id="totpRecoveryCodes" style="margin:0.4rem 0 0; font-family:var(--font-mono); user-select:all;"></pre>
+        </div>
+      </div>
+      <div id="authBansPanel" hidden style="margin:0.5rem 0; font-size:0.85em;">
+        <div style="color:var(--muted); margin-bottom:0.25rem;">Banned addresses</div>
+        <div id="authBansList"></div>
+      </div>
+      <details style="margin-top:0.5rem;">
+        <summary style="cursor:pointer; font-size:0.85em; color:var(--muted);">+ Add User</summary>
+        <div style="display:grid; gap:0.4rem; margin-top:0.5rem;">
+          <input id="newAuthUsername" placeholder="Username" style="padding:0.3rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px;">
+          <input id="newAuthPassword" type="password" placeholder="Password (min 10 chars)" style="padding:0.3rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px;">
+          <input id="newAuthDisplayName" placeholder="Display name (optional)" style="padding:0.3rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px;">
+          <button id="addAuthUserBtn" style="padding:0.4rem; background:var(--button-bg); color:var(--button-text); border:none; border-radius:4px; cursor:pointer;">Add User</button>
+        </div>
+      </details>
+    </div>
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">🧩 Plugins &amp; Extensions</h4>
+      <p class="small muted" style="margin-top:0;">Extend Open Fist with plugins. Install community plugins or create your own.</p>
+      <div id="pluginsList" style="max-height:200px; overflow-y:auto; margin-bottom:0.5rem;"><span class="muted small">Loading...</span></div>
+      <details style="margin-top:0.5rem;">
+        <summary style="cursor:pointer; font-size:0.85em; color:var(--muted);">+ Install Plugin</summary>
+        <div style="display:grid; gap:0.4rem; margin-top:0.5rem;">
+          <input id="newPluginName" placeholder="Plugin name" style="padding:0.3rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px;">
+          <input id="newPluginDesc" placeholder="Description" style="padding:0.3rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px;">
+          <input id="newPluginAuthor" placeholder="Author" style="padding:0.3rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px;">
+          <textarea id="newPluginHooks" placeholder='Hooks (JSON array, e.g. ["before_chat","after_chat"])' rows="2" style="padding:0.3rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px; font-family:inherit; resize:vertical;"></textarea>
+          <button id="installPluginBtn" style="padding:0.4rem; background:var(--button-bg); color:var(--button-text); border:none; border-radius:4px; cursor:pointer;">Install Plugin</button>
+        </div>
+      </details>
+    </div>
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">🌐 Language</h4>
+      <select id="localeSelect" style="width:100%; padding:0.4rem; background:var(--surface-muted); color:var(--text); border:1px solid var(--panel-border); border-radius:4px;">
+        <option value="en">English</option>
+        <option value="es">Español</option>
+        <option value="fr">Français</option>
+        <option value="de">Deutsch</option>
+        <option value="ja">日本語</option>
+        <option value="zh">中文</option>
+      </select>
+      <p class="small muted" style="margin-top:0.3rem;">UI translations are applied on next page load.</p>
+    </div>
+    <div class="settings-section">
+      <h4 style="margin:0 0 0.5rem 0;">⌨️ Keyboard Shortcuts</h4>
+      <div class="small muted" style="line-height:1.8;">
+        <kbd style="background:var(--surface-muted);border:1px solid var(--panel-border);padding:0.1rem 0.3rem;border-radius:3px;">Ctrl+/</kbd> Focus goal input<br>
+        <kbd style="background:var(--surface-muted);border:1px solid var(--panel-border);padding:0.1rem 0.3rem;border-radius:3px;">Ctrl+Shift+N</kbd> New conversation<br>
+        <kbd style="background:var(--surface-muted);border:1px solid var(--panel-border);padding:0.1rem 0.3rem;border-radius:3px;">Ctrl+Shift+S</kbd> Toggle settings<br>
+        <kbd style="background:var(--surface-muted);border:1px solid var(--panel-border);padding:0.1rem 0.3rem;border-radius:3px;">Ctrl+Shift+V</kbd> Toggle voice<br>
+        <kbd style="background:var(--surface-muted);border:1px solid var(--panel-border);padding:0.1rem 0.3rem;border-radius:3px;">Escape</kbd> Close modals<br>
+        <kbd style="background:var(--surface-muted);border:1px solid var(--panel-border);padding:0.1rem 0.3rem;border-radius:3px;">?</kbd> Show shortcuts help
+      </div>
+    </div>
+    <div class="settings-section" id="aboutSection">
+      <h4 style="margin:0 0 0.5rem 0;">ℹ️ About</h4>
+      <!-- The NOTICE file's Required Notice lines: the attribution and the copyright (REQUIREMENTS 11eu, 11fl).
+           A modified version must keep this attribution here or somewhere equally prominent. -->
+      <p id="aboutAttribution" style="margin:0 0 0.4rem 0;"><strong>OpenFist, created by Aaron Reed.</strong></p>
+      <p class="small muted" style="margin:0 0 0.4rem 0;">Copyright (C) 2026 Aaron Reed.</p>
+      <p class="small muted" style="margin:0 0 0.4rem 0;">OpenFist comes with ABSOLUTELY NO WARRANTY. It is free for individuals and for
+        noncommercial use under the PolyForm Noncommercial License 1.0.0, with an added permission for individuals; a company
+        needs a commercial license. The LICENSE and NOTICE files that come with it have the full terms.</p>
+    </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="tasksOverlay" class="settings-overlay"></div>
+  <div id="tasksModal" class="settings-modal tasks-modal" role="dialog" aria-modal="true" aria-label="Tasks">
+    <div class="settings-header">
+      <h3 style="margin:0;">Tasks</h3>
+      <button id="closeTasksBtn" aria-label="Close tasks">✕</button>
+    </div>
+    <p class="muted small">Long work OpenFist does in the background, one step at a time, while you do other things. It pauses whenever you chat, and it keeps going if you close this page. Say "work on ..." in the chat, or start one here.</p>
+    <div class="tasks-new"><input id="tasksNewGoal" type="text" autocomplete="off" placeholder="What should I work on? e.g. find good engineering manager jobs for me"><button id="tasksNewBtn" type="button" class="btn-primary">Start</button></div>
+    <div class="tasks-body"><div id="tasksList" class="tasks-list"></div><div id="tasksDetail" class="task-detail"></div></div>
+  </div>
+  <div id="trayOverlay" class="settings-overlay"></div>
+  <div id="trayModal" class="settings-modal" role="dialog" aria-modal="true" aria-label="Needs you">
+    <div class="settings-header">
+      <h3 style="margin:0;">Needs you</h3>
+      <button id="closeTrayBtn" aria-label="Close">✕</button>
+    </div>
+    <p class="muted small">Sign-ins, confirmations and questions OpenFist is waiting on, and anything it could not sort out on its own. Items stay here until you answer or set them aside — a phone that was asleep still sees them.</p>
+    <div id="trayList" class="small"></div>
+    <div style="display:flex; gap:0.5rem; margin-top:0.75rem;">
+      <button id="trayRefreshBtn" type="button" class="btn-ghost">Refresh</button>
+      <button id="trayDismissAllBtn" type="button" class="btn-ghost">Set all aside</button>
+    </div>
+  </div>
+  <div id="statusOverlay" class="settings-overlay"></div>
+  <div id="statusModal" class="settings-modal" role="dialog" aria-modal="true" aria-label="System status">
+    <div class="settings-header">
+      <h3 style="margin:0;">Status</h3>
+      <button id="closeStatusBtn" aria-label="Close status">✕</button>
+    </div>
+    <p class="muted small">UI version: <code>__UI_VERSION__</code> • LLM: <code>/api/chat</code> via Ollama • Tools: <code>/run</code> + <code>/tool</code> + <code>/frame</code> via openfist-runner • Memory: SQLite</p>
+    <div id="protocolWarning" class="small" style="white-space: pre-wrap; border:1px solid var(--panel-border); background:var(--surface-muted); color:var(--muted); padding:0.75rem; margin-bottom:1rem; display:none;"></div>
+    <div id="connectionStatus" class="small" style="white-space: pre-wrap; border:1px solid var(--panel-border); background:var(--surface-muted); border-radius:var(--radius); padding:0.75rem; margin-bottom:1rem;">Connection status: checking...</div>
+    <div id="diagnosticsPanel" class="small" style="margin-bottom:1rem;"></div>
+    <div id="jsStatus" class="small" style="white-space: pre-wrap; border:1px solid var(--success); background:var(--success-soft); color:var(--success); border-radius:var(--radius); padding:0.75rem; margin-bottom:1rem;">JavaScript status: initializing...</div>
+
+    <div id="stackControl" style="border-top:1px solid var(--panel-border); padding-top:0.75rem;">
+      <h4 style="margin:0 0 0.25rem 0;">Apply an update</h4>
+      <p class="muted small" style="margin:0 0 0.5rem 0;">Restart picks up settings; rebuild picks up new code. A rebuild takes a few minutes: the page waits for the build to finish and confirms the new code is actually live before it reloads. If the build fails, the reason lands below and nothing is deployed.</p>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        <button id="stackRestartBtn" type="button">Restart app</button>
+        <button id="stackRebuildBtn" type="button">Rebuild &amp; restart</button>
+        <button id="stackRestartAllBtn" type="button" title="Restart every container and every native service (host agent, image, music). Back in about a minute.">Restart everything</button>
+        <button id="stackShutdownBtn" type="button" class="btn-danger" title="Stop every container and native service. Nothing restarts until you run start-stack.">Shut down</button>
+        <button id="stackRestartLlmBtn" type="button">Restart model service</button>
+        <button id="stackStatusBtn" type="button">Container status</button>
+      </div>
+      <div id="stackStatusOut" class="small" style="white-space: pre-wrap; border:1px solid var(--panel-border); padding:0.6rem; margin-top:0.6rem; display:none; max-height:220px; overflow:auto;"></div>
+    </div>
+  </div>
+
+
+  <div id="signInModal" class="signin-modal" role="alertdialog" aria-modal="true" aria-labelledby="signInTitle">
+    <div class="signin-card">
+      <h3 id="signInTitle">🔔 Sign-in needed<button type="button" class="signin-min" id="signInMinimize" title="Minimise" aria-label="Minimise">–</button></h3>
+      <p class="signin-body" id="signInBody">A site is asking you to sign in.</p>
+      <p class="signin-note" id="signInNote"></p>
+      <div class="restart-fields" id="restartFields" hidden>
+        <label class="restart-label">Type the server name to confirm
+          <input type="text" id="restartServerConfirm" class="restart-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="server name" />
+        </label>
+        <label class="restart-label">Admin username
+          <input type="text" id="restartUser" class="restart-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="e.g. Administrator" />
+        </label>
+        <label class="restart-label">Admin password
+          <input type="password" id="restartPass" class="restart-input" autocomplete="off" placeholder="password (used once, never stored)" />
+        </label>
+        <p class="restart-hint" id="restartHint">This password is used for this one restart and is never saved, logged, or kept anywhere.</p>
+      </div>
+      <div class="restart-fields job-fields" id="jobFields" hidden></div>
+      <div class="restart-fields" id="secretFields" hidden>
+        <label class="restart-label"><span id="secretLabel">Secret</span>
+          <input type="password" id="secretValue" class="restart-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="" />
+        </label>
+        <p class="restart-hint" id="secretHint">It goes into this PC's credential store, never a file, and is never shown again.</p>
+      </div>
+      <div class="signin-actions">
+        <button type="button" class="btn-primary signin-here-btn" id="signInHere">Sign in here on my phone</button>
+        <button type="button" class="btn-primary" id="signInContinue">I've signed in — continue</button>
+        <button type="button" class="btn-ghost" id="signInAbort">Abort this task</button>
+        <button type="button" class="btn-ghost" id="signInChoice3" hidden></button>
+        <button type="button" class="btn-ghost" id="signInChoice4" hidden></button>
+      </div>
+      <div class="signin-live" id="signInLive" hidden>
+        <p class="signin-live-title">Sign in right here</p>
+        <p class="signin-page-label" id="signInPageLabel"></p>
+        <div class="signin-view-wrap" id="signInViewWrap">
+          <img id="signInView" alt="The page OpenFist is signing in to" hidden />
+          <div class="signin-focus-box" id="signInFocusBox" hidden></div>
+          <div class="signin-view-empty" id="signInViewEmpty">Loading the page…</div>
+        </div>
+        <p class="signin-steps"><b>1.</b> Tap a box on the page above — your username first, then your password.
+          <b>2.</b> Type it below. <b>3.</b> Send. Repeat for each box, then Enter.</p>
+        <p class="signin-focus idle" id="signInFocus">Tap a field on the page to start.</p>
+        <div class="signin-type-row">
+          <input type="text" id="signInTypeField" class="signin-type-field" placeholder="Tap a field above first" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
+          <button type="button" class="btn-ghost signin-mask" id="signInMask" title="Show / hide what you type" aria-label="Show or hide what you type">👁</button>
+          <button type="button" class="btn-primary" id="signInSend">Send</button>
+        </div>
+        <div class="signin-key-row">
+          <button type="button" class="btn-ghost signin-key" data-key="Enter">Enter ⏎</button>
+          <button type="button" class="btn-ghost signin-key" data-key="Tab">Tab ⇥</button>
+          <button type="button" class="btn-ghost signin-key" data-key="Backspace">⌫ Delete</button>
+        </div>
+        <p class="signin-status" id="signInStatus" hidden></p>
+        <p class="signin-relay-note">This is your device typing straight to the page on your PC. The keystrokes are yours; the AI is only the wire.</p>
+      </div>
+      <p class="signin-wait" id="signInWait"></p>
+    </div>
+  </div>
+  <button type="button" class="signin-chip" id="signInChip">🔔 Sign-in needed — tap to respond</button>
+
+  <div id="capabilitiesOverlay" class="settings-overlay"></div>
+  <div id="capabilitiesModal" class="settings-modal" role="dialog" aria-modal="true" aria-label="Capabilities">
+    <div class="settings-header">
+      <h3 style="margin:0;">Capabilities</h3>
+      <button id="closeCapabilitiesBtn" class="btn-ghost btn-icon" aria-label="Close capabilities">&#10005;</button>
+    </div>
+    <p class="muted small" style="margin-top:0;">What this system has learned it can do, and how reliably. Skills are compiled from verified runs; routes are learned from your corrections.</p>
+    <div class="action-row" style="margin-bottom:0.75rem;">
+      <button id="refreshCapabilitiesBtn" class="btn-primary" type="button">Refresh</button>
+    </div>
+    <div class="settings-section">
+      <h4>Skill drafts <span class="muted small">— written by OpenFist from its own verified runs; off until you enable one</span></h4>
+      <div id="capSkillDrafts" class="cap-list"><span class="muted small">Loading...</span></div>
+    </div>
+    <div class="settings-section">
+      <h4>Skill packs <span class="muted small">— one file each in skill-packs/</span></h4>
+      <div id="capSkillPacks" class="cap-list"><span class="muted small">Loading...</span></div>
+    </div>
+    <div class="settings-section">
+      <h4>Learned skills</h4>
+      <div id="capSkills" class="cap-list"><span class="muted small">Loading...</span></div>
+    </div>
+    <div class="settings-section">
+      <h4>Learned routes</h4>
+      <div id="capRoutes" class="cap-list"><span class="muted small">Loading...</span></div>
+    </div>
+    <div class="settings-section">
+      <h4>Tool reliability</h4>
+      <div id="capTools" class="cap-list"><span class="muted small">Loading...</span></div>
+    </div>
+    <div class="settings-section">
+      <h4>Agent activity</h4>
+      <div id="capAgents" class="cap-list"><span class="muted small">Loading...</span></div>
+    </div>
+  </div>
+
+
+  <div id="imageViewerOverlay" class="image-viewer" role="dialog" aria-modal="true" aria-label="Image viewer">
+    <div class="image-viewer-bar">
+      <span id="imageViewerTitle" class="image-viewer-title"></span>
+      <a id="imageViewerDownload" class="btn-like" href="#" download>Download</a>
+      <button id="imageViewerClose" class="btn-ghost btn-icon" aria-label="Close image">&#10005;</button>
+    </div>
+    <div class="image-viewer-stage">
+      <img id="imageViewerImg" alt="" />
+    </div>
+  </div>
+
+  <div id="mainLayout" class="main-layout">
+    <div class="panel panel-left">
+      <h3>Terminal Chat</h3>
+      <div class="chat-shell">
+        <div id="chatHistory" class="chat-history" aria-live="polite"></div>
+        <div id="chatResizeHandle" class="chat-resize-handle" title="Drag to resize chat"></div>
+        <button id="jumpLatestBtn" class="jump-latest" type="button" hidden>Jump to latest ↓</button>
+
+        <div class="goal-entry">
+          <label for="goal"><b>Goal:</b> (steering request) <span class="muted small">&mdash; Enter to send, Shift+Enter for a new line</span></label>
+          <div class="goal-input-row" style="display:flex; gap:0.5rem; align-items:flex-start;">
+            <textarea id="goal" rows="1" placeholder="Message Open Fist…"></textarea>
+            <label id="fileUploadBtn" title="Attach files" style="display:flex;align-items:center;justify-content:center;width:44px;height:44px;background:var(--surface-muted);border:1px solid var(--panel-border);border-radius:8px;cursor:pointer;flex-shrink:0;font-size:1.2rem;" aria-label="Attach files">
+              📎
+              <input type="file" id="fileUploadInput" multiple accept="image/*,.pdf,.txt,.csv,.json,.md,.py,.js,.ts,.html,.css,.log" style="display:none;">
+            </label>
+            <button id="voiceModeBtn" class="voice-mic-btn voice-mode-btn" title="Voice mode: talk instead of typing, and hear replies" aria-label="Toggle voice mode" aria-pressed="false" data-level="0">
+              <span class="voice-mode-dot" aria-hidden="true"></span>
+              <span class="voice-level" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="voice-mode-label">Voice</span>
+            </button>
+            <button id="moreActionsBtn" class="composer-btn composer-more" type="button"
+                    title="More actions" aria-label="More actions" aria-expanded="false">+</button>
+            <button id="sendBtn" class="composer-btn composer-send" type="button"
+                    title="Send (Enter)" aria-label="Send">
+              <svg class="composer-send-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
+              </svg>
+              <svg class="composer-mic-icon" width="20" height="20" viewBox="0 0 24 24" fill="none"
+                   stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>
+              </svg>
+            </button>
+            <button id="voiceMicBtn" class="voice-mic-btn" style="display:none;" title="Start voice input" aria-label="Voice input">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="23"/>
+                <line x1="8" y1="23" x2="16" y2="23"/>
+              </svg>
+            </button>
+          </div>
+          <div id="fileUploadPreview" style="display:none; margin-top:0.4rem; padding:0.4rem; background:var(--surface-muted); border-radius:6px; font-size:0.8em;"></div>
+          <div id="voiceStatusIndicator" class="voice-status-indicator"></div>
+
+          <div class="action-row">
+            <button id="runAgentBtn" class="btn-primary">Run Agent (tools + memory)</button>
+            <button id="stopAgentBtn" class="btn-danger" disabled>Stop Agent</button>
+            <button id="quickAskBtn">Quick Ask (LLM only)</button>
+            <button id="webSearchBtn" title="Search the web">🔍 Search</button>
+            <button id="imageGenBtn" title="Generate an image from text">🎨 Image</button>
+          </div>
+          <div class="action-row">
+            <button id="openCapabilitiesBtn" class="btn-ghost" title="Learned skills, learned routes, tool reliability and live agent activity">Capabilities</button>
+            <button id="openFilesBtn" class="btn-ghost" title="Files this agent has created">Your Files</button>
+            <button id="openDebugUiBtn" class="btn-ghost">Debug UI</button>
+          </div>
+        </div>
+      </div>
+
+      <details class="panel-extras">
+        <summary>Latest result &amp; agent context</summary>
+      <div id="desktopShellStatus" style="display:none;"></div>
+      <div id="desktopNativePanel" style="display:none; margin-top:0.75rem; border:1px dashed var(--panel-border); padding:0.75rem;">
+        <p class="muted small" style="margin-top:0;">Native shell controls (visible only when running inside Tauri):</p>
+        <button id="nativeStartStackBtn">Start Stack (Desktop)</button>
+        <button id="nativeStopStackBtn">Stop Stack (Desktop)</button>
+        <button id="nativeNotifyBtn">Test Desktop Notification</button>
+        <div id="nativeShellResult">Desktop native API status: waiting...</div>
+      </div>
+
+      <h3>Latest Result</h3>
+      <div id="result"></div>
+
+      <details id="agentContextDetails" class="memory-expander">
+        <summary>Agent Context</summary>
+        <div id="trace"></div>
+        <div class="action-row memory-actions" style="margin-top:0.75rem;">
+          <button id="loadMemoryBtn" class="btn-ghost">Load Memory</button>
+          <button id="clearMemoryBtn" class="btn-ghost">Clear Memory</button>
+        </div>
+        <div id="memory"></div>
+      </details>
+      </details>
+    </div>
+
+    <div id="sidePanelHandle" class="side-panel-handle" role="button" tabindex="0" title="Show Operability &amp; Output panel">
+      <span>Operability &amp; Output</span>
+    </div>
+    <div id="rightPanel" class="panel panel-secondary panel-right" style="display:none;">
+      <div class="drawer-head">
+        <h3 style="margin:0;">Operability &amp; Output</h3>
+        <button id="closeOutputPanelBtn" class="btn-ghost btn-icon" aria-label="Close output panel">&#10005;</button>
+      </div>
+      <div style="display:flex; justify-content:flex-end; margin:-0.25rem -0.25rem 0.75rem 0;">
+        <button id="closeSidePanelBtn" title="Collapse side panel" aria-label="Collapse side panel" style="padding:0.25rem 0.6rem; font-size:0.9rem;">&#10094;</button>
+      </div>
+      <h3>Live Desktop View</h3>
+      <p class="muted small">Requires host-control-agent running with host control enabled in <code>.env</code>.</p>
+      <div class="action-row">
+        <button id="refreshFrameBtn">Refresh Frame</button>
+        <button id="startLiveViewBtn">Start Live View</button>
+        <button id="stopLiveViewBtn">Stop Live View</button>
+      </div>
+      <div id="desktopStatus">Desktop: idle</div>
+      <div id="desktopFrameWrap" class="frame-wrap">
+        <div id="desktopFramePlaceholder" class="frame-placeholder">
+          <div class="frame-placeholder-icon" aria-hidden="true">&#9635;</div>
+          <div class="frame-placeholder-title">No desktop frame yet</div>
+          <div class="frame-placeholder-hint">Use <b>Refresh Frame</b> for a single capture, or <b>Start Live View</b> to stream. Needs the host control agent running.</div>
+        </div>
+        <img id="desktopFrame" alt="Live desktop frame &mdash; click to open full size" hidden />
+      </div>
+
+      <h3>Direct Desktop Control</h3>
+      <label for="openUrl">Open URL now</label>
+      <input type="text" id="openUrl" placeholder="https://www.amazon.com" />
+      <div class="action-row">
+        <button id="openUrlBtn">Open URL (browser_open)</button>
+        <button id="takeScreenshotBtn">Take Screenshot</button>
+      </div>
+
+      <h3>Agent Activity</h3>
+      <div id="agentsStatus">Agents status: idle</div>
+      <div id="agents"></div>
+
+      <h3>Your Files (Task Outputs)</h3>
+      <p class="muted small">Any file created by the assistant appears here. Use <b>Download</b> to open/save it, <b>Delete</b> to remove one file, or <b>Delete All Files</b> to clear the list.</p>
+      <div class="action-row">
+        <button id="refreshFilesBtn">Refresh Files</button>
+        <button id="deleteAllFilesBtn">Delete All Files</button>
+      </div>
+      <div id="filesStatus">Your files: loading...</div>
+      <div id="filesList" style="border:1px solid var(--panel-border); background:var(--surface-muted); border-radius:var(--radius); padding:0.75rem; margin-top:0.75rem; max-height:280px; overflow:auto;"></div>
+
+
+    </div>
+  </div>
+  <script src="/static/main-ui.js?v=__UI_VERSION__" defer></script>
+  <script src="/static/tasks-ui.js?v=__UI_VERSION__" defer></script>
+</body>
+</html>

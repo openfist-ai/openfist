@@ -1,0 +1,27 @@
+{
+  "name": "notify",
+  "description": "Show a desktop notification with a message.",
+  "triggers": [
+    "\\b(?:notify\\s+me|send\\s+(?:me\\s+)?a\\s+notification|show\\s+a\\s+notification|pop\\s+up\\s+a\\s+notification|desktop\\s+notification)\\s*(?:that|saying|with|:)?\\s*[\\\"“]?(?P<text>[^\\\"”]{1,300}?)[\\\"”]?\\s*$"
+  ],
+  "examples": [
+    "notify me that the build is done",
+    "send a notification saying \"lunch time\""
+  ],
+  "keywords": [
+    "notify",
+    "notification",
+    "alert"
+  ],
+  "steps": [
+    {
+      "tool": "notification_send",
+      "args": {
+        "title": "OpenFist",
+        "body": "{{text}}"
+      }
+    }
+  ],
+  "render": "Notification sent: {{text}}",
+  "read_only": false
+}

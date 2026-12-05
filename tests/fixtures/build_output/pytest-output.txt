@@ -1,0 +1,26 @@
+.FsE                                                                     [100%]
+==================================== ERRORS ====================================
+____________________ ERROR at setup of test_errors_in_setup ____________________
+file /home/dev/rider/tests/test_rider.py, line 14
+  def test_errors_in_setup(missing_fixture):
+E       fixture 'missing_fixture' not found
+>       available fixtures: anyio_backend, anyio_backend_name, anyio_backend_options, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, doctest_namespace, free_tcp_port, free_tcp_port_factory, free_udp_port, free_udp_port_factory, monkeypatch, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, subtests, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/home/dev/rider/tests/test_rider.py:14
+=================================== FAILURES ===================================
+_____________________________ test_saddle_is_horse _____________________________
+
+    def test_saddle_is_horse():
+        saddle = "Pony"
+>       assert saddle == "Horse"
+E       AssertionError: assert 'Pony' == 'Horse'
+E         
+E         - Horse
+E         + Pony
+
+tests/test_rider.py:8: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_rider.py::test_saddle_is_horse - AssertionError: assert 'Po...
+ERROR tests/test_rider.py::test_errors_in_setup
+1 failed, 1 passed, 1 skipped, 1 error in 0.02s

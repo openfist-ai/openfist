@@ -1,0 +1,47 @@
+{
+  "name": "date_time",
+  "description": "Report the current local date, time and time zone on this machine.",
+  "triggers": [
+    "\\bwhat\\s+(?:time|date)\\s+is\\s+it\\b",
+    "\\b(?:current|local)\\s+(?:time|date)\\b",
+    "\\bwhat\\s+time\\s*zone\\b",
+    "\\bwhat\\s+(?:day|date)\\s+is\\s+(?:it\\s+)?today\\b"
+  ],
+  "examples": [
+    "what time is it",
+    "current date",
+    "what timezone is this machine in"
+  ],
+  "keywords": [
+    "time",
+    "date",
+    "timezone",
+    "clock"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "'{0}  ({1})' -f (Get-Date -Format 'dddd, yyyy-MM-dd HH:mm:ss'), (Get-TimeZone).Id"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "date '+%A, %Y-%m-%d %H:%M:%S %Z'"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "date '+%A, %Y-%m-%d %H:%M:%S %Z'"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "It is {{stdout}}.",
+  "read_only": true,
+  "confirm": false
+}

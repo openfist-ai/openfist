@@ -1,0 +1,49 @@
+{
+  "name": "empty_temp",
+  "description": "Delete the files in the user's temp folder (asks first).",
+  "triggers": [
+    "\\b(?:empty|clear|clean(?:\\s+out)?|purge|delete)\\s+(?:the\\s+|my\\s+)?temp(?:orary)?\\s+(?:folder|files|directory|dir)\\b"
+  ],
+  "examples": [
+    "empty the temp folder",
+    "clear my temporary files",
+    "clean out the temp directory"
+  ],
+  "keywords": [
+    "temp",
+    "temporary",
+    "clean",
+    "clear"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$before = (Get-ChildItem $env:TEMP -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum",
+        "Get-ChildItem $env:TEMP -Recurse -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue",
+        "$after = (Get-ChildItem $env:TEMP -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum",
+        "'Freed {0:N0} MB from {1} ({2:N0} MB still in use by open files)' -f (($before-$after)/1MB), $env:TEMP, ($after/1MB)"
+      ],
+      "timeout_seconds": 120
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "d=\"${TMPDIR:-/tmp}\"; b=$(du -sm \"$d\" 2>/dev/null | cut -f1); find \"$d\" -mindepth 1 -user \"$(id -u)\" -delete 2>/dev/null; a=$(du -sm \"$d\" 2>/dev/null | cut -f1); echo \"Freed $((b-a)) MB from $d\""
+      ],
+      "timeout_seconds": 120
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "d=\"${TMPDIR:-/tmp}\"; b=$(du -sm \"$d\" 2>/dev/null | cut -f1); find \"$d\" -mindepth 1 -user \"$(id -u)\" -delete 2>/dev/null; a=$(du -sm \"$d\" 2>/dev/null | cut -f1); echo \"Freed $((b-a)) MB from $d\""
+      ],
+      "timeout_seconds": 120
+    }
+  },
+  "render": "Temp folder cleaned:\n\n```\n{{stdout}}\n```",
+  "read_only": false,
+  "confirm": true,
+  "destructive": true,
+  "confirm_prompt": "Delete everything in your temp folder? Files in use are skipped; anything else there is gone."
+}

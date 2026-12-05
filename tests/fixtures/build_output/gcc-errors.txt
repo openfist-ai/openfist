@@ -1,0 +1,18 @@
+bad.c: In function ‘main’:
+bad.c:3:17: warning: initialization of ‘int’ from ‘char *’ makes integer from pointer without a cast [-Wint-conversion]
+    3 |     int count = "three";
+      |                 ^~~~~~~
+bad.c:4:20: error: ‘mount’ undeclared (first use in this function); did you mean ‘count’?
+    4 |     printf("%d\n", mount);
+      |                    ^~~~~
+      |                    count
+bad.c:4:20: note: each undeclared identifier is reported only once for each function it appears in
+bad.c:5:13: error: expected ‘;’ before ‘}’ token
+    5 |     return 0
+      |             ^
+      |             ;
+    6 | }
+      | ~            
+bad.c:3:9: warning: unused variable ‘count’ [-Wunused-variable]
+    3 |     int count = "three";
+      |         ^~~~~

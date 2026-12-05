@@ -1,0 +1,12 @@
+fastapi==0.116.1
+uvicorn==0.35.0
+httpx==0.28.1
+pydantic==2.11.7
+websockets>=12.0
+python-multipart>=0.0.9
+qrcode==8.0
+# 11bt: read the owner's PDF and Word documents into the knowledge index
+pypdf>=4.0
+python-docx>=1.1
+# 11bz: IANA zone data for the schedule (OPENFIST_TIMEZONE). Windows has none of its own; the slim image should not be trusted to.
+tzdata>=2024.1

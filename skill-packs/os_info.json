@@ -1,0 +1,46 @@
+{
+  "name": "os_info",
+  "description": "Report the operating system name, version and build.",
+  "triggers": [
+    "\\b(?:what|which)\\s+(?:os|operating\\s+system|version\\s+of\\s+windows|windows\\s+version|macos\\s+version)\\b",
+    "\\b(?:os|operating\\s+system)\\s+(?:version|info|build)\\b",
+    "\\bwindows\\s+(?:build|version)\\b"
+  ],
+  "examples": [
+    "what OS is this",
+    "which version of Windows am I running",
+    "operating system info"
+  ],
+  "keywords": [
+    "os",
+    "operating system",
+    "version",
+    "build"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$o = Get-CimInstance Win32_OperatingSystem; '{0} | version {1} | build {2} | {3}' -f $o.Caption, $o.Version, $o.BuildNumber, $o.OSArchitecture"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "sw_vers; uname -m"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "(. /etc/os-release && echo \"$PRETTY_NAME\"); uname -r -m"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Operating system:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

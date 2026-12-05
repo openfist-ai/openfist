@@ -1,0 +1,26 @@
+{
+  "name": "clipboard_write",
+  "description": "Put a given text on the clipboard.",
+  "triggers": [
+    "\\b(?:copy|put)\\s+[\\\"“](?P<text>[^\\\"”]{1,300})[\\\"”]\\s+(?:to|on|onto|into)\\s+(?:my\\s+|the\\s+)?clipboard\\b",
+    "\\bset\\s+(?:my\\s+|the\\s+)?clipboard\\s+to\\s+[\\\"“](?P<text>[^\\\"”]{1,300})[\\\"”]"
+  ],
+  "examples": [
+    "copy \"hello world\" to the clipboard",
+    "set the clipboard to \"meeting at 3pm\""
+  ],
+  "keywords": [
+    "clipboard",
+    "copy"
+  ],
+  "steps": [
+    {
+      "tool": "clipboard_write",
+      "args": {
+        "text": "{{text}}"
+      }
+    }
+  ],
+  "render": "Copied to the clipboard: `{{text}}`",
+  "read_only": false
+}

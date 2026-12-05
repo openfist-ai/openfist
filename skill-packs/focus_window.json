@@ -1,0 +1,29 @@
+{
+  "name": "focus_window",
+  "description": "Bring a running application's window to the front.",
+  "triggers": [
+    "^\\s*(?:please\\s+)?(?:focus|switch\\s+to|bring\\s+up|bring\\s+forward)\\s+(?:the\\s+)?(?P<app>[a-z0-9][a-z0-9 \\-]{1,30}?)(?:\\s+window)?(?:\\s+please)?\\s*$"
+  ],
+  "examples": [
+    "focus notepad",
+    "switch to chrome",
+    "bring up calculator"
+  ],
+  "keywords": [
+    "focus",
+    "switch",
+    "window",
+    "front"
+  ],
+  "steps": [
+    {
+      "tool": "window_focus",
+      "args": {
+        "process": "{{app.process}}",
+        "title": "{{app.title_hint}}"
+      }
+    }
+  ],
+  "render": "Brought **{{app.title_hint}}** to the front.",
+  "read_only": false
+}

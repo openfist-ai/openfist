@@ -1,0 +1,46 @@
+{
+  "name": "ip_address",
+  "description": "Report this machine's local (LAN) IP addresses.",
+  "triggers": [
+    "\\b(?:what(?:'s|\\s+is)\\s+)?my\\s+(?:local\\s+|lan\\s+|private\\s+)?ip(?:\\s+address)?\\b",
+    "\\b(?:local|lan)\\s+ip\\s+address\\b",
+    "\\bip\\s+address(?:es)?\\s+of\\s+(?:this|my)\\s+(?:machine|computer|pc)\\b"
+  ],
+  "examples": [
+    "what is my IP address",
+    "my local ip",
+    "what's my ip"
+  ],
+  "keywords": [
+    "ip",
+    "address",
+    "lan",
+    "network"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | ForEach-Object { '{0}  {1}' -f $_.IPAddress, $_.InterfaceAlias }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "for i in $(ifconfig -l); do a=$(ipconfig getifaddr $i 2>/dev/null); [ -n \"$a\" ] && echo \"$a  $i\"; done"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "ip -4 -brief addr | grep -v ' lo '"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Local IP addresses:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

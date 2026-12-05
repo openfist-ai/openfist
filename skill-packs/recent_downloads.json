@@ -1,0 +1,39 @@
+{
+  "name": "recent_downloads",
+  "description": "List the newest files in the Downloads folder.",
+  "triggers": [
+    "\\b(?:recent|latest|newest)\\s+downloads?\\b",
+    "\\bwhat\\s+(?:did\\s+i|have\\s+i)\\s+(?:recently\\s+)?download(?:ed)?\\b",
+    "^\\s*(?:show|list|open)?\\s*(?:the\\s+|my\\s+)?downloads\\s+folder\\s*$"
+  ],
+  "examples": [
+    "recent downloads",
+    "what did I download recently",
+    "latest downloads"
+  ],
+  "keywords": [
+    "downloads",
+    "recent"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-ChildItem \"$HOME\\Downloads\" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 15 | ForEach-Object { '{0:yyyy-MM-dd HH:mm}  {1,9:N1} MB  {2}' -f $_.LastWriteTime, ($_.Length/1MB), $_.Name }"
+      ]
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "ls -lt ~/Downloads 2>/dev/null | head -16"
+      ]
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "ls -lt ~/Downloads 2>/dev/null | head -16"
+      ]
+    }
+  },
+  "render": "Newest downloads:\n\n```\n{{stdout}}\n```"
+}

@@ -1,0 +1,28 @@
+{
+  "name": "open_url",
+  "description": "Open a web address in the browser.",
+  "triggers": [
+    "\\b(?:open|go\\s+to|browse\\s+to|navigate\\s+to|visit)\\s+(?P<url>https?://\\S+|(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:/\\S*)?)\\s*$"
+  ],
+  "examples": [
+    "open github.com",
+    "go to https://news.ycombinator.com",
+    "visit www.wikipedia.org"
+  ],
+  "keywords": [
+    "open",
+    "url",
+    "website",
+    "browse"
+  ],
+  "steps": [
+    {
+      "tool": "browser_open",
+      "args": {
+        "url": "{{url}}"
+      }
+    }
+  ],
+  "render": "Opened `{{url}}` in the browser.",
+  "read_only": false
+}

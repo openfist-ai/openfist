@@ -1,0 +1,51 @@
+{
+  "name": "top_processes",
+  "description": "List the processes using the most CPU and memory right now.",
+  "triggers": [
+    "\\b(?:top|heaviest|busiest)\\s+(?:\\d+\\s+)?processes\\b",
+    "\\bwhat(?:'s|\\s+is)\\s+(?:using|eating|hogging)\\s+(?:my\\s+|the\\s+)?(?:cpu|memory|ram)\\b",
+    "\\bwhich\\s+(?:processes?|programs?|apps?)\\s+(?:are|is)\\s+using\\s+the\\s+most\\b",
+    "\\bprocesses\\s+by\\s+(?:cpu|memory)\\b"
+  ],
+  "examples": [
+    "top processes",
+    "what is eating my CPU",
+    "which programs are using the most memory"
+  ],
+  "keywords": [
+    "busy",
+    "cpu",
+    "memory",
+    "process",
+    "processes",
+    "programs",
+    "running",
+    "top"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-Process | Sort-Object CPU -Descending | Select-Object -First 12 | ForEach-Object { '{0,-28} pid {1,-7} cpu {2,8:N1}s  mem {3,8:N0} MB' -f $_.ProcessName, $_.Id, $_.CPU, ($_.WorkingSet64/1MB) }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "ps -Ao pid,pcpu,pmem,comm -r | head -13"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "ps -eo pid,pcpu,pmem,comm --sort=-pcpu | head -13"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Top processes:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

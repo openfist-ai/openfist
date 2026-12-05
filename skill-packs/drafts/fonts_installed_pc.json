@@ -1,0 +1,33 @@
+{
+  "name": "fonts_installed_pc",
+  "description": "Draft from a verified run: how many fonts are installed on this pc",
+  "triggers": [
+    "^\\s*(?:please\\s+)?how\\s+many\\s+fonts\\s+are\\s+installed\\s+on\\s+this\\s+pc\\s*\\??\\s*(?:please)?\\s*$"
+  ],
+  "examples": [
+    "how many fonts are installed on this pc",
+    "how many fonts are installed on this pc please"
+  ],
+  "keywords": [
+    "fonts",
+    "installed",
+    "pc"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-ChildItem -Path 'C:\\Windows\\Fonts' -File | Measure-Object"
+      ]
+    }
+  },
+  "render": "how many fonts are installed on this pc:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "enabled": false,
+  "draft": {
+    "source_run_id": "75",
+    "goal": "how many fonts are installed on this pc",
+    "created_at": 1789061341.9593172,
+    "sample_stdout": "Count    : 536\nAverage  : \nSum      : \nMaximum  : \nMinimum  : \nProperty :"
+  }
+}

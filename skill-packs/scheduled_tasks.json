@@ -1,0 +1,46 @@
+{
+  "name": "scheduled_tasks",
+  "description": "List scheduled tasks / cron jobs that are enabled on this machine.",
+  "triggers": [
+    "\\b(?:what|which|list|show)\\s+(?:scheduled\\s+tasks?|cron\\s*jobs?|scheduled\\s+jobs?)\\b",
+    "\\bscheduled\\s+tasks?\\s+(?:list|running|enabled)\\b",
+    "\\bcron\\s*(?:tab|jobs?)\\b"
+  ],
+  "examples": [
+    "what scheduled tasks are there",
+    "list scheduled tasks",
+    "show cron jobs"
+  ],
+  "keywords": [
+    "scheduled",
+    "tasks",
+    "cron",
+    "jobs"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "Get-ScheduledTask | Where-Object { $_.State -ne 'Disabled' -and $_.TaskPath -notlike '\\Microsoft\\*' } | ForEach-Object { '{0}{1} [{2}]' -f $_.TaskPath, $_.TaskName, $_.State } | Select-Object -First 60"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "crontab -l 2>/dev/null || echo '(no user crontab)'; echo; ls ~/Library/LaunchAgents 2>/dev/null | head -30"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "crontab -l 2>/dev/null || echo '(no user crontab)'; echo; systemctl list-timers --no-pager --no-legend 2>/dev/null | awk '{print $NF}' | head -30"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Scheduled tasks:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

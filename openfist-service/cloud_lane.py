@@ -1,0 +1,362 @@
+"""cloud_lane.py -- 11cx: the opt-in cloud lane (roadmap item 7, "an opt-in per-request cloud lane").
+
+The owner, 2026-10-01: "We need a cloud AI API key lane for sure." His rules, built in rather than written down:
+
+  * per request, never automatic: the local model answers everything unless THIS request says "use the cloud for
+    this: ...", "..., use the cloud", "ask claude ..." / "ask gpt ...". No setting flips every run to the cloud;
+  * the key lives in the host's credential store (Windows Credential Manager / macOS Keychain) -- typed once into
+    the OpenFist window's one-time `secret` dialog, handed to the host, never a file, never logged, never echoed;
+    the service never sees it again (the host holds it and makes the call: `cloud_keys.py`);
+  * what left is in the ledger line by line: every cloud call is one `cloud_complete` act at the one chokepoint
+    (provider/model, bytes out, bytes in) and one egress-log entry under the provider's host, opt_in=cloud:<provider>;
+  * not reachable from the phone: a channel message that asks for the cloud is refused before a run starts;
+  * the planner never reaches these tools: `secret_*` and `cloud_complete` are owner-lane tools, refused at the
+    chokepoint unless the call came through this module's door (`ports.execute_owner_tool`).
+
+Phrases: "connect the cloud" / "add my anthropic key" / "add my openai key"; "forget my anthropic key" /
+"disconnect the cloud"; "is the cloud connected"; "set the cloud model to <name>". Using it: "use the cloud for
+this: <request>", "<request> (use the cloud)", "ask claude <question>", "ask gpt <question>".
+"""
+import asyncio
+import os
+import re
+import sqlite3
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+WORKFLOW = "cloud.manage"
+PENDING_KIND = "secret"
+PROVIDERS = ("anthropic", "openai")
+LABELS = {"anthropic": "Anthropic", "openai": "OpenAI"}
+HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
+DEFAULT_MODELS = {"anthropic": "claude-sonnet-4-5", "openai": "gpt-5"}
+KEY_DIALOG_TIMEOUT = 300.0
+CALL_TIMEOUT = 180
+NOT_FROM_PHONE = "The cloud lane is not reachable from the phone: say it in the OpenFist window."
+_KEYS: Dict[str, str] = {}
+
+_PROV = r"(?P<prov>anthropic|claude|openai|gpt|chatgpt)"
+_CONNECT_RE = re.compile(r"^(?:please )?(?:connect|set ?up|enable|turn on)(?: the| my)? (?:cloud(?: lane| ai)?|" + _PROV + r")(?: key| api key| lane)?[.!]?$", re.I)
+_ADD_KEY_RE = re.compile(r"^(?:please )?(?:add|store|save|use|enter|set) (?:my |an? |the )?" + _PROV + r" (?:api )?key[.!]?$", re.I)
+_FORGET_RE = re.compile(r"^(?:please )?(?:forget|remove|delete|drop|disconnect|turn off|disable)(?: the| my)? (?:cloud(?: lane| ai)?(?: key)?|" + _PROV + r"(?: (?:api )?key)?)[.!]?$", re.I)
+_STATUS_RE = re.compile(r"^(?:is (?:the )?cloud (?:connected|on|set up)|cloud status|(?:which|what) cloud (?:is|am i) (?:connected|using)|is " + _PROV + r" connected)\??$", re.I)
+_MODEL_RE = re.compile(r"^(?:please )?(?:set|use) (?:the )?(?:" + _PROV + r" )?(?:cloud )?model (?:to )?(?P<model>[A-Za-z0-9][\w.\-:]{1,80})[.!]?$", re.I)
+
+_USE_PREFIX_RE = re.compile(r"^(?:use|using|with) the cloud(?: (?:for|on) this(?: one)?)?[:,\-]?\s+(?P<rest>.+)$", re.I | re.S)
+_USE_SUFFIX_RE = re.compile(r"^(?P<rest>.+?)(?:[,;.]\s*|\s+)[\(\[]?(?:use|using) the cloud(?: (?:for|on) this(?: one)?)?[\)\]]?[.!]?$", re.I | re.S)
+_ASK_RE = re.compile(r"^ask " + _PROV + r"(?: (?:this|about this))?[:,\-]?\s+(?P<rest>.+)$", re.I | re.S)
+_ASK_CLOUD_RE = re.compile(r"^ask the cloud[:,\-]?\s+(?P<rest>.+)$", re.I | re.S)
+
+_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS cloud_state (provider TEXT PRIMARY KEY, connected_at TEXT, model TEXT, calls INTEGER DEFAULT 0, "
+    "bytes_out INTEGER DEFAULT 0, bytes_in INTEGER DEFAULT 0, last_used_at TEXT, last_error TEXT)",
+)
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _conn(db_path: Any) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db_path), timeout=30)
+    for stmt in _SCHEMA:
+        conn.execute(stmt)
+    return conn
+
+
+def provider_name(word: str) -> str:
+    w = str(word or "").strip().lower()
+    if w in ("anthropic", "claude"):
+        return "anthropic"
+    if w in ("openai", "gpt", "chatgpt"):
+        return "openai"
+    return ""
+
+
+def state(db_path: Any) -> Dict[str, Dict[str, Any]]:
+    try:
+        with _conn(db_path) as conn:
+            rows = conn.execute("SELECT provider, connected_at, model, calls, bytes_out, bytes_in, last_used_at, last_error FROM cloud_state").fetchall()
+    except sqlite3.Error:
+        return {}
+    cols = ("provider", "connected_at", "model", "calls", "bytes_out", "bytes_in", "last_used_at", "last_error")
+    return {str(r[0]): dict(zip(cols, r)) for r in rows}
+
+
+def connected(db_path: Any) -> List[str]:
+    return [p for p in PROVIDERS if (state(db_path).get(p) or {}).get("connected_at")]
+
+
+def set_connected(db_path: Any, provider: str, model: str = "") -> None:
+    with _conn(db_path) as conn:
+        conn.execute("INSERT INTO cloud_state(provider, connected_at, model) VALUES(?,?,?) ON CONFLICT(provider) DO UPDATE SET connected_at=excluded.connected_at, "
+                     "model=COALESCE(NULLIF(excluded.model, ''), cloud_state.model), last_error=NULL", (provider, _now(), model or ""))
+
+
+def set_model(db_path: Any, provider: str, model: str) -> None:
+    with _conn(db_path) as conn:
+        conn.execute("INSERT INTO cloud_state(provider, model) VALUES(?,?) ON CONFLICT(provider) DO UPDATE SET model=excluded.model", (provider, model))
+
+
+def clear_connected(db_path: Any, provider: str) -> None:
+    with _conn(db_path) as conn:
+        conn.execute("DELETE FROM cloud_state WHERE provider=?", (provider,))
+
+
+def _count(db_path: Any, provider: str, bytes_out: int, bytes_in: int, error: str = "") -> None:
+    try:
+        with _conn(db_path) as conn:
+            conn.execute("INSERT INTO cloud_state(provider, calls, bytes_out, bytes_in, last_used_at, last_error) VALUES(?,?,?,?,?,?) ON CONFLICT(provider) DO UPDATE SET "
+                         "calls=cloud_state.calls+excluded.calls, bytes_out=cloud_state.bytes_out+excluded.bytes_out, bytes_in=cloud_state.bytes_in+excluded.bytes_in, "
+                         "last_used_at=excluded.last_used_at, last_error=excluded.last_error",
+                         (provider, 1, int(bytes_out), int(bytes_in), _now(), error[:200] if error else None))
+    except sqlite3.Error:
+        pass
+
+
+def model_for(db_path: Any, provider: str) -> str:
+    st = (state(db_path).get(provider) or {}) if db_path else {}
+    return str(st.get("model") or os.getenv(f"OPENFIST_CLOUD_MODEL_{provider.upper()}", "") or DEFAULT_MODELS[provider])
+
+
+# ---------------------------------------------------------------------------------------- phrases
+def parse_request(goal: str) -> Optional[Dict[str, Any]]:
+    text = re.sub(r"\s+", " ", str(goal or "")).strip()
+    if not text or len(text) > 140:
+        return None
+    m = _ADD_KEY_RE.match(text) or _CONNECT_RE.match(text)
+    if m:
+        return {"action": "connect", "provider": provider_name(m.groupdict().get("prov") or "") or ""}
+    m = _FORGET_RE.match(text)
+    if m:
+        return {"action": "disconnect", "provider": provider_name(m.groupdict().get("prov") or "") or ""}
+    if _STATUS_RE.match(text):
+        return {"action": "status"}
+    m = _MODEL_RE.match(text)
+    if m:
+        return {"action": "model", "provider": provider_name(m.group("prov") or "") or "", "model": m.group("model")}
+    return None
+
+
+def compile_cloud(goal: str, host_tools_set: set) -> Optional[Dict[str, Any]]:
+    parsed = parse_request(goal)
+    if not parsed:
+        return None
+    return {"workflow": WORKFLOW, "evidence": "captured", "terminal": True, "inputs": parsed, "steps": [{"tool": "__cloud__", "args": parsed}]}
+
+
+def split_request(goal: str) -> Tuple[str, str]:
+    """("the request without the cloud words", "anthropic" | "openai" | "cloud" | ""). "cloud" = whichever is connected."""
+    text = str(goal or "").strip()
+    if not text or parse_request(text):
+        return text, ""
+    m = _ASK_RE.match(text)
+    if m:
+        return m.group("rest").strip(), provider_name(m.group("prov"))
+    m = _ASK_CLOUD_RE.match(text) or _USE_PREFIX_RE.match(text)
+    if m:
+        return m.group("rest").strip(), "cloud"
+    m = _USE_SUFFIX_RE.match(text)
+    if m and m.group("rest").strip():
+        return m.group("rest").strip(), "cloud"
+    return text, ""
+
+
+def resolve_provider(db_path: Any, want: str) -> Tuple[str, str]:
+    """(provider, "") when the request can go, else ("", why not)."""
+    have = connected(db_path)
+    if want in PROVIDERS:
+        if want in have:
+            return want, ""
+        return "", f"{LABELS[want]} is not connected: say \"add my {want} key\" in the OpenFist window first."
+    if not have:
+        return "", "No cloud provider is connected: say \"add my anthropic key\" or \"add my openai key\" in the OpenFist window first."
+    return have[0], ""
+
+
+# ---------------------------------------------------------------------------------------- the key dialog
+def accept_answer(run_id: Any, entry: Dict[str, Any], payload: Dict[str, Any]) -> str:
+    """The pending-input POST for kind=secret: the owner pasted a key. '' when accepted (stashed only here, keyed by
+    run, taken once), else why not."""
+    secret = str(payload.get("secret") or "").strip()
+    if len(secret) < 20 or any(ch.isspace() for ch in secret):
+        return "that does not look like an API key (too short, or it contains spaces)"
+    _KEYS[str(run_id)] = secret
+    return ""
+
+
+def take_key(run_id: Any) -> Optional[str]:
+    return _KEYS.pop(str(run_id), None)
+
+
+def key_count() -> int:
+    return len(_KEYS)
+
+
+def _inner(result: Any) -> Dict[str, Any]:
+    node = result if isinstance(result, dict) else {}
+    for _ in range(2):
+        nested = node.get("result")
+        if isinstance(nested, dict) and any(k in nested for k in ("ok", "stored", "text", "detail", "error", "forgotten")):
+            node = nested
+        else:
+            break
+    return node
+
+
+def _out(ok: bool, public: Dict[str, Any], summary: str) -> Dict[str, Any]:
+    return {"key": "cloud", "ok": ok, "result": public, "public": public, "summary": summary}
+
+
+def _egress(ports: Any, provider: str, tool: str, allowed: bool, sent: int, received: int, reason: str) -> None:
+    rec = getattr(ports, "record_egress", None)
+    if rec is None:
+        return
+    try:
+        rec(server=HOSTS[provider], tool=tool, url=f"https://{HOSTS[provider]}/", allowed=allowed, classification="internet",
+            bytes=int(sent), received=int(received), reason=reason, opt_in=f"cloud:{provider}")
+    except Exception:  # pylint: disable=broad-except
+        pass
+
+
+def _owner_tool(ports: Any) -> Any:
+    fn = getattr(ports, "execute_owner_tool", None) or getattr(ports, "execute_tool", None)
+    if fn is None:
+        raise RuntimeError("no host tool path on ports")
+    return fn
+
+
+async def _connect(run_id: str, ports: Any, db: str, provider: str) -> Dict[str, Any]:
+    label = LABELS[provider]
+    ports.open_pending(run_id, PENDING_KIND,
+                       f"Paste your {label} API key. It goes into this PC's credential store -- never a file -- and is never shown again. "
+                       f"After this, nothing goes to {label} unless a request of yours says \"use the cloud for this\".",
+                       label=f"{label} API key", placeholder="sk-ant-..." if provider == "anthropic" else "sk-...",
+                       hint="Stored on this PC only. Every cloud call is in the ledger with what left and what came back.", button="Connect", provider=provider)
+    now = getattr(ports, "now", None) or time.time
+    deadline = now() + float(getattr(ports, "timeout_seconds", KEY_DIALOG_TIMEOUT) or KEY_DIALOG_TIMEOUT)
+    sleep = getattr(ports, "sleep", None) or asyncio.sleep
+    try:
+        while True:
+            st8 = ports.state(run_id)
+            if st8 == "continue":
+                break
+            if st8 == "abort":
+                return _out(False, {"connected": False, "declined": True}, f"Not connected: you cancelled the {label} key dialog.")
+            if ports.stopped(run_id):
+                return _out(False, {"connected": False}, "Not connected: the run was stopped.")
+            if now() >= deadline:
+                return _out(False, {"connected": False, "timed_out": True}, f"Not connected: the key dialog waited five minutes with no answer. Say \"add my {provider} key\" again when you have it.")
+            await sleep(1.0)
+        key = take_key(run_id)
+        if not key:
+            return _out(False, {"connected": False}, "Not connected: no key arrived with the answer.")
+        try:
+            res = _inner(await _owner_tool(ports)(tool="secret_store", args={"name": f"cloud:{provider}", "secret": key}, timeout_seconds=45))
+        except Exception as exc:  # noqa: BLE001
+            _egress(ports, provider, "secret_store", False, 0, 0, str(exc)[:120])
+            return _out(False, {"connected": False}, f"Not connected: the host could not check the key ({str(exc)[:160]}).")
+        finally:
+            key = ""
+        _egress(ports, provider, "secret_store", bool(res.get("ok")), 0, 0, f"owner connected {label}" if res.get("ok") else str(res.get("detail") or res.get("error") or "")[:120])
+        if not res.get("ok"):
+            return _out(False, {"connected": False}, f"Not connected: {res.get('detail') or res.get('error') or label + ' did not accept that key'}.")
+        set_connected(db, provider)
+        return _out(True, {"connected": True, "provider": provider, "model": model_for(db, provider)},
+                    f"Connected to {label} ({model_for(db, provider)}). Nothing goes there on its own: say \"use the cloud for this: <request>\" or "
+                    f"\"ask {'claude' if provider == 'anthropic' else 'gpt'} <question>\" when you want it. Every call is in the ledger with what left and what came back. "
+                    f"\"set the cloud model to <name>\" changes the model; \"forget my {provider} key\" removes the key from this PC.")
+    finally:
+        _KEYS.pop(str(run_id), None)
+        ports.clear_pending(run_id)
+
+
+def status_line(db: Any) -> str:
+    st = state(db)
+    have = [p for p in PROVIDERS if (st.get(p) or {}).get("connected_at")]
+    if not have:
+        return "Cloud: not connected. Say \"add my anthropic key\" or \"add my openai key\" to connect one; nothing goes to a cloud model unless a request says \"use the cloud for this\"."
+    bits = []
+    for p in have:
+        s = st.get(p) or {}
+        line = f"{LABELS[p]} connected ({model_for(db, p)})"
+        if int(s.get("calls") or 0):
+            line += f": {s.get('calls')} call(s), {int(s.get('bytes_out') or 0):,} B out, {int(s.get('bytes_in') or 0):,} B in"
+        if s.get("last_error"):
+            line += f"; last problem: {s.get('last_error')}"
+        bits.append(line)
+    return "Cloud: " + "; ".join(bits) + ". Used only when a request says so."
+
+
+async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id: str, ports: Any) -> Dict[str, Any]:
+    args = dict(raw_step.get("args") or (workflow.get("inputs") or {}))
+    db = getattr(ports, "db_path", "") or ""
+    if not db:
+        return _out(False, {}, "No memory database is configured.")
+    what = args.get("action")
+    provider = str(args.get("provider") or "")
+    if what == "connect":
+        return await _connect(str(run_id), ports, db, provider or "anthropic")
+    if what == "disconnect":
+        targets = [provider] if provider else (connected(db) or list(PROVIDERS))
+        gone: List[str] = []
+        for p in targets:
+            try:
+                res = _inner(await _owner_tool(ports)(tool="secret_forget", args={"name": f"cloud:{p}"}, timeout_seconds=30))
+            except Exception as exc:  # noqa: BLE001
+                return _out(False, {}, f"I couldn't remove the {LABELS[p]} key on the host: {exc}")
+            clear_connected(db, p)
+            if res.get("forgotten"):
+                gone.append(LABELS[p])
+        return _out(True, {"connected": connected(db), "forgotten": gone},
+                    (f"Removed the {' and '.join(gone)} key from this PC. " if gone else "No key was stored. ") + "Nothing goes to the cloud any more.")
+    if what == "model":
+        p = provider or (connected(db) or ["anthropic"])[0]
+        set_model(db, p, str(args.get("model") or ""))
+        return _out(True, {"provider": p, "model": model_for(db, p)}, f"The {LABELS[p]} model is now {model_for(db, p)}.")
+    if what == "status":
+        return _out(True, {"connected": connected(db)}, status_line(db))
+    return _out(False, {}, "I didn't understand that cloud request.")
+
+
+# ---------------------------------------------------------------------------------------- the call itself
+def _ollama_shape(res: Dict[str, Any], provider: str) -> Dict[str, Any]:
+    return {"message": {"role": "assistant", "content": str(res.get("text") or "")}, "model": str(res.get("model") or ""), "done": True,
+            "prompt_eval_count": int(res.get("input_tokens") or 0), "eval_count": int(res.get("output_tokens") or 0),
+            "_openfist_model_used": str(res.get("model") or ""), "_openfist_provider": f"cloud:{provider}",
+            "_openfist_cloud": {"provider": provider, "bytes_out": int(res.get("bytes_out") or 0), "bytes_in": int(res.get("bytes_in") or 0)}}
+
+
+async def chat(ports: Any, provider: str, messages: List[Dict[str, Any]], max_tokens: int = 0) -> Dict[str, Any]:
+    """One completion through the host's `cloud_complete` (the one chokepoint: a ledger line, an egress entry). The
+    reply has Ollama's shape so every caller of provider_chat is unchanged. A failure raises: the owner asked for the
+    cloud, so the run says what went wrong instead of quietly answering locally."""
+    db = getattr(ports, "db_path", "") or ""
+    model = model_for(db, provider)
+    sent = sum(len(str((m or {}).get("content") or "")) for m in messages or [])
+    try:
+        res = _inner(await _owner_tool(ports)(tool="cloud_complete", args={"provider": provider, "model": model, "messages": list(messages or []),
+                                                                            "max_tokens": int(max_tokens) if max_tokens else 0}, timeout_seconds=CALL_TIMEOUT))
+    except Exception as exc:  # noqa: BLE001
+        _egress(ports, provider, "cloud_complete", False, sent, 0, str(exc)[:120])
+        _count(db, provider, 0, 0, str(exc)[:200])
+        raise RuntimeError(f"the cloud lane failed: {str(exc)[:200]}") from None
+    if not res.get("ok") or "text" not in res:
+        why = str(res.get("detail") or res.get("error") or "no answer")[:200]
+        _egress(ports, provider, "cloud_complete", False, sent, int(res.get("bytes_in") or 0), why[:120])
+        _count(db, provider, int(res.get("bytes_out") or sent), int(res.get("bytes_in") or 0), why)
+        raise RuntimeError(f"the cloud lane failed: {why}")
+    _egress(ports, provider, "cloud_complete", True, int(res.get("bytes_out") or sent), int(res.get("bytes_in") or 0), f"owner asked for the cloud: {model}")
+    _count(db, provider, int(res.get("bytes_out") or sent), int(res.get("bytes_in") or 0))
+    return _ollama_shape(res, provider)
+
+
+def brief_line(db_path: Any) -> str:
+    """One line for the morning brief, only when a cloud provider is connected."""
+    st = state(db_path)
+    have = [p for p in PROVIDERS if (st.get(p) or {}).get("connected_at")]
+    if not have:
+        return ""
+    calls = sum(int((st.get(p) or {}).get("calls") or 0) for p in have)
+    out = sum(int((st.get(p) or {}).get("bytes_out") or 0) for p in have)
+    return f"Cloud: {', '.join(LABELS[p] for p in have)} connected; {calls} call(s) so far, {out:,} B sent -- only when you asked."

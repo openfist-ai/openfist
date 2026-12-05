@@ -1,0 +1,45 @@
+{
+  "name": "battery",
+  "description": "Report battery charge level and whether it is charging (laptops).",
+  "triggers": [
+    "\\bbattery\\s+(?:level|status|charge|percent|percentage|health)\\b",
+    "\\bhow\\s+much\\s+battery\\b",
+    "\\bis\\s+(?:it|this|the\\s+laptop)\\s+(?:charging|plugged\\s+in)\\b"
+  ],
+  "examples": [
+    "battery level",
+    "how much battery is left",
+    "is it charging"
+  ],
+  "keywords": [
+    "battery",
+    "charge",
+    "power"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$b = Get-CimInstance Win32_Battery; if ($b) { '{0}% - status {1}' -f $b.EstimatedChargeRemaining, $b.BatteryStatus } else { 'No battery detected (desktop or no battery reported).' }"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "pmset -g batt | tail -n +2"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "for b in /sys/class/power_supply/BAT*; do [ -d \"$b\" ] && echo \"$(cat $b/capacity)% - $(cat $b/status)\"; done 2>/dev/null || echo 'No battery detected.'"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "Battery:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}

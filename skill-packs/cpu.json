@@ -1,0 +1,47 @@
+{
+  "name": "cpu",
+  "description": "Report the CPU model, core count and current load.",
+  "triggers": [
+    "\\b(?:what|which)\\s+(?:cpu|processor)\\b",
+    "\\bcpu\\s+(?:usage|load|info|model|cores?)\\b",
+    "\\bhow\\s+many\\s+(?:cpu\\s+)?cores\\b",
+    "\\bprocessor\\s+(?:info|model|usage)\\b"
+  ],
+  "examples": [
+    "what CPU do I have",
+    "cpu usage",
+    "how many cores does this machine have"
+  ],
+  "keywords": [
+    "cpu",
+    "processor",
+    "cores"
+  ],
+  "platforms": {
+    "windows": {
+      "shell": "powershell",
+      "script": [
+        "$c = Get-CimInstance Win32_Processor | Select-Object -First 1",
+        "'{0} | {1} cores / {2} threads | current load {3}%' -f $c.Name.Trim(), $c.NumberOfCores, $c.NumberOfLogicalProcessors, $c.LoadPercentage"
+      ],
+      "timeout_seconds": 30
+    },
+    "darwin": {
+      "shell": "bash",
+      "script": [
+        "echo \"$(sysctl -n machdep.cpu.brand_string) | $(sysctl -n hw.ncpu) logical cores\"; uptime"
+      ],
+      "timeout_seconds": 30
+    },
+    "linux": {
+      "shell": "bash",
+      "script": [
+        "echo \"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs) | $(nproc) logical cores\"; uptime"
+      ],
+      "timeout_seconds": 30
+    }
+  },
+  "render": "CPU:\n\n```\n{{stdout}}\n```",
+  "read_only": true,
+  "confirm": false
+}
