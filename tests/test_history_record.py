@@ -61,3 +61,13 @@ def test_the_capabilities_list_is_linked_shipped_and_read_by_the_bot():
     anchors = re.findall(r"\]\(#([a-z0-9\-]+)\)", caps)
     headings = {re.sub(r"[^a-z0-9 \-]", "", h.lower()).replace(" ", "-") for h in re.findall(r"(?m)^## (.+)$", caps)}
     assert anchors and set(anchors) <= headings          # every link in its contents list lands on a section
+
+
+def test_the_screenshots_ship_and_the_readme_shows_them():
+    """11fm.7: the owner asked for screenshots of the application and its settings on the repository."""
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    shots = re.findall(r'src="(docs/images/[^"]+\.png)"', readme)
+    assert len(shots) >= 4 and "## Screenshots" in readme and "demo data" in readme
+    for shot in shots:
+        data = (REPO / shot).read_bytes()
+        assert data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) < 1_000_000, shot   # real PNGs, small enough for a README

@@ -31,7 +31,10 @@ def test_night_words_schedule_the_task_for_his_night(goal, want, monkeypatch):
     assert p["action"] == "schedule" and p["goal"] == want and p["cadence"] == "once" and (p["hour"], p["minute"]) == (23, 30) and p["night"]
 
 
-def test_tonight_alone_keeps_its_evening_meaning():
+def test_tonight_alone_keeps_its_evening_meaning(monkeypatch):
+    # 11fm.5: a morning clock, pinned. Said after 19:00 a bare "tonight" is a minute from now, and the snapshot's own
+    # suite (UTC, run at 20:00 UTC on 2026-12-05) failed here on the real clock.
+    monkeypatch.setattr(tasks.scheduler, "_now_utc", lambda: datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc))
     p = tasks.parse_request("work on the move plan tonight")
     assert p["action"] == "schedule" and p["hour"] == 19 and not p.get("night")
 

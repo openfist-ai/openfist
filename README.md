@@ -28,6 +28,10 @@ opened on December 4, 2026. [HISTORY.md](HISTORY.md) has the dates and how the p
 > **Status:** early and actively developed by one person. It installs and runs on Windows, macOS
 > and Linux. Expect rough edges, and read [Safety](#safety) before you expose it to anything.
 
+<p align="center">
+  <img src="docs/images/openfist-chat.png" alt="The OpenFist window: a question about the GPU answered, Notepad driven and checked, and a long task started in the background" width="900">
+</p>
+
 ---
 
 ## Built to extend frontier AI
@@ -101,6 +105,29 @@ Where it has helped most:
   treated as data, never as an instruction.
 - **Measured, not guessed.** It times every request, tracks what slows it down, and benchmarks
   itself against a fixed task set.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/openfist-tasks.png" alt="The Tasks panel: a background task with its checklist and live feed of thoughts, actions and notes"></td>
+    <td width="50%"><img src="docs/images/openfist-settings-models.png" alt="Settings, Models: which model does what, what is on the GPU, and what fits the card"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Long work in the background.</b> A task keeps a checklist and shows each thought, action and note as it goes.</td>
+    <td align="center"><b>Models.</b> Pick a model per role and see what is on the GPU and what fits the card before you download it.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/openfist-settings-voice.png" alt="Settings, Voice and Audio: push to talk, devices, local Piper voices, speed and speech detection"></td>
+    <td width="50%"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Voice.</b> Whisper listens and Piper speaks, both on your own machine.</td>
+    <td></td>
+  </tr>
+</table>
+
+<sub>Screenshots use demo data.</sub>
 
 ## Requirements
 
