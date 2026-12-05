@@ -26,3 +26,11 @@ def test_the_readme_points_at_the_history():
 def test_history_is_not_ignored():
     """11fn: `*.md` is ignored in this repository, so HISTORY.md needs its exception or it never ships (it didn't, once)."""
     assert "!HISTORY.md" in (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+
+
+def test_the_readme_front_page_says_how_long_it_has_been_going():
+    """11fn.1: the owner wants the repository's front page to show how long the project has been going."""
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    top = readme[: readme.index("## Built to extend frontier AI")]
+    assert "**In development since March 21, 2026.**" in top
+    assert "in%20development%20since-March%2021%2C%202026" in top

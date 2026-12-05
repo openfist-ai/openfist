@@ -4,6 +4,10 @@
 
 # OpenFist
 
+<p align="center">
+  <img src="https://img.shields.io/badge/in%20development%20since-March%2021%2C%202026-2b6cb0" alt="In development since March 21, 2026">
+</p>
+
 **A local AI agent that does real work on your own computer, on one graphics card, without
 sending your data anywhere.**
 
@@ -16,6 +20,9 @@ It also gives the frontier models you already use, such as Claude, hands on your
 [Built to extend frontier AI](#built-to-extend-frontier-ai).
 
 OpenFist, created by Aaron Reed.
+
+**In development since March 21, 2026.** That is about eight and a half months of work before this public repository
+opened on December 4, 2026. [HISTORY.md](HISTORY.md) has the dates and how the private and public repositories relate.
 
 > **Status:** early and actively developed by one person. It installs and runs on Windows, macOS
 > and Linux. Expect rough edges, and read [Safety](#safety) before you expose it to anything.
