@@ -265,8 +265,8 @@ def policy_refusal(tool: str, args: Any, reply: Any) -> str:
     The sign-in refusal keeps its own door."""
     if not isinstance(reply, dict) or bool(reply.get("ok", False)):
         return ""
-    if str(reply.get("refused") or "") == "credential_entry":
-        return ""
+    if str(reply.get("refused") or "") == "credential_entry" or reply.get("not_requested"):
+        return ""     # 11fo: "this request asks for text back" is a direction to answer, not a host's no
     nested = reply.get("result") if isinstance(reply.get("result"), dict) else {}
     err = str(reply.get("error") or "")
     detail = str(nested.get("detail") or nested.get("error") or "")

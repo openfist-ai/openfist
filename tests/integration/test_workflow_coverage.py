@@ -47,6 +47,7 @@ MOD = T.MOD
 DRIVEN = {
     # workflow                         goal that compiles to it              extra tools needed
     "math.evaluate":                  ("what is 17 * 23?",                                   set()),
+    "compose.text":                   ("write a short bio for my github profile",            set()),   # 11fo
     "llm.knowledge_synthesis":        ("what is the difference between TCP and UDP?",       set()),
     "research.web":                   ("In Windows, how do I force a window out of always-on-top?", set()),
     "desktop.open_and_type":          ("open notepad and type exactly: coverage says hi",   set()),
@@ -118,9 +119,15 @@ def _workflow_names(result):
     return names
 
 
+COMPOSED = "OpenFist is public: a local AI agent that does real work on your own computer, on one graphics card."
+
+
 def coverage_policy(phase, messages, world):
     """competent_policy, plus a real answer for the one generation step the fast paths make."""
     text = " ".join(str(m.get("content", "")) for m in messages)
+    if "HIS REQUEST:" in text:     # 11fo: the writing lane's one generation (its prompt kept for the test to read)
+        world.__dict__.setdefault("compose_prompts", []).append(text)
+        return COMPOSED
     if phase in {"conversational", "other", "synthesis"} and "The owner asked" in text:
         # research.web synthesis: lead with a runnable script, then the why, then the source.
         return (
@@ -211,6 +218,31 @@ class MathTests(FastPathHarness):
         self.assertIn("math.evaluate", _workflow_names(result), [t.get("action") for t in result["trace"]])
         self.assertIn("391", str(result.get("final_response") or ""))
         self.assertEqual(sum(self.llm_calls().values()), 0, self.llm_calls())
+
+
+class ComposeTests(FastPathHarness):
+    """11fo (run 561): a request to write is answered with the text. It reads the page it names through a fetch
+    session, writes once, and nothing on the PC moves: no window, no editor, no browser of the owner's."""
+    URL = "https://example.test/openfist"
+
+    def test_a_request_to_write_reads_its_link_and_replies_with_the_text(self):
+        self.world.pages[self.URL] = {"title": "OpenFist", "text": "OpenFist does real work on your own computer. " * 20}
+        result = self.run_goal(f"write up an interesting announcement about this release: {self.URL}")
+        self.assertIn("compose.text", _workflow_names(result), [t.get("action") for t in result["trace"]])
+        self.assertTrue(str(result.get("final_response") or "").startswith(COMPOSED), result.get("final_response"))
+        used = set(self.world.tools_used())
+        self.assertIn("browser_navigate", used)
+        self.assertTrue(used <= MOD.deliverable.TEXT_RUN_TOOLS, used)                 # reads only: nothing opened or typed
+        prompts = getattr(self.world, "compose_prompts", [])
+        self.assertEqual(len(prompts), 1, self.llm.phases())
+        self.assertIn("real work on your own computer", prompts[0])                 # the page's words reached the writer
+        self.assertEqual(sum(self.llm_calls().values()), 1, self.llm_calls())       # no planner, no verdicts
+
+    def test_a_short_request_to_write_needs_no_tool_at_all(self):
+        result = self.run_goal(DRIVEN["compose.text"][0])
+        self.assertIn("compose.text", _workflow_names(result))
+        self.assertTrue(str(result.get("final_response") or "").startswith(COMPOSED))
+        self.assertEqual(self.world.tools_used(), [])
 
 
 class KnowledgeTests(FastPathHarness):

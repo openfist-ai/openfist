@@ -801,10 +801,17 @@ class BrowserDocumentParser(HTMLParser):
         self.text_chunks: List[str] = []
         self.links: List[Dict[str, str]] = []
         self.headings: List[str] = []
+        # 11fo: the page's own content, apart from its menus -- what an <article> or <main> holds (counted by depth: the
+        # tag stack keeps void tags like <img> forever, so it cannot say when an element closed)
+        self._depth: Dict[str, int] = {"article": 0, "main": 0}
+        self.article_chunks: List[str] = []
+        self.main_chunks: List[str] = []
 
     def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
         lowered = str(tag or "").strip().lower()
         self._current_tag_stack.append(lowered)
+        if lowered in self._depth:
+            self._depth[lowered] += 1
         if lowered == "a":
             attrs_map = {str(key).strip().lower(): str(value or "").strip() for key, value in attrs}
             self._current_link = attrs_map.get("href") or None
@@ -817,6 +824,8 @@ class BrowserDocumentParser(HTMLParser):
             self._current_tag_stack = [item for item in self._current_tag_stack if item != lowered]
         if lowered == "a":
             self._current_link = None
+        if lowered in self._depth and self._depth[lowered] > 0:
+            self._depth[lowered] -= 1
 
     def handle_data(self, data: str) -> None:
         text = re.sub(r"\s+", " ", str(data or "")).strip()
@@ -829,6 +838,10 @@ class BrowserDocumentParser(HTMLParser):
         if any(tag in {"h1", "h2", "h3"} for tag in self._current_tag_stack):
             self.headings.append(text)
         self.text_chunks.append(text)
+        if self._depth["article"]:
+            self.article_chunks.append(text)
+        if self._depth["main"]:
+            self.main_chunks.append(text)
         if self._current_link:
             self.links.append({"href": self._current_link, "text": text})
 
@@ -1955,6 +1968,26 @@ def build_world_state(
 
 
 READABLE_MAX_CHARS = 40_000   # 11et.5: mode "readable" is the page's own words, not a 12-line preview
+MAIN_TEXT_MIN_CHARS = 400     # 11fo: less is a sidebar card or a byline, not the page's content
+
+
+def _joined(chunks: List[str]) -> str:
+    out: List[str] = []
+    for chunk in chunks:
+        if not out or out[-1] != chunk:
+            out.append(chunk)
+    return "\n".join(out)
+
+
+def page_main_text(parser: "BrowserDocumentParser") -> str:
+    """11fo (run 561): the page's content without its menus -- the <article> (a README, a post, a story), else the
+    <main>, else '' (the caller keeps the whole page). GitHub's repository page read as "Sign in, Products, Copilot,
+    Actions": three thousand characters of navigation before the README."""
+    for chunks in (parser.article_chunks, parser.main_chunks):
+        text = _joined(chunks)
+        if len(text) >= MAIN_TEXT_MIN_CHARS:
+            return text[:READABLE_MAX_CHARS]
+    return ""
 
 
 def extract_browser_document(html_text: str, base_url: str) -> Dict[str, Any]:
@@ -1983,17 +2016,17 @@ def extract_browser_document(html_text: str, base_url: str) -> Dict[str, Any]:
         text_items.append(normalized)
         if len(text_items) >= 40:
             break
-    readable: List[str] = []
-    for chunk in parser.text_chunks:
-        if not readable or readable[-1] != chunk:
-            readable.append(chunk)
+    main_text = page_main_text(parser)
     return {
         "title": parser.title,
         "headings": parser.headings[:8],
         "links": normalized_links,
         "text_items": text_items,
         "text": "\n".join(text_items[:12]),
-        "readable": "\n".join(readable)[:READABLE_MAX_CHARS],
+        "main_text": main_text,
+        # the page's own words: its content when it marks one (title first), else the whole page
+        "readable": ((parser.title + "\n" if parser.title else "") + main_text)[:READABLE_MAX_CHARS] if main_text
+                    else _joined(parser.text_chunks)[:READABLE_MAX_CHARS],
     }
 
 
@@ -4221,7 +4254,10 @@ def handle_browser_extract(args: Dict[str, Any]) -> Dict[str, Any]:
     if headings:
         summary_lines.append("Headings: " + " | ".join(str(item) for item in headings[:4]))
     text_items = document.get("text_items") if isinstance(document.get("text_items"), list) else []
-    if text_items:
+    main_text = str(document.get("main_text") or "")
+    if main_text:      # 11fo: the content, not the first six menu items
+        summary_lines.append("Main text: " + sanitize_text_for_preview(main_text.replace("\n", " "), limit=1200))
+    elif text_items:
         summary_lines.extend([f"- {item}" for item in text_items[:6]])
     links = document.get("links") if isinstance(document.get("links"), list) else []
     if links:

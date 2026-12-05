@@ -101,6 +101,7 @@ import channel_matrix
 import catalog_refresh
 import cloud_lane
 import community_discord   # 11fm: the community Discord -- docs-only answers, no tools, the host holds the token
+import deliverable   # 11fo: what the owner asked to get back decides the road (a text, a file, an act), not the nouns in his sentence
 import feeds
 import fleet
 import task_engine  # noqa: F401  11dh: imported here so the build digest covers it
@@ -908,6 +909,7 @@ WEB_APP_IN_GOAL_RE = re.compile(
 
 
 def infer_task_class(goal: str, semantic_plan: Optional[Dict[str, Any]] = None) -> str:
+    if deliverable.kind(goal) == deliverable.TEXT: return "general"   # 11fo: a text he asked for is the reply -- "github" in it is not a desktop job, "write" not a file
     plan = semantic_plan if isinstance(semantic_plan, dict) else {}
     corpus = " ".join(
         [
@@ -3438,7 +3440,7 @@ def owner_ports(tool_timeout_seconds: int = 60) -> "credential_gate.Ports":
 
 
 DELEGATED_STEPS = {"__permissions__": permissions.run_step, "__everyday__": everyday.run_step, "__kill_switch__": kill_switch.run_step, "__corrections__": corrections.run_step, "__prompt_reuse__": prompt_reuse.run_step, "__model_pins__": model_pins.run_step, "__lessons__": lessons.run_step, "__screen_text__": screen_reading.run_step, "__watch__": watching.run_step, "__forge__": forge_worker.run_step, "__distill__": distill.run_step, "__content_find__": content_find.run_step, "__doc_memory__": doc_memory.run_step, "__remote_restart__": credential_gate.run_step, "__job_apply__": job_apply.run_step, "__job_assist__": job_assist.run_step, "__job_outcomes__": job_outcomes.run_step,
-                   "__job_mail__": job_mail.run_step, "__schedule__": scheduler.run_step, "__ledger__": ledger.run_step, "__brief__": brief.run_step, "__janitor__": janitor.run_step, "__triggers__": triggers.run_step, "__netdiag__": netdiag.run_step, "__gpu__": gpu_courtesy.run_step, "__gpu_fit__": gpu_fit.run_step, "__selfperf__": selfperf.run_step, "__flightlog__": flightlog.run_step, "__reliability__": reliability.run_step, "__mod_watch__": mod_watch.run_step, "__recorder__": recorder.run_step, "__semantic__": semantic_index.run_step, "__channel__": channel.run_step, "__cloud__": cloud_lane.run_step, "__discord__": community_discord.run_step, "__feeds__": feeds.run_step, "__fleet__": fleet.run_step, "__tasks__": tasks.run_step, "__catalog_refresh__": catalog_refresh.run_step, "__activity__": activity.run_step, "__job_queue__": lambda step, wf, **kw: job_discovery.run_step(step, wf, apply_one=job_apply.apply_to_job, **kw)}
+                   "__job_mail__": job_mail.run_step, "__schedule__": scheduler.run_step, "__ledger__": ledger.run_step, "__brief__": brief.run_step, "__janitor__": janitor.run_step, "__triggers__": triggers.run_step, "__netdiag__": netdiag.run_step, "__gpu__": gpu_courtesy.run_step, "__gpu_fit__": gpu_fit.run_step, "__selfperf__": selfperf.run_step, "__flightlog__": flightlog.run_step, "__reliability__": reliability.run_step, "__mod_watch__": mod_watch.run_step, "__recorder__": recorder.run_step, "__semantic__": semantic_index.run_step, "__channel__": channel.run_step, "__cloud__": cloud_lane.run_step, "__discord__": community_discord.run_step, "__compose__": deliverable.run_step, "__feeds__": feeds.run_step, "__fleet__": fleet.run_step, "__tasks__": tasks.run_step, "__catalog_refresh__": catalog_refresh.run_step, "__activity__": activity.run_step, "__job_queue__": lambda step, wf, **kw: job_discovery.run_step(step, wf, apply_one=job_apply.apply_to_job, **kw)}
 SCHEDULED_ACTIONS = {"job.discover": job_discovery.discover_scheduled, "job.mail_sync": job_mail.sync_scheduled, "brief.daily": brief.brief_scheduled, "janitor.plan": janitor.plan_action, "notify": triggers.notify_action, "bench.nightly": reliability.bench_scheduled, "mod.watch": mod_watch.watch_scheduled, "feed.poll": feeds.poll_scheduled, "task.start": tasks.start_scheduled, "remind": scheduler.remind_scheduled, "perf.review": selfperf.review_scheduled}   # 11bz..11cf: the only things a schedule or a trigger can run
 _SCHEDULER: Dict[str, Any] = {"stop": None, "task": None}   # the Event is made at start-up: no loop at import (py3.9)
 _CHANNEL: Dict[str, Any] = {"task": None, "stop": None}   # 11cr
@@ -6745,6 +6747,7 @@ def compile_host_fast_path_workflow(
     _owner_wf = compile_owner_workflow(goal, host_tools_set)
     if _owner_wf is not None:
         return _owner_wf
+    if (_compose_wf := deliverable.compile_compose(goal, host_tools_set, _recent_context, _owner_block)) is not None: return _compose_wf   # 11fo: "write up an announcement ...": read, write, reply with the text
 
     # 11bt: "train yourself on <folder>" -- list, fetch, extract, index. Before the file search,
     # because "learn from my documents" would otherwise read as a search for "learn".
@@ -12563,6 +12566,7 @@ async def runner_execute_tool(tool: str, args: Dict[str, Any], timeout_seconds: 
     # was never called, so every tool waited the full default even when it usually returns in 200 ms.
     if os.getenv("OPENFIST_ADAPTIVE_TOOL_TIMEOUT", "true").strip().lower() in {"1", "true", "yes", "on"}:
         timeout_seconds = get_adaptive_tool_timeout(safe_tool, int(timeout_seconds))
+    if (_unasked := deliverable.unrequested_act(safe_tool, args, get_observability_context().get("owner_request"))): return {"ok": False, "tool": tool, "args": args, "error": _unasked, "not_requested": True}   # 11fo: he asked for words -- nothing is opened, typed, written or sent; reads run
     _ib = injection_boundary.check(safe_tool, args, get_observability_context().get("untrusted"), get_observability_context().get("owner_request"), get_observability_context().get("owner_scope"))   # 11ev: + the project's scope
     body = {
         "tool": tool,
@@ -21199,12 +21203,8 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             bootstrap_plan = desktop_bootstrap
         elif open_search_bootstrap:
             bootstrap_plan = open_search_bootstrap
-        elif browser_url and not re.search(
-            r"\b(?:tell me|what|extract|read|title|find|get|fetch|summari[sz]e|look ?up|session|scrape|check|search)\b",
-            goal.lower(),
-        ):
-            # browser_open pops the user's default browser. Only do that for a plain "open <url>"; a goal that wants
-            # something *from* the page goes through browser sessions (or the user's attached browser) instead.
+        elif browser_url and deliverable.page_should_open(goal, BROWSER_INTERACTIVE_ACTION_REGEX):
+            # browser_open pops the owner's own browser: only on his word for the page (11fo), never to read it or write about it.
             bootstrap_plan = {
                 "tool": "browser_open",
                 "args": {"url": browser_url},
@@ -21761,8 +21761,8 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                             candidate_step,
                             max_parallel_tool_calls=max_parallel_tool_calls,
                         )
-                        if not speculative_decision:
-                            continue
+                        if not speculative_decision or (speculative_decision.get("action") == "respond" and deliverable.plan_reply_is_stale(trace)):
+                            continue   # 11fo: the plan's reply was written before anything was read ("Announcement delivered.")
                         decision = speculative_decision
                         speculative_plan_step = candidate_step
                         break

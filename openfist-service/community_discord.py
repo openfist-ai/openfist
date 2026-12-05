@@ -17,7 +17,8 @@ Discord's developer portal ("I have the bot key and need to plug it in somewhere
 
 Phrases: "connect discord" / "add my discord bot token"; "disconnect discord"; "is discord connected" / "discord
 status"; "pause discord answers" / "resume discord answers"; "use #<channel> for discord announcements";
-"post in #<channel>: <text>"; "announce on discord: <text>".
+"post in #<channel>: <text>"; "announce on discord: <text>"; "post it" (11fo: the last text OpenFist wrote for Discord,
+e.g. after "write up an announcement for the announcements channel ...").
 """
 import asyncio
 import logging
@@ -44,6 +45,7 @@ PER_MEMBER_WINDOW = 600.0       # ... per ten minutes
 DOCS_TTL = 600.0
 DOC_BUDGET = 9000               # characters of docs per answer
 ANSWER_LIMIT = 1500
+DRAFT_TTL = 24 * 3600.0     # 11fo: how long a written Discord text waits for "post it"
 COMMUNITY_TOOLS = ("discord_connect", "discord_disconnect", "discord_status", "discord_poll", "discord_reply", "discord_post", "discord_docs",
                    "discord_create_channel")
 MEMBER_TOOLS = ("discord_poll", "discord_reply", "discord_docs")   # all a member's question can ever lead to
@@ -71,6 +73,10 @@ _PAUSE_RE = re.compile(r"^(?:please )?(?P<what>pause|stop|resume|restart|start) 
 _CHANNEL_RE = re.compile(r"^(?:please )?(?:use|set) " + _CH + r" (?:for|as) (?:the )?discord announcements(?: channel)?[.!]?$", re.I)
 _POST_RE = re.compile(r"^(?:please )?(?:post|say|announce|write) (?:in|to|on) #(?P<ch>[\w\-]{1,80})(?: on discord)?\s*[:,\-]\s*(?P<text>.+)$", re.I | re.S)
 _ANNOUNCE_RE = re.compile(r"^(?:please )?(?:announce|post) on discord\s*[:,\-]\s*(?P<text>.+)$", re.I | re.S)
+# 11fo: the draft deliverable.py kept -- "post it", "ok, post that in #general", "looks good, send it to discord"
+_POST_IT_RE = re.compile(r"^(?:(?:ok(?:ay)?|yes|yep|yeah|great|perfect|nice|good|cool|love it|looks good|sounds good)[,.!]?\s+)*(?:please\s+)?"
+                         r"(?:go ahead and\s+)?(?:post|send|publish|share|put up)\s+(?:it|that|this|the (?:draft|announcement|post|text))"
+                         r"(?:\s+(?:in|to|on)\s+(?:#(?P<ch>[\w\-]{1,80})|discord|the (?:discord|announcements?)(?: channel)?))?(?:\s+(?:now|please))?[.!]?$", re.I)
 # 11fm.3: "in openfist discord, create an announcements channel that is accessible for member role."
 _WHERE = r"(?:(?:in|on) (?:the |my )?(?:(?P<server>[\w\-]{1,60}) )?discord(?: server)?,?\s*)"
 _CREATE_RE = re.compile(r"^(?:please )?" + _WHERE + r"?(?:create|make|add|set ?up)(?: an?| the)?(?: new)? #?(?P<name>[\w\-]{1,80})(?: text| announcements?)? channel"
@@ -81,6 +87,7 @@ _HELP_RE = re.compile(r"\bdiscord\b.*\b(?:channel|role|server|permission|member|
 _ADMIN_VERB_RE = re.compile(r"\b(?:create|make|add|delete|remove|rename|set ?up|give|change|edit|move|lock|hide)\b", re.I)
 HELP = ("In Discord I can: \"create an announcements channel for the member role\" (or any channel name, for any roles), "
         "\"post in #channel: <text>\", \"use #announcements for discord announcements\" then \"announce on discord: <text>\", "
+        "\"write up an announcement for the announcements channel about <what>\" then \"post it\", "
         "\"pause discord answers\" / \"resume discord answers\", \"is discord connected\" and \"disconnect discord\". "
         "Anything else in Discord's settings (roles, other permissions, deleting things) is done in Discord itself.")
 _THINK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
@@ -140,6 +147,9 @@ def parse_request(goal: str) -> Optional[Dict[str, Any]]:
     m = _ANNOUNCE_RE.match(text)
     if m:
         return {"action": "post", "channel": "", "text": m.group("text").strip()}
+    m = _POST_IT_RE.match(text)
+    if m:
+        return {"action": "post", "channel": m.group("ch") or "", "text": "", "draft": True}
     if len(text) > 140:
         return None
     m = _CREATE_RE.match(text) if re.search(r"\bdiscord\b", text, re.I) else None   # a channel somewhere else is not ours
@@ -498,10 +508,16 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
     if what == "post":
         if not connected(db):
             return _out(False, {}, "The Discord bot isn't connected. Say \"connect discord\" first.")
-        channel = str(args.get("channel") or get(db, "announce_channel") or "").lstrip("#")
+        draft = bool(args.get("draft"))
+        if draft and time.time() - float(get(db, "draft_at") or 0) > DRAFT_TTL:
+            put(db, "draft_text", None)          # a day-old draft is not what "post it" means now
+        text = str(args.get("text") or (get(db, "draft_text") if draft else "") or "").strip()
+        if draft and not text:
+            return _out(False, {}, "There's no draft to post. Ask me to write one first (\"write up an announcement for the "
+                                   "announcements channel about ...\"), or say \"post in #announcements: <text>\".")
+        channel = str(args.get("channel") or (get(db, "draft_channel") if draft else "") or get(db, "announce_channel") or "").lstrip("#")
         if not channel:
             return _out(False, {}, "Which channel? Say \"post in #announcements: <text>\", or \"use #announcements for discord announcements\" once.")
-        text = str(args.get("text") or "").strip()
         try:
             res = await _tool(ports, "discord_post", {"channel": channel, "text": text}, timeout=30)
         except Exception as exc:  # noqa: BLE001
@@ -514,5 +530,8 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
             pass
         if not ok:
             return _out(False, {}, f"Not posted: {_why(res, 'Discord refused it')}.")
+        if draft:
+            put(db, "draft_text", None)
+            put(db, "draft_channel", None)
         return _out(True, {"channel": res.get("channel"), "server": res.get("server")}, f"Posted in #{res.get('channel')} ({res.get('server')}).")
     return _out(False, {}, "I didn't understand that Discord request.")

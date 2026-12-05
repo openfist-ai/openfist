@@ -382,6 +382,13 @@ HOST_WORKFLOW_REGISTRY: Dict[str, Dict[str, Any]] = {
         "trust_label": "browser_operator",
         "description": "Read the actual sources for a question the model cannot answer from recall, then synthesise a cited answer and a runnable script.",
     },
+    "compose.text": {   # 11fo
+        "version": "1.0.0",
+        "phase": "phase_5",
+        "release_state": "released",
+        "trust_label": "semantic_knowledge",
+        "description": "Write the text the owner asked for (an announcement, a reply, a bio) from his request and the pages it names, and reply with it; a Discord text waits as a draft for \"post it\".",
+    },
     "research.run_script": {
         "version": "1.0.0",
         "phase": "phase_4",
