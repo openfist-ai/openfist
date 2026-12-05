@@ -59,7 +59,7 @@ MAX_QUEUE = 50
 MAX_TEXT = 1900                 # Discord's limit is 2000 characters
 MAX_QUESTION = 1000
 FATAL_CLOSE_CODES = {4004, 4010, 4011, 4012, 4013, 4014}   # bad token, bad shard, bad intents: retrying cannot help
-DOC_FILES = ("README.md", "HISTORY.md", "CONTRIBUTING.md", "SECURITY.md")
+DOC_FILES = ("README.md", "docs/CAPABILITIES.md", "HISTORY.md", "CONTRIBUTING.md", "SECURITY.md")
 NO_MENTIONS = {"parse": []}
 ASK_COMMAND = {
     "name": "ask",

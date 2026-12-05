@@ -502,6 +502,10 @@ def once_of(text: str, now: Optional[datetime] = None, tz: Optional[tzinfo] = No
         hour += 12
     if day == local.date() and (hour, minute) <= (local.hour, local.minute) and m.group("wd") and not m.group(0).lower().startswith("next"):
         day += timedelta(days=7)                 # "on Friday at 9" said Friday at 10: next Friday
+    if (m.group("tonight") and not _TIME_RE.search(text) and day == local.date() and (hour, minute) <= (local.hour, local.minute)):
+        soon = local + timedelta(minutes=1)      # 11fm.5: "tonight" said at 19:31 is still tonight -- a minute from now, not "already passed"
+        if soon.date() == local.date():
+            hour, minute = soon.hour, soon.minute
     return {"on_date": day.strftime("%Y-%m-%d"), "hour": hour, "minute": minute, "span": m.span()}
 
 

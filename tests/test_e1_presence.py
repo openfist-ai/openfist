@@ -136,6 +136,9 @@ def test_a_shift_after_midnight_opens_the_evening_before(tmp_path, monkeypatch):
 
 def test_a_night_shift_request_is_labelled_so(tmp_path, monkeypatch):
     db = str(tmp_path / "m.db")
+    # 11fm.5: the clock is pinned to a morning. Unpinned, "tonight" (19:00 in the test's UTC clock) had passed for every run
+    # between 19:00 and midnight UTC, and the push was blocked (2026-12-05, 19:2x UTC).
+    monkeypatch.setattr(SC, "_now_utc", lambda: datetime(2026, 12, 5, 10, 0, tzinfo=UTC))
     tomorrow = (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%d")
     monkeypatch.setattr(tasks, "night_start", lambda now=None: (tomorrow, 23, 0))
     args = tasks.parse_request("work on comparing lawn mowers overnight")
@@ -180,3 +183,14 @@ def test_the_brief_says_each_project_on_its_own_line(tmp_path):
     line = brief.work_line(db, "2026-11-29T22:00:00Z")
     assert line.splitlines()[0] == "Work finished while you were away:"
     assert f"- Rider: task {a['id']} (Rider) done — Finished." in line and f"- other: task {b['id']} (Lawn mowers) done" in line
+
+
+def test_tonight_said_after_the_evening_slot_is_still_tonight():
+    """11fm.5: "work on X tonight" at 19:31 used to answer "that time has already passed"; it is a minute from now."""
+    late = datetime(2026, 12, 5, 19, 31, tzinfo=UTC)
+    got = SC.once_of("work on the move plan tonight", now=late, tz=UTC)
+    assert (got["on_date"], got["hour"], got["minute"]) == ("2026-12-05", 19, 32)
+    early = SC.once_of("work on the move plan tonight", now=datetime(2026, 12, 5, 10, 0, tzinfo=UTC), tz=UTC)
+    assert (early["hour"], early["minute"]) == (19, 0)
+    named = SC.once_of("work on the move plan tonight at 7", now=late, tz=UTC)
+    assert (named["hour"], named["minute"]) == (19, 0)          # a time he named is kept; scheduling it says it has passed

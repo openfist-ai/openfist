@@ -7,7 +7,7 @@ please report one privately.
 ## How to report
 
 Use GitHub's private vulnerability reporting: open the **Security** tab of this repository and
-choose **Report a vulnerability**. Please do not open a public issue, discussion or pull request
+choose **Report a vulnerability**. Please do not open a public issue, discussion, pull request or Discord post
 for a vulnerability.
 
 Include what you found, how to reproduce it, and what an attacker could do with it. A proof of

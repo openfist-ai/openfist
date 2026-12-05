@@ -6,6 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/in%20development%20since-March%2021%2C%202026-2b6cb0" alt="In development since March 21, 2026">
+  <a href="https://discord.gg/SBNfVxxeW2"><img src="https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white" alt="Join the OpenFist Discord"></a>
 </p>
 
 **A local AI agent that does real work on your own computer, on one graphics card, without
@@ -138,6 +139,10 @@ When it finishes, open the address it prints and say hello.
 - "brief me every morning at 7"
 - "which models fit my GPU"
 
+**[Everything OpenFist can do, with phrases to try](docs/CAPABILITIES.md)**: the desktop, files, teaching by showing,
+long background work, schedules, watching, the web and your documents, pictures, music and voice, the graphics card,
+your other machines, your phone, frontier AI and the cloud, Discord, time tracking, job searching and more.
+
 ## Safety
 
 OpenFist can do anything the account it runs under can do. Treat it like giving someone your
@@ -165,6 +170,12 @@ page, to the internet is the installer's choice and responsibility.
 | `capabilities/` | Manifests for GPU capabilities the broker schedules |
 | `scripts/` | Install, start, stop, test, which-build |
 | `tests/` | The test suite |
+
+## Community
+
+Join the **[OpenFist Discord](https://discord.gg/SBNfVxxeW2)** to ask questions, share what you have built with OpenFist, and hear
+about new releases. The OpenFist bot is there too: @mention it or use `/ask`, and it answers questions about OpenFist
+from these docs. Bug reports still go in GitHub issues, and security problems through [SECURITY.md](SECURITY.md).
 
 ## Contributing
 

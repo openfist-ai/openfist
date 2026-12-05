@@ -10,6 +10,8 @@ useful contributions right now.
 - **Features:** open an issue to discuss it before writing code. OpenFist is a one-person project
   with firm design rules, and an early conversation saves your time.
 - **Security problems:** do not open an issue. See [SECURITY.md](SECURITY.md).
+- **Questions and ideas:** the [OpenFist Discord](https://discord.gg/SBNfVxxeW2) is the place to talk them through before
+  they become an issue.
 
 ## The rules a change has to follow
 
