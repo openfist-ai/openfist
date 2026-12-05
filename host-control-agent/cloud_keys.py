@@ -92,13 +92,13 @@ def _advapi() -> Any:
     return adv
 
 
-def _win_store(target: str, secret: str) -> None:
+def _win_store(target: str, secret: str, comment: str = "OpenFist cloud lane key (11cx)") -> None:
     adv = _advapi()
     blob = secret.encode("utf-16-le")
     buf = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob)
     cred = _CREDENTIAL()
     cred.Type, cred.Persist = _CRED_TYPE_GENERIC, _CRED_PERSIST_LOCAL_MACHINE
-    cred.TargetName, cred.UserName, cred.Comment = target, CRED_USER, "OpenFist cloud lane key (11cx)"
+    cred.TargetName, cred.UserName, cred.Comment = target, CRED_USER, comment
     cred.CredentialBlobSize, cred.CredentialBlob = len(blob), ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
     if not adv.CredWriteW(ctypes.byref(cred), 0):
         raise CloudError(f"Credential Manager refused the key (error {ctypes.get_last_error()})", 500)
@@ -133,19 +133,18 @@ def _mac(args: List[str], check: bool) -> subprocess.CompletedProcess:
     return subprocess.run(["security", *args], capture_output=True, text=True, timeout=20, check=check)
 
 
-def store_secret(provider: str, secret: str) -> None:
-    target = PROVIDERS[provider]["target"]
+def store_at(target: str, secret: str, comment: str = "OpenFist cloud lane key (11cx)") -> None:
+    """Put one secret in the OS credential store under `target` (also used by discord_bot.py, 11fm)."""
     system = platform.system()
     if system == "Windows":
-        return _win_store(target, secret)
+        return _win_store(target, secret, comment)
     if system == "Darwin":
         _mac(["add-generic-password", "-U", "-a", CRED_USER, "-s", target, "-w", secret], True)
         return None
     raise CloudError("this host has no credential store OpenFist knows (Windows Credential Manager or the macOS Keychain)", 501)
 
 
-def read_secret(provider: str) -> Optional[str]:
-    target = PROVIDERS[provider]["target"]
+def read_at(target: str) -> Optional[str]:
     system = platform.system()
     if system == "Windows":
         return _win_read(target)
@@ -155,14 +154,25 @@ def read_secret(provider: str) -> Optional[str]:
     return None
 
 
-def forget_secret(provider: str) -> bool:
-    target = PROVIDERS[provider]["target"]
+def forget_at(target: str) -> bool:
     system = platform.system()
     if system == "Windows":
         return _win_forget(target)
     if system == "Darwin":
         return _mac(["delete-generic-password", "-a", CRED_USER, "-s", target], False).returncode == 0
     return False
+
+
+def store_secret(provider: str, secret: str) -> None:
+    return store_at(PROVIDERS[provider]["target"], secret)
+
+
+def read_secret(provider: str) -> Optional[str]:
+    return read_at(PROVIDERS[provider]["target"])
+
+
+def forget_secret(provider: str) -> bool:
+    return forget_at(PROVIDERS[provider]["target"])
 
 
 # ------------------------------------------------------------------------------------- the providers

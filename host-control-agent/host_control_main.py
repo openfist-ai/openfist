@@ -40,6 +40,7 @@ import uvicorn
 from platform_backends import get_platform_backend
 import ui_automation
 import cloud_keys  # 11cx: the cloud lane's hands -- the only code that holds a cloud API key or speaks to a cloud provider
+import discord_bot  # 11fm: the community Discord's hands -- the only code that holds the bot token or speaks to Discord
 import fleet_beacon  # 11da: the fleet's eyes and voice on this machine (mDNS/DNS-SD, LAN only)
 import address_note  # 11ea: where this agent can be reached, written to the repo folder
 import action_recorder   # 11ci: "watch me do this"
@@ -177,6 +178,15 @@ RELEASED_HOST_CONTROL_TOOLS: set[str] = {
     "secret_forget",
     "secret_status",
     "cloud_complete",
+    # 11fm: the community Discord. Nothing until the owner types the bot token into the dialog; discord.com and its
+    # gateway are the only hosts; members' questions are queued as text, answered by the service with no tools.
+    "discord_connect",
+    "discord_disconnect",
+    "discord_status",
+    "discord_poll",
+    "discord_reply",
+    "discord_post",
+    "discord_docs",
 }
 IMPLEMENTED_HOST_CONTROL_TOOLS: set[str] = set(RELEASED_HOST_CONTROL_TOOLS) | {
     "app_close",
@@ -277,6 +287,13 @@ TRUST_PROFILE_TOOLSETS: Dict[str, set[str]] = {
         "secret_forget",
         "secret_status",
         "cloud_complete",
+        "discord_connect",   # 11fm
+        "discord_disconnect",
+        "discord_status",
+        "discord_poll",
+        "discord_reply",
+        "discord_post",
+        "discord_docs",
         "browser_open",
         "keyboard_type",
         "keyboard_hotkey",
@@ -4902,6 +4919,15 @@ def handle_cloud(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(status_code=int(exc.status), detail=str(exc)) from None
 
 
+def handle_discord(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    """11fm: the community bot's seven tools. The token arrives as `secret`, goes to the OS credential store, and is
+    never echoed -- a DiscordError's text is scrubbed of anything token-shaped by the module."""
+    try:
+        return discord_bot.handle(tool, args)
+    except discord_bot.DiscordError as exc:
+        raise HTTPException(status_code=int(exc.status), detail=str(exc)) from None
+
+
 def handle_record(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
     """11ci: record_start / record_status / record_stop -- the owner's own actions, as facts. One recording at a time;
     a machine without low-level hooks (not Windows) answers 501 so the service can say so instead of pretending."""
@@ -5740,6 +5766,8 @@ def _dispatch_tool_unlocked(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return handle_record(tool, args)
     if tool in cloud_keys.TOOLS:
         return handle_cloud(tool, args)
+    if tool in discord_bot.TOOLS:
+        return handle_discord(tool, args)
     if tool in fleet_beacon.TOOLS:
         return fleet_beacon.handle(tool, args)
     if tool == "net_probe":
@@ -5852,6 +5880,8 @@ def on_startup() -> None:
         pyautogui.PAUSE = float(os.getenv("OPENFIST_PYAUTOGUI_PAUSE", "0.05"))
     # 11da: say who we are on this LAN segment (and, on the stack's machine, where the stack is) for as long as we run
     fleet_beacon.BEACON.start_in_background(DEFAULT_PORT, CURRENT_TRUST_PROFILE)
+    # 11fm: a stored bot token means the owner connected the community Discord; bring the bot back
+    discord_bot.start_if_stored()
     # 11ea: write down where we can be reached, now and whenever it changes (a Wi-Fi switch moved the Mac)
     if address_note_enabled():
         address_note.NOTE.start_in_background(DEFAULT_PORT, _repo_root())

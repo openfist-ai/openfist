@@ -34,6 +34,7 @@ EFFECTFUL_TOOLS = {
     "browser_click", "browser_type", "browser_upload", "browser_select_option", "browser_download", "browser_owner_input",
     "ui_click", "ui_set_value", "editor_new_document", "notification_send", "desktop_workflow",
     "secret_store", "secret_forget", "cloud_complete",     # 11cx: a key stored or removed; every cloud call, with what left
+    "discord_connect", "discord_disconnect",               # 11fm: the community bot connected or removed (answers and posts are filed by community_discord)
     "win_service", "scheduled_task", "firewall_rule", "package", "container", "media", "office_write",   # 11fc (H1-H6; S11: every install)
 }
 # Typed text is a fact about the owner, not about the act: the ledger keeps its length only.

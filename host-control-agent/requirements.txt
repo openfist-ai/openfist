@@ -6,4 +6,6 @@ httpx==0.28.1
 playwright==1.52.0
 uiautomation>=2.0.20
 zeroconf==0.148.0
+# 11fm: the community Discord's gateway connection
+websockets==13.1
 pypdf>=4.0

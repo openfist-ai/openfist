@@ -48,6 +48,7 @@ COPY semantic_index.py /app/semantic_index.py
 COPY channel.py /app/channel.py
 COPY channel_matrix.py /app/channel_matrix.py
 COPY cloud_lane.py /app/cloud_lane.py
+COPY community_discord.py /app/community_discord.py
 COPY feeds.py /app/feeds.py
 COPY fleet.py /app/fleet.py
 COPY catalog_refresh.py /app/catalog_refresh.py

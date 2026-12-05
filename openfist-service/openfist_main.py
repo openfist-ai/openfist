@@ -100,6 +100,7 @@ import channel
 import channel_matrix
 import catalog_refresh
 import cloud_lane
+import community_discord   # 11fm: the community Discord -- docs-only answers, no tools, the host holds the token
 import feeds
 import fleet
 import task_engine  # noqa: F401  11dh: imported here so the build digest covers it
@@ -3437,10 +3438,11 @@ def owner_ports(tool_timeout_seconds: int = 60) -> "credential_gate.Ports":
 
 
 DELEGATED_STEPS = {"__permissions__": permissions.run_step, "__everyday__": everyday.run_step, "__kill_switch__": kill_switch.run_step, "__corrections__": corrections.run_step, "__prompt_reuse__": prompt_reuse.run_step, "__model_pins__": model_pins.run_step, "__lessons__": lessons.run_step, "__screen_text__": screen_reading.run_step, "__watch__": watching.run_step, "__forge__": forge_worker.run_step, "__distill__": distill.run_step, "__content_find__": content_find.run_step, "__doc_memory__": doc_memory.run_step, "__remote_restart__": credential_gate.run_step, "__job_apply__": job_apply.run_step, "__job_assist__": job_assist.run_step, "__job_outcomes__": job_outcomes.run_step,
-                   "__job_mail__": job_mail.run_step, "__schedule__": scheduler.run_step, "__ledger__": ledger.run_step, "__brief__": brief.run_step, "__janitor__": janitor.run_step, "__triggers__": triggers.run_step, "__netdiag__": netdiag.run_step, "__gpu__": gpu_courtesy.run_step, "__gpu_fit__": gpu_fit.run_step, "__selfperf__": selfperf.run_step, "__flightlog__": flightlog.run_step, "__reliability__": reliability.run_step, "__mod_watch__": mod_watch.run_step, "__recorder__": recorder.run_step, "__semantic__": semantic_index.run_step, "__channel__": channel.run_step, "__cloud__": cloud_lane.run_step, "__feeds__": feeds.run_step, "__fleet__": fleet.run_step, "__tasks__": tasks.run_step, "__catalog_refresh__": catalog_refresh.run_step, "__activity__": activity.run_step, "__job_queue__": lambda step, wf, **kw: job_discovery.run_step(step, wf, apply_one=job_apply.apply_to_job, **kw)}
+                   "__job_mail__": job_mail.run_step, "__schedule__": scheduler.run_step, "__ledger__": ledger.run_step, "__brief__": brief.run_step, "__janitor__": janitor.run_step, "__triggers__": triggers.run_step, "__netdiag__": netdiag.run_step, "__gpu__": gpu_courtesy.run_step, "__gpu_fit__": gpu_fit.run_step, "__selfperf__": selfperf.run_step, "__flightlog__": flightlog.run_step, "__reliability__": reliability.run_step, "__mod_watch__": mod_watch.run_step, "__recorder__": recorder.run_step, "__semantic__": semantic_index.run_step, "__channel__": channel.run_step, "__cloud__": cloud_lane.run_step, "__discord__": community_discord.run_step, "__feeds__": feeds.run_step, "__fleet__": fleet.run_step, "__tasks__": tasks.run_step, "__catalog_refresh__": catalog_refresh.run_step, "__activity__": activity.run_step, "__job_queue__": lambda step, wf, **kw: job_discovery.run_step(step, wf, apply_one=job_apply.apply_to_job, **kw)}
 SCHEDULED_ACTIONS = {"job.discover": job_discovery.discover_scheduled, "job.mail_sync": job_mail.sync_scheduled, "brief.daily": brief.brief_scheduled, "janitor.plan": janitor.plan_action, "notify": triggers.notify_action, "bench.nightly": reliability.bench_scheduled, "mod.watch": mod_watch.watch_scheduled, "feed.poll": feeds.poll_scheduled, "task.start": tasks.start_scheduled, "remind": scheduler.remind_scheduled, "perf.review": selfperf.review_scheduled}   # 11bz..11cf: the only things a schedule or a trigger can run
 _SCHEDULER: Dict[str, Any] = {"stop": None, "task": None}   # the Event is made at start-up: no loop at import (py3.9)
 _CHANNEL: Dict[str, Any] = {"task": None, "stop": None}   # 11cr
+_DISCORD: Dict[str, Any] = {"task": None, "stop": None}   # 11fm
 corrections.configure(lambda g: (compile_host_fast_path_workflow(g, host_tools_set={t.lower() for t in agent_host_tools()}, capability_preflight={"blocked": False}) or {}).get("workflow") or "planner")   # 11fg: a case's road, compiled only
 permissions.configure(lambda: (open_pending_input, pending_input_state, clear_pending_input, is_agent_run_stopped, emit_agent_event, runner_execute_tool, agent_host_tools()), timeout=_skill_packs.CONFIRM_TIMEOUT_SECONDS)   # 11fa: the door's ports, read when it opens
 DELEGATED_ANSWERS = {"remote_restart": credential_gate.accept_answer, "secret": cloud_lane.accept_answer,
@@ -6703,7 +6705,7 @@ def compile_owner_workflow(goal: str, host_tools_set: set) -> Optional[Dict[str,
     """11bu-11cr: the owner-facing seams, in order, each compiling only when its tools exist. 11cr.1: also the reason a
     short phrase is never small talk -- live, "brief me" (two words, no action word) answered "Hello! I'm ready to help"."""
     _og = _mm_expand_aliases(goal)[0]   # 11ck: the owner's names for things ("restart kitchen") become the real names, for these compilers only
-    return credential_gate.compile_remote_restart(_og, host_tools_set) or kill_switch.compile_kill_switch(_og, host_tools_set) or permissions.compile_permissions(_og, host_tools_set) or corrections.compile_corrections(_og, host_tools_set) or prompt_reuse.compile_reuse(_og, host_tools_set) or model_pins.compile_pins(_og, host_tools_set) or lessons.compile_lessons(_og, host_tools_set) or screen_reading.compile_screen(_og, host_tools_set) or watching.compile_watch(_og, host_tools_set) or forge_worker.compile_forge(_og, host_tools_set) or distill.compile_distill(_og, host_tools_set) or tasks.compile_tasks(_og, host_tools_set) or scheduler.compile_schedule(_og, host_tools_set) or recorder.compile_recorder(_og, host_tools_set) or gpu_courtesy.compile_gpu(_og, host_tools_set) or gpu_fit.compile_fit(_og, host_tools_set) or selfperf.compile_selfperf(_og, host_tools_set) or flightlog.compile_flightlog(_og, host_tools_set) or netdiag.compile_netdiag(_og, host_tools_set) or semantic_index.compile_semantic(_og, host_tools_set) or channel.compile_channel(_og, host_tools_set) or cloud_lane.compile_cloud(_og, host_tools_set) or activity.compile_activity(_og, host_tools_set) or mod_watch.compile_mod_watch(_og, host_tools_set) or feeds.compile_feeds(_og, host_tools_set) or fleet.compile_fleet(_og, host_tools_set) or catalog_refresh.compile_catalog_refresh(_og, host_tools_set) or janitor.compile_janitor(_og, host_tools_set) or triggers.compile_triggers(_og, host_tools_set) or job_mail.compile_job_mail(_og, host_tools_set) or job_assist.compile_job_assist(_og, host_tools_set) or job_apply.compile_job_apply(_og, host_tools_set) or job_discovery.compile_job_queue(_og, host_tools_set) or job_outcomes.compile_job_outcomes(_og, host_tools_set) or ledger.compile_ledger(_og, host_tools_set) or brief.compile_brief(_og, host_tools_set) or reliability.compile_reliability(_og, host_tools_set) or doc_memory.compile_doc_memory(_og, host_tools_set) or everyday.compile_everyday(_og, host_tools_set)
+    return credential_gate.compile_remote_restart(_og, host_tools_set) or kill_switch.compile_kill_switch(_og, host_tools_set) or permissions.compile_permissions(_og, host_tools_set) or corrections.compile_corrections(_og, host_tools_set) or prompt_reuse.compile_reuse(_og, host_tools_set) or model_pins.compile_pins(_og, host_tools_set) or lessons.compile_lessons(_og, host_tools_set) or screen_reading.compile_screen(_og, host_tools_set) or watching.compile_watch(_og, host_tools_set) or forge_worker.compile_forge(_og, host_tools_set) or distill.compile_distill(_og, host_tools_set) or tasks.compile_tasks(_og, host_tools_set) or scheduler.compile_schedule(_og, host_tools_set) or recorder.compile_recorder(_og, host_tools_set) or gpu_courtesy.compile_gpu(_og, host_tools_set) or gpu_fit.compile_fit(_og, host_tools_set) or selfperf.compile_selfperf(_og, host_tools_set) or flightlog.compile_flightlog(_og, host_tools_set) or netdiag.compile_netdiag(_og, host_tools_set) or semantic_index.compile_semantic(_og, host_tools_set) or community_discord.compile_discord(_og, host_tools_set) or channel.compile_channel(_og, host_tools_set) or cloud_lane.compile_cloud(_og, host_tools_set) or activity.compile_activity(_og, host_tools_set) or mod_watch.compile_mod_watch(_og, host_tools_set) or feeds.compile_feeds(_og, host_tools_set) or fleet.compile_fleet(_og, host_tools_set) or catalog_refresh.compile_catalog_refresh(_og, host_tools_set) or janitor.compile_janitor(_og, host_tools_set) or triggers.compile_triggers(_og, host_tools_set) or job_mail.compile_job_mail(_og, host_tools_set) or job_assist.compile_job_assist(_og, host_tools_set) or job_apply.compile_job_apply(_og, host_tools_set) or job_discovery.compile_job_queue(_og, host_tools_set) or job_outcomes.compile_job_outcomes(_og, host_tools_set) or ledger.compile_ledger(_og, host_tools_set) or brief.compile_brief(_og, host_tools_set) or reliability.compile_reliability(_og, host_tools_set) or doc_memory.compile_doc_memory(_og, host_tools_set) or everyday.compile_everyday(_og, host_tools_set)
 
 
 def compile_host_fast_path_workflow(
@@ -12425,7 +12427,7 @@ async def runner_execute(command: str, timeout_seconds: int, cwd: Optional[str])
 
 
 _OWNER_ONLY_TOOLS = {"browser_owner_view", "browser_owner_input"}
-_OWNER_LANE_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete"}   # 11cx: the cloud key and the cloud call -- the owner's lane, never a planner's
+_OWNER_LANE_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete"} | set(community_discord.COMMUNITY_TOOLS)   # 11cx: the cloud key and the cloud call; 11fm: the community bot -- the owner's lane, never a planner's
 
 # 11z-B: while the owner is signing in FROM THE POP-UP, the run must stop scraping that same page.
 # Playwright is single-threaded per page, and the wait loop's 15s browser_wait held it so long that a
@@ -14656,6 +14658,8 @@ async def on_startup() -> None:
                                                                run_goal=lambda text: run_agent(AgentRequest(goal=text, conversation_id="channel")),
                                                                waiting_inputs=lambda: [dict(v) for v in AGENT_PENDING_INPUT.values() if v.get("state") == "waiting"],
                                                                answer_pending=resolve_pending_input))
+    _DISCORD["stop"] = asyncio.Event()   # 11fm: the community bot's loop; no host call at all until "connect discord"
+    _DISCORD["task"] = asyncio.create_task(community_discord.run_forever(str(get_memory_db_path()), owner_ports, _DISCORD["stop"]))
     tasks.start(app, globals())   # 11dh: long work -- its tables, its routes, and the worker that yields to the owner's chat
     # Reaching this UI is equivalent to sitting at the keyboard: it launches apps, types, and reads
     # files. Published on anything but loopback with no login, that is handed to whoever finds it.
@@ -14676,6 +14680,8 @@ async def on_shutdown() -> None:
         _SCHEDULER["stop"].set()
     if _CHANNEL["stop"] is not None:
         _CHANNEL["stop"].set()
+    if _DISCORD["stop"] is not None:
+        _DISCORD["stop"].set()
     await close_shared_http_client()
 
 

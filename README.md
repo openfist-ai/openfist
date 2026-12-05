@@ -72,6 +72,8 @@ Where it has helped most:
 - **Work with other agents.** The host agent gives an outside coding agent typed tools: jobs it can
   wait on and kill, file edits checked by hash, change sets with rollback, git checkpoints, services
   with ready checks, persistent shells and scoped, signed keys, also over MCP.
+- **Answer your community on Discord.** Connect a Discord bot and members can @mention it or use `/ask`. It answers
+  questions about OpenFist from these docs, with no tools and no access to your machine.
 - **Use a cloud model only when you ask.** Say "ask claude …" or "use the cloud for this" for a
   single request. The key lives in your operating system's credential store, and every call is
   logged.
@@ -161,6 +163,11 @@ page, to the internet is the installer's choice and responsibility.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports with logs are the most useful thing you can
 send. OpenFist is a one-person project, so please set your support expectations to match.
+
+## History
+
+This public repository starts on December 4, 2026. OpenFist has been in development since March 2026 in a private
+repository that keeps its full history. [HISTORY.md](HISTORY.md) records the dates and how the two relate.
 
 ## License
 

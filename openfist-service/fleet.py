@@ -48,7 +48,7 @@ PROFILE_TOOLS: Dict[str, set] = {
                      "clipboard_read", "active_window_read", "ocr_read", "window_list", "window_wait", "window_bounds", "process_list", "file_read", "folder_list",
                      "browser_extract", "browser_wait", "target_discover", "observe_state", "fleet_browse",
                      "net_probe", "lan_neighbors", "file_tail", "event_log_read", "jobs_list", "gpu_users"},
-    "desktop_assist": {"gpu_status", "secret_store", "secret_forget", "secret_status", "cloud_complete", "browser_open", "keyboard_type", "keyboard_hotkey", "mouse_move",
+    "desktop_assist": {"gpu_status", "secret_store", "secret_forget", "secret_status", "cloud_complete", "discord_connect", "discord_disconnect", "discord_status", "discord_poll", "discord_reply", "discord_post", "discord_docs", "browser_open", "keyboard_type", "keyboard_hotkey", "mouse_move",
                        "mouse_click", "screenshot", "screen_capture", "app_launch", "app_close", "window_list", "window_focus", "window_wait", "window_bounds", "process_list",
                        "clipboard_read", "clipboard_write", "notification_send", "text_insert", "active_window_read", "file_create", "file_read", "file_update", "file_delete",
                        "folder_list", "folder_create", "file_search", "folder_scan", "file_fetch", "ocr_read", "browser_session_open", "browser_navigate", "browser_wait",

@@ -187,6 +187,7 @@ ALWAYS_ALLOWED_HOST_TOOLS = {"file_search", "file_fetch", "folder_scan", "record
 # 11cx: the owner's lane -- forwarded whatever the opt-in list says (the service's planner never sees them; its chokepoint
 # refuses them off the owner's path), and NOT part of what the planner may plan with, so kept out of ALWAYS_ALLOWED.
 OWNER_LANE_HOST_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete"}
+OWNER_LANE_HOST_TOOLS |= {"discord_connect", "discord_disconnect", "discord_status", "discord_poll", "discord_reply", "discord_post", "discord_docs"}   # 11fm: the community bot, the owner's lane too
 # 11ds-11dv: the owner's diagnosis tools (network checks, log tails, the event log, the PC's jobs, who uses the GPU) --
 # observation, forwarded whatever the opt-in list says; used by the owner's workflows and watchers, not planned with.
 OWNER_DIAGNOSIS_HOST_TOOLS = {"net_probe", "lan_neighbors", "file_tail", "event_log_read", "jobs_list", "gpu_users"}
