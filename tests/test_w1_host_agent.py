@@ -162,7 +162,8 @@ def test_f2_one_call_line_names_the_call_and_never_its_arguments():
 
 def test_f2_the_agent_logs_every_request_and_prints_a_boot_line():
     mw = _fn(HOST, "front_door_middleware")
-    assert "agent_log.call_line(" in mw and 'path == "/health"' in mw         # every request but the stack's /health polls
+    assert "agent_log.call_line(" in mw and "agent_log.should_log_call(" in mw   # every request but the stack's /health polls
+    assert not AL.should_log_call("GET", "/health", "", 200) and AL.should_log_call("POST", "/control", "run_script", 200)   # 11fm.2: and a healthy bot poll
     assert "payload" not in mw and "args" not in mw.split("agent_log.call_line(")[1]   # never the arguments
     main = HOST[HOST.index('if __name__ == "__main__":\n    args = parse_args()'):]
     assert "agent_log.boot_line(" in main and "access_log=False" in main and "log_config=agent_log.uvicorn_log_config()" in main

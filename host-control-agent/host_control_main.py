@@ -995,7 +995,7 @@ async def front_door_middleware(request: Request, call_next: Any) -> Any:
         response.headers["X-Openfist-Agent-Boot"] = agent_log.BOOT_ID
         return response
     finally:
-        if not (request.method == "GET" and path == "/health"):
+        if agent_log.should_log_call(request.method, path, getattr(request.state, "tool", ""), status):
             print(agent_log.call_line(req=req_id, key=kid, src=src, method=request.method, path=path, status=status,
                                       ms=(time.perf_counter() - started) * 1000, tool=getattr(request.state, "tool", ""),
                                       job=getattr(request.state, "job", "")) + f" auth={getattr(request.state, 'auth', 'none')}", flush=True)

@@ -55,6 +55,17 @@ def _clean(value: Any, limit: int = 80) -> str:
     return text[:limit] or "-"
 
 
+# 11fm.2: the community bot's poll is a heartbeat every few seconds (about 21,000 lines a day); it is logged only when it
+# fails, so the log stays readable. Its questions are counted in the service's egress log instead.
+QUIET_OK_TOOLS = {"discord_poll"}
+
+
+def should_log_call(method: str, path: str, tool: str, status: int) -> bool:
+    if method == "GET" and path == "/health":
+        return False
+    return not (tool in QUIET_OK_TOOLS and int(status) < 400)
+
+
 def call_line(*, req: str, key: str, src: str, method: str, path: str, status: int, ms: float,
               tool: str = "", job: str = "") -> str:
     parts = [f"CALL req={_clean(req, 16)}", f"key={_clean(key, 12)}", f"src={_clean(src, 46)}",

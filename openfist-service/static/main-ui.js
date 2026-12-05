@@ -4010,6 +4010,7 @@ function closeSignInModal() {
   if (el.chip) el.chip.classList.remove('show');
   stopSignInLiveView();
   const rf = document.getElementById('restartFields'); if (rf) rf.hidden = true;
+  const sv = document.getElementById('secretValue'); if (sv) { sv.value = ''; sv.dataset.runId = ''; }   // 11fm.2: a key never waits in a closed dialog
   const jf = document.getElementById('jobFields'); if (jf) { jf.hidden = true; jf.dataset.runId = ''; }
   const sf = document.getElementById('secretFields'); if (sf) sf.hidden = true;
   signInCurrentRunId = null;
@@ -4263,7 +4264,12 @@ function openSecretDialog(el, payload, runId) {
   const hint = document.getElementById('secretHint');
   if (hint) hint.textContent = String((payload && payload.hint) || 'It goes into this PC\'s credential store, never a file, and is never shown again.');
   const input = document.getElementById('secretValue');
-  if (input) { input.value = ''; input.placeholder = String((payload && payload.placeholder) || ''); }
+  // 11fm.2: this runs on every 2.5 s poll; clearing the field each time erased a pasted key before Save could be
+  // pressed (2026-12-05, the Discord token). Clear it only when a NEW request opens the dialog.
+  if (input) {
+    if (input.dataset.runId !== String(runId || '')) { input.value = ''; input.dataset.runId = String(runId || ''); }
+    input.placeholder = String((payload && payload.placeholder) || '');
+  }
   el.note.textContent = String((payload && payload.note) || '');
   el.wait.textContent = 'Stored on this PC only, never in a file, never shown again.';
   if (el.cont) { el.cont.disabled = false; el.cont.textContent = String((payload && payload.button) || 'Save'); el.cont.onclick = () => answerSecret('continue', el.cont); }
@@ -4292,7 +4298,7 @@ async function answerSecret(action, button) {
       body: JSON.stringify({ action: 'continue', run_id: signInCurrentRunId ? String(signInCurrentRunId) : undefined, secret: value }),
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || ('HTTP ' + res.status));
-    if (valueEl) valueEl.value = '';
+    if (valueEl) { valueEl.value = ''; valueEl.dataset.runId = ''; }
     appendSystemMessage('Handed to this PC\'s credential store.');
     closeSignInModal();
   } catch (err) {
