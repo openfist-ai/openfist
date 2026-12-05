@@ -9,7 +9,7 @@ records the dates so that the difference is clear.
 | | |
 |---|---|
 | Author | Aaron Reed |
-| Earliest file dates on the development computer | March 21, 2026 |
+| Earliest file dates on the development computer | March 21, 2026. The project's first files were created at 12:03 PM Pacific time, and the project folder itself at 6:53 PM. Only third-party libraries in it carry older dates (their vendors' build dates). |
 | First commit in the private repository | March 22, 2026, 14:05 Pacific time: `dad32cbd6413721731a7d50cca14093a6a78bcdd`. It already held 28 files and 4,509 lines of working code. |
 | Commits in the private repository by December 4, 2026 | 368 |
 | This public repository created | December 4, 2026 |
