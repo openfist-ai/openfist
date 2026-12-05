@@ -331,3 +331,71 @@ def test_the_wiring():
     assert "COPY community_discord.py /app/community_discord.py" in DOCKERFILE
     assert re.search(r"(?m)^websockets==", HOST_REQS)
     assert "import websockets" not in HOST_SRC.split("async def _gateway")[0]   # imported only where the gateway runs
+
+
+# ------------------------------------------------------------------------------------------ 11fm.3: the owner creates a channel
+# The owner, 2026-12-05, in the OpenFist window: "in openfist discord, create an announcements channel that is accessible
+# for member role." -- the planner had no Discord tool, invented `discord_client` six times and drove an unsigned browser
+# for 61 steps. Now it is one owner phrase and one host tool, through the bot.
+def test_his_sentence_is_one_owner_phrase():
+    assert CD.parse_request("in openfist discord, create an announcements channel that is accessible for member role.") == \
+        {"action": "create_channel", "name": "announcements", "roles": ["member"], "server": "openfist"}
+    assert CD.parse_request("in my discord, create a new announcements channel for the member role")["roles"] == ["member"]
+    assert CD.parse_request("create a support channel") is None                  # no "discord": someone else's channel
+    assert CD.parse_request("delete the general channel in discord") == {"action": "help"}   # said, not attempted in a browser
+
+
+def test_a_members_question_can_only_reach_the_member_tools():
+    import inspect
+    for fn in (CD.handle_event, CD.pump, CD.answer_text, CD.docs_sections):
+        used = set(re.findall(r'_tool\(ports, "([a-z_]+)"', inspect.getsource(fn)))
+        assert used <= set(CD.MEMBER_TOOLS), (fn.__name__, used)
+    assert "discord_create_channel" not in CD.MEMBER_TOOLS and "discord_post" not in CD.MEMBER_TOOLS
+
+
+def _guild_bot():
+    bot = _bot()
+    bot.dispatch("GUILD_CREATE", {"id": "g1", "name": "openfist", "features": ["COMMUNITY"],
+                                  "channels": [{"id": "c1", "name": "general", "type": 0}],
+                                  "roles": [{"id": "g1", "name": "@everyone"}, {"id": "r1", "name": "Member"}, {"id": "r2", "name": "Mods"}]}, TOKEN)
+    return bot
+
+
+def test_create_channel_hides_it_from_everyone_but_the_roles_and_the_bot(discord):
+    out = _guild_bot().create_channel(TOKEN, "announcements", ["member"], "openfist")
+    method, url, body, _ = discord.calls[-1]
+    assert method == "POST" and url.endswith("/guilds/g1/channels")
+    assert body["name"] == "announcements" and body["type"] == 5          # a Community server: an announcement channel
+    ow = {o["id"]: o for o in body["permission_overwrites"]}
+    assert int(ow["g1"]["deny"]) & DB.VIEW_CHANNEL                       # @everyone can't see it
+    assert int(ow["r1"]["allow"]) & DB.VIEW_CHANNEL                      # Member can
+    assert int(ow["42"]["allow"]) & DB.SEND_MESSAGES and ow["42"]["type"] == 1   # and the bot can still post there
+    assert out["visible_to"] == ["Member"] and out["server"] == "openfist"
+
+
+def test_create_channel_says_what_is_missing(discord, monkeypatch):
+    bot = _guild_bot()
+    with pytest.raises(DB.DiscordError, match="no role named testers.*Member, Mods"):
+        bot.create_channel(TOKEN, "x", ["testers"])
+    assert bot.create_channel(TOKEN, "general")["existing"] is True       # already there: left alone
+    monkeypatch.setattr(DB.httpx, "request", lambda *a, **k: httpx.Response(403, json={"message": "Missing Permissions"}))
+    with pytest.raises(DB.DiscordError, match="Manage Channels"):
+        bot.create_channel(TOKEN, "news")
+
+
+def test_the_invite_asks_for_manage_channels_and_still_not_administrator():
+    assert DB.INVITE_PERMISSIONS & DB.MANAGE_CHANNELS and not DB.INVITE_PERMISSIONS & (1 << 3) and not DB.INVITE_PERMISSIONS & (1 << 28)
+
+
+def test_the_owner_phrase_runs_the_host_tool(tmp_path):
+    ports = FakePorts(tmp_path / "m.db")
+    CD.put(ports.db_path, "connected_at", "now")
+
+    async def create(tool, args, timeout_seconds=0):
+        ports.calls.append((tool, dict(args)))
+        return {"result": {"ok": True, "channel": "announcements", "server": "openfist", "type": "announcement", "visible_to": ["Member"]}}
+    ports.execute_owner_tool = create
+    out = asyncio.run(CD.run_step({"args": CD.parse_request("in openfist discord, create an announcements channel that is accessible for member role.")},
+                                  {}, run_id="9", ports=ports))
+    assert out["ok"] and ports.calls[0] == ("discord_create_channel", {"name": "announcements", "roles": ["member"], "server": "openfist"})
+    assert "Created #announcements" in out["summary"] and "Member" in out["summary"]

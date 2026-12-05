@@ -21,6 +21,10 @@ Tools (owner lane, never a planner's):
   discord_reply      {event_id, text}   answer one question (a reply to the message, or the /ask's own answer)
   discord_post       {channel, text}    the owner's own post to a channel by name ("announcements")
   discord_docs       {}                 the public docs this install ships, for the answers
+  discord_create_channel {name, roles?, server?}
+                                        the owner's "create an announcements channel for the member role": a text
+                                        (or, in a Community server, announcement) channel; with roles named, only
+                                        those roles (and the bot) can see it. Needs the bot's Manage Channels.
 """
 import asyncio
 import collections
@@ -44,10 +48,13 @@ TARGET = "OpenFist/discord-bot"
 API = "https://discord.com/api/v10"
 GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json"
 HOSTS = ("discord.com", "gateway.discord.gg")
-TOOLS = ("discord_connect", "discord_disconnect", "discord_status", "discord_poll", "discord_reply", "discord_post", "discord_docs")
+TOOLS = ("discord_connect", "discord_disconnect", "discord_status", "discord_poll", "discord_reply", "discord_post", "discord_docs",
+         "discord_create_channel")
 INTENTS = (1 << 0) | (1 << 9) | (1 << 12)   # GUILDS, GUILD_MESSAGES, DIRECT_MESSAGES -- never MESSAGE_CONTENT (1 << 15)
-# View Channels, Send Messages, Embed Links, Read Message History, Send Messages in Threads. Not Administrator.
-INVITE_PERMISSIONS = (1 << 10) | (1 << 11) | (1 << 14) | (1 << 16) | (1 << 38)
+MANAGE_CHANNELS, VIEW_CHANNEL, SEND_MESSAGES, EMBED_LINKS, READ_HISTORY = 1 << 4, 1 << 10, 1 << 11, 1 << 14, 1 << 16
+# View Channels, Send Messages, Embed Links, Read Message History, Send Messages in Threads, and (11fm.3, the owner's
+# "create an announcements channel") Manage Channels. Not Administrator, not Manage Roles.
+INVITE_PERMISSIONS = VIEW_CHANNEL | SEND_MESSAGES | EMBED_LINKS | READ_HISTORY | (1 << 38) | MANAGE_CHANNELS
 MAX_QUEUE = 50
 MAX_TEXT = 1900                 # Discord's limit is 2000 characters
 MAX_QUESTION = 1000
@@ -268,8 +275,10 @@ class Bot:
             LOG.info("discord: connected as %s", self.state["bot"])
         elif kind == "GUILD_CREATE":
             channels = [{"id": str(c.get("id")), "name": str(c.get("name") or ""), "type": int(c.get("type") or 0)} for c in data.get("channels") or []]
+            roles = [{"id": str(r.get("id")), "name": str(r.get("name") or "")} for r in data.get("roles") or []]
             with self.lock:
-                self.guilds[str(data.get("id"))] = {"name": str(data.get("name") or ""), "channels": channels}
+                self.guilds[str(data.get("id"))] = {"name": str(data.get("name") or ""), "channels": channels, "roles": roles,
+                                                    "features": [str(f) for f in data.get("features") or []]}
         elif kind == "GUILD_DELETE":
             with self.lock:
                 self.guilds.pop(str(data.get("id")), None)
@@ -367,12 +376,68 @@ class Bot:
             raise DiscordError(f"Discord refused the post: {_error_text(resp)}", 502)
         return {"ok": True, "channel": found["name"], "server": found["guild"], "bytes_out": len(json.dumps(body))}
 
+    def pick_guild(self, server: str = "") -> Dict[str, Any]:
+        want = str(server or "").strip().lower()
+        with self.lock:
+            guilds = [dict(g, id=gid) for gid, g in self.guilds.items()]
+        if not guilds:
+            raise DiscordError("the bot is not in any server yet (or is still connecting); open the invite link from \"connect discord\"", 409)
+        if want:
+            named = [g for g in guilds if g["name"].lower() == want]
+            if named:
+                return named[0]
+            if len(guilds) > 1:
+                raise DiscordError(f"the bot is not in a server named {server}; it is in: " + ", ".join(g["name"] for g in guilds), 404)
+        if len(guilds) > 1:
+            raise DiscordError("the bot is in more than one server; say which: " + ", ".join(g["name"] for g in guilds), 400)
+        return guilds[0]
+
+    def create_channel(self, token: str, name: str, roles: Optional[List[str]] = None, server: str = "") -> Dict[str, Any]:
+        guild = self.pick_guild(server)
+        channel = re.sub(r"[^a-z0-9_\-]+", "-", str(name or "").strip().lstrip("#").lower()).strip("-")[:100]
+        if not channel:
+            raise DiscordError("a channel needs a name", 400)
+        for ch in guild.get("channels") or []:
+            if ch["name"].lower() == channel and ch["type"] in (0, 5):
+                return {"ok": True, "existing": True, "channel": ch["name"], "server": guild["name"], "id": ch["id"]}
+        role_ids: List[Dict[str, str]] = []
+        for wanted in [str(r).strip().lstrip("@") for r in roles or [] if str(r).strip()]:
+            w = wanted.lower()
+            hits = [r for r in guild.get("roles") or [] if r["name"].lower() in (w, w.rstrip("s"), w + "s") and r["name"] != "@everyone"]
+            if not hits:
+                names = ", ".join(r["name"] for r in guild.get("roles") or [] if r["name"] != "@everyone") or "(none besides @everyone)"
+                raise DiscordError(f"there is no role named {wanted} in {guild['name']}; its roles are: {names}", 404)
+            role_ids.append(hits[0])
+        overwrites: List[Dict[str, Any]] = []
+        if role_ids:   # only those roles (and the bot, so it can still post there) see it
+            overwrites.append({"id": guild["id"], "type": 0, "allow": "0", "deny": str(VIEW_CHANNEL)})   # @everyone's role id is the server's id
+            for role in role_ids:
+                overwrites.append({"id": role["id"], "type": 0, "allow": str(VIEW_CHANNEL | READ_HISTORY), "deny": "0"})
+            if self.state.get("bot_id"):
+                overwrites.append({"id": self.state["bot_id"], "type": 1, "allow": str(VIEW_CHANNEL | SEND_MESSAGES | EMBED_LINKS | READ_HISTORY), "deny": "0"})
+        kind = 5 if ("announce" in channel and "COMMUNITY" in (guild.get("features") or [])) else 0
+        body = {"name": channel, "type": kind, "permission_overwrites": overwrites}
+        resp = _rest("POST", f"/guilds/{guild['id']}/channels", token, body=body)
+        if resp.status_code == 403:
+            raise DiscordError("the bot is not allowed to create channels: give it Manage Channels (open the invite link again, "
+                               "or Server Settings > Roles > the bot's role > Manage Channels)", 403)
+        if resp.status_code >= 400:
+            raise DiscordError(f"Discord refused the channel: {_error_text(resp)}", 502)
+        made = resp.json() if resp.content else {}
+        with self.lock:
+            g = self.guilds.get(guild["id"])
+            if g is not None:
+                g["channels"].append({"id": str(made.get("id") or ""), "name": str(made.get("name") or channel), "type": kind})
+        return {"ok": True, "existing": False, "channel": str(made.get("name") or channel), "id": str(made.get("id") or ""), "server": guild["name"],
+                "type": "announcement" if kind == 5 else "text", "visible_to": [r["name"] for r in role_ids] or ["everyone"]}
+
     def status(self) -> Dict[str, Any]:
         with self.lock:
             servers = [g["name"] for g in self.guilds.values()]
+            roles = {g["name"]: [r["name"] for r in g.get("roles") or [] if r["name"] != "@everyone"] for g in self.guilds.values()}
             waiting = len(self.events)
         out = {k: self.state[k] for k in ("running", "connected", "bot", "application_id", "last_error", "received", "answered", "dropped")}
-        out.update(servers=servers, waiting=waiting)
+        out.update(servers=servers, roles=roles, waiting=waiting)
         if self.state.get("application_id"):
             out["invite_url"] = invite_url(self.state["application_id"])
         return out
@@ -443,4 +508,7 @@ def handle(tool: str, args: Dict[str, Any], bot: Optional[Bot] = None) -> Dict[s
         return bot.post(_token_or_409(), str(args.get("channel") or ""), text)
     if tool == "discord_docs":
         return {"ok": True, "docs": public_docs()}
+    if tool == "discord_create_channel":
+        roles = args.get("roles") if isinstance(args.get("roles"), list) else ([args["roles"]] if args.get("roles") else [])
+        return bot.create_channel(_token_or_409(), str(args.get("name") or ""), [str(r) for r in roles], str(args.get("server") or ""))
     raise DiscordError(f"unknown discord tool {tool}", 400)

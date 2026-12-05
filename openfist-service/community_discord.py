@@ -44,7 +44,9 @@ PER_MEMBER_WINDOW = 600.0       # ... per ten minutes
 DOCS_TTL = 600.0
 DOC_BUDGET = 9000               # characters of docs per answer
 ANSWER_LIMIT = 1500
-COMMUNITY_TOOLS = ("discord_connect", "discord_disconnect", "discord_status", "discord_poll", "discord_reply", "discord_post", "discord_docs")
+COMMUNITY_TOOLS = ("discord_connect", "discord_disconnect", "discord_status", "discord_poll", "discord_reply", "discord_post", "discord_docs",
+                   "discord_create_channel")
+MEMBER_TOOLS = ("discord_poll", "discord_reply", "discord_docs")   # all a member's question can ever lead to
 
 BUSY_GPU = "OpenFist's graphics card is busy with its owner's work right now, so I can't answer yet. Please ask again later."
 PAUSED = "Answers are paused right now. Please ask again later."
@@ -69,6 +71,18 @@ _PAUSE_RE = re.compile(r"^(?:please )?(?P<what>pause|stop|resume|restart|start) 
 _CHANNEL_RE = re.compile(r"^(?:please )?(?:use|set) " + _CH + r" (?:for|as) (?:the )?discord announcements(?: channel)?[.!]?$", re.I)
 _POST_RE = re.compile(r"^(?:please )?(?:post|say|announce|write) (?:in|to|on) #(?P<ch>[\w\-]{1,80})(?: on discord)?\s*[:,\-]\s*(?P<text>.+)$", re.I | re.S)
 _ANNOUNCE_RE = re.compile(r"^(?:please )?(?:announce|post) on discord\s*[:,\-]\s*(?P<text>.+)$", re.I | re.S)
+# 11fm.3: "in openfist discord, create an announcements channel that is accessible for member role."
+_WHERE = r"(?:(?:in|on) (?:the |my )?(?:(?P<server>[\w\-]{1,60}) )?discord(?: server)?,?\s*)"
+_CREATE_RE = re.compile(r"^(?:please )?" + _WHERE + r"?(?:create|make|add|set ?up)(?: an?| the)?(?: new)? #?(?P<name>[\w\-]{1,80})(?: text| announcements?)? channel"
+                        r"(?: " + _WHERE.replace("?P<server>", "?P<server2>") + r")?"
+                        r"(?:,?\s*(?:(?:that(?: is|'s)? |which is )?(?:only )?(?:accessible|visible|open|available|readable)(?: only)? (?:for|to|by)"
+                        r"(?: the)? (?P<roles>[@\w\- ,]{1,80}?)(?: roles?)?|(?: only)? for(?: the)? (?P<roles2>[@\w\- ,]{1,80}?) roles?))?[.!]?$", re.I)
+_HELP_RE = re.compile(r"\bdiscord\b.*\b(?:channel|role|server|permission|member|category|invite)s?\b|\b(?:channel|role|server|permission|category)s?\b.*\bdiscord\b", re.I)
+_ADMIN_VERB_RE = re.compile(r"\b(?:create|make|add|delete|remove|rename|set ?up|give|change|edit|move|lock|hide)\b", re.I)
+HELP = ("In Discord I can: \"create an announcements channel for the member role\" (or any channel name, for any roles), "
+        "\"post in #channel: <text>\", \"use #announcements for discord announcements\" then \"announce on discord: <text>\", "
+        "\"pause discord answers\" / \"resume discord answers\", \"is discord connected\" and \"disconnect discord\". "
+        "Anything else in Discord's settings (roles, other permissions, deleting things) is done in Discord itself.")
 _THINK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
 
 _SCHEMA = ("CREATE TABLE IF NOT EXISTS discord_state (key TEXT PRIMARY KEY, value TEXT)",)
@@ -128,6 +142,14 @@ def parse_request(goal: str) -> Optional[Dict[str, Any]]:
         return {"action": "post", "channel": "", "text": m.group("text").strip()}
     if len(text) > 140:
         return None
+    m = _CREATE_RE.match(text) if re.search(r"\bdiscord\b", text, re.I) else None   # a channel somewhere else is not ours
+    if m:
+        server = m.group("server") or m.group("server2") or ""
+        roles = [r.strip().lstrip("@") for r in re.split(r",|\band\b", m.group("roles") or m.group("roles2") or "") if r.strip()]
+        if m.group("name").lower() in ("a", "an", "the", "new"):
+            return {"action": "help"}
+        return {"action": "create_channel", "name": m.group("name"), "roles": roles,
+                "server": "" if server.lower() in ("my", "the", "our") else server}
     if _CONNECT_RE.match(text):
         return {"action": "connect"}
     if _DISCONNECT_RE.match(text):
@@ -140,6 +162,8 @@ def parse_request(goal: str) -> Optional[Dict[str, Any]]:
     m = _CHANNEL_RE.match(text)
     if m:
         return {"action": "channel", "channel": m.group("ch")}
+    if _HELP_RE.search(text) and _ADMIN_VERB_RE.search(text):   # 11fm.3: a Discord admin ask we don't do -- say so, don't drive a browser
+        return {"action": "help"}
     return None
 
 
@@ -438,6 +462,39 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
         channel = str(args.get("channel") or "").lstrip("#")
         put(db, "announce_channel", channel)
         return _out(True, {"announce_channel": channel}, f"\"announce on discord: <text>\" now posts in #{channel}.")
+    if what == "help":
+        return _out(True, {}, HELP if connected(db) else "The Discord bot isn't connected. Say \"connect discord\" first. " + HELP)
+    if what == "create_channel":
+        if not connected(db):
+            return _out(False, {}, "The Discord bot isn't connected. Say \"connect discord\" first.")
+        req = {"name": str(args.get("name") or ""), "roles": list(args.get("roles") or []), "server": str(args.get("server") or "")}
+        try:
+            res = await _tool(ports, "discord_create_channel", req, timeout=30)
+        except Exception as exc:  # noqa: BLE001
+            return _out(False, {}, f"Not created: {str(exc)[:240]}")
+        ok = bool(res.get("ok"))
+        _egress(ports, "discord_create_channel", ok, len(str(req)), 0, f"owner created #{req['name']}" if ok else _why(res, "refused"))
+        try:
+            ledger.record(str(db), source="discord", action="discord.create_channel", target=f"#{req['name']}", ok=ok,
+                          summary=(f"visible to {', '.join(res.get('visible_to') or [])}" if ok else _why(res, "refused"))[:200])
+        except Exception:  # noqa: BLE001
+            pass
+        if not ok:
+            why = _why(res, "Discord refused it")
+            if "Manage Channels" in why:
+                try:
+                    invite = str((await _tool(ports, "discord_status", {}, timeout=20)).get("invite_url") or "")
+                except Exception:  # noqa: BLE001
+                    invite = ""
+                if invite:
+                    why += f". The invite link asks for it: {invite}"
+            return _out(False, {}, f"Not created: {why}.")
+        if res.get("existing"):
+            return _out(True, {"channel": res.get("channel"), "existing": True}, f"#{res.get('channel')} already exists in {res.get('server')}; I left it as it is.")
+        who = ", ".join(res.get("visible_to") or [])
+        return _out(True, {"channel": res.get("channel"), "server": res.get("server"), "visible_to": res.get("visible_to")},
+                    f"Created #{res.get('channel')} ({res.get('type')} channel) in {res.get('server')}, visible to {who}"
+                    + (" and the bot, so it can post there." if who != "everyone" else "."))
     if what == "post":
         if not connected(db):
             return _out(False, {}, "The Discord bot isn't connected. Say \"connect discord\" first.")

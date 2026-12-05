@@ -187,6 +187,7 @@ RELEASED_HOST_CONTROL_TOOLS: set[str] = {
     "discord_reply",
     "discord_post",
     "discord_docs",
+    "discord_create_channel",   # 11fm.3: the owner's "create an announcements channel for the member role"
 }
 IMPLEMENTED_HOST_CONTROL_TOOLS: set[str] = set(RELEASED_HOST_CONTROL_TOOLS) | {
     "app_close",
@@ -294,6 +295,7 @@ TRUST_PROFILE_TOOLSETS: Dict[str, set[str]] = {
         "discord_reply",
         "discord_post",
         "discord_docs",
+        "discord_create_channel",
         "browser_open",
         "keyboard_type",
         "keyboard_hotkey",
