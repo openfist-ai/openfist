@@ -150,3 +150,66 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
         record_green(path, tree, int(session.testscollected))
     except Exception:  # noqa: BLE001 - a missed record only costs a re-run
         return
+
+
+# ---------------------------------------------------------------------------------------------- 11fp: scoped pre-push
+# The owner, 2026-12-05: "The tests are causing an extreme amount of token burn somehow." A 20-line fix waited on the
+# whole suite (4,800 tests, 13 minutes) twice. A pre-push now runs only the tests the change can reach: the changed test
+# files, every test file that names a changed module or file, and a short always-run set. A change to a hub (the big
+# mains, the fakes, this file, pytest.ini, requirements) still runs everything, and the release sync runs the whole
+# suite on every snapshot before it publishes. OPENFIST_PREPUSH_SCOPE=full forces the whole suite.
+PREPUSH_HUBS = ("openfist-service/openfist_main.py", "host-control-agent/host_control_main.py", "openfist-runner/runner_main.py",
+                "tests/conftest.py", "tests/integration/fakes.py", "tests/integration/test_agent_loop.py",
+                "tests/openfist_import_stubs.py", "pytest.ini")
+PREPUSH_ALWAYS = ("tests/test_module_split.py", "tests/test_release_gate.py", "tests/test_nothing_built_is_tracked.py",
+                  "tests/test_no_owner_lan_in_code.py", "tests/test_script_inventory.py")
+
+
+def prepush_changed(repo: Path) -> Optional[List[str]]:
+    """Files changed since the remote branch, or None when that cannot be told (then everything runs)."""
+    try:
+        out = _git(repo, "diff", "--name-only", "origin/master...HEAD")
+    except Exception:  # noqa: BLE001
+        return None
+    return [ln.strip().replace("\\", "/") for ln in out.splitlines() if ln.strip()]
+
+
+def prepush_scope(changed: Optional[List[str]], repo: Path) -> Optional[set]:
+    """The test files (repo-relative, forward slashes) a change can reach; None = run everything."""
+    import re as _re
+    if not changed:
+        return None
+    if any(p in PREPUSH_HUBS or "requirements" in p.rsplit("/", 1)[-1] for p in changed):
+        return None
+    keep = set(PREPUSH_ALWAYS)
+    names = set()
+    for p in changed:
+        base = p.rsplit("/", 1)[-1]
+        if p.startswith("tests/") and base.startswith("test_") and base.endswith(".py"):
+            keep.add(p)
+        else:
+            names.add(base[:-3] if base.endswith(".py") else base)
+    pattern = _re.compile(r"(?<!\w)(?:" + "|".join(_re.escape(n) for n in sorted(names)) + r")(?!\w)") if names else None
+    for f in sorted((repo / "tests").rglob("test_*.py")):
+        if pattern is not None and pattern.search(f.read_text(encoding="utf-8", errors="ignore")):
+            keep.add(f.relative_to(repo).as_posix())
+    return keep
+
+
+def pytest_collection_modifyitems(session: Any, config: Any, items: Any) -> None:
+    if not os.getenv("OPENFIST_PREPUSH") or str(os.getenv("OPENFIST_PREPUSH_SCOPE", "")).strip().lower() == "full":
+        return
+    repo = Path(__file__).resolve().parent.parent
+    scope = prepush_scope(prepush_changed(repo), repo)
+    if scope is None:
+        return
+    chosen, dropped = [], []
+    for item in items:
+        rel = Path(str(item.fspath)).resolve().relative_to(repo).as_posix()
+        (chosen if rel in scope else dropped).append(item)
+    if dropped:
+        items[:] = chosen
+        config.hook.pytest_deselected(items=dropped)
+        print(f"\n=== pre-push: {len(chosen)} tests in {len(scope)} files this change can reach "
+              f"({len(dropped)} others left to the release sync's full run; OPENFIST_PREPUSH_SCOPE=full runs all) ===")
+

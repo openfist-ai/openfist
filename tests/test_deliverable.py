@@ -315,3 +315,16 @@ def test_a_page_is_read_as_its_content_not_its_menus():
     assert plain["main_text"] == "" and "Home" in plain["readable"]          # no article, no main: the whole page, as before
     short = H.extract_browser_document("<html><body><nav>Menu</nav><article>Byline</article><p>" + "body " * 120 + "</p></body></html>", "https://y.test")
     assert short["main_text"] == "" and "body" in short["readable"]           # a tiny <article> is not the content
+
+
+def test_a_model_that_never_answers_gets_a_plain_reason(tmp_path, monkeypatch):
+    """Run 562: the 26B model was cold, the write timed out and the reply was "That didn't work:" and nothing else."""
+    monkeypatch.setattr(D, "WRITE_TIMEOUT", 0.01)
+
+    async def slow(messages):
+        await asyncio.sleep(1)
+    ports, _, _ = _ports(tmp_path / "m.db", [])
+    ports.chat = slow
+    out = _compose("write a tweet about OpenFist going public", ports)
+    assert out["ok"] is False and "still loading or busy" in out["summary"]
+

@@ -46,7 +46,7 @@ PAGE_CHARS = 6000             # what one page may give the writer
 MIN_PAGE_CHARS = 200
 MAX_PAGES = 3
 DISCORD_LIMIT = 1800          # Discord's own cap is 2,000 characters; the bot trims at 1,900
-WRITE_TIMEOUT = 240
+WRITE_TIMEOUT = 600           # run 562: a cold 26B model (a game or another job had the GPU) needed more than 240 s
 
 # ------------------------------------------------------------------------------------------------ what he wants back
 _LEAD_RE = re.compile(
@@ -207,7 +207,7 @@ SYSTEM = (
     "asked for, in his voice, for the audience he names. Facts come ONLY from his request and the SOURCES given: never "
     "invent features, numbers, dates, names, quotes or links; when a fact you would like is not there, leave it out. "
     "Links: only ones that appear in the request or the sources. No placeholders ([Insert ...], <your name>, TBD). "
-    "No preamble (\"Here is...\") and no closing offer: the reply is the text and nothing else."
+    "No preamble (\"Here is...\") and no closing offer: the reply is the text and nothing else. Keep it under 300 words unless he asked for something longer."
 )
 
 
@@ -358,7 +358,12 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
                     "or give me its link.")
     pages = list(await asyncio.gather(*(read_page(ports, u) for u in args.get("urls") or [])))
     pages += [{"url": u, "ok": False, "why": "this PC has no page reader"} for u in args.get("unread") or []]
-    text = await write(ports, args, pages)
+    try:
+        text = await write(ports, args, pages)
+    except asyncio.TimeoutError:     # run 562 said only "That didn't work:" -- say why
+        return _out(False, {"pages_read": sum(1 for p in pages if p.get("ok"))},
+                    "The model didn't finish writing in 10 minutes. It was probably still loading or busy "
+                    "(a game or another job on the GPU). Ask again in a minute.")
     public = {"pages_read": sum(1 for p in pages if p.get("ok")), "pages": [{k: p.get(k) for k in ("url", "ok", "why")} for p in pages],
               "chars": len(text)}
     if not text:
