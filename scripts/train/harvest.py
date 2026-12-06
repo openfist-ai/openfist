@@ -8,8 +8,8 @@ which is the failure mode the whole project has been fighting.
     python scripts/train/harvest.py --results scripts/bench/results/x.json --db data/openfist.db \\
         --out training/sft.jsonl --pairs training/preferences.jsonl
 
-Requires OPENFIST_LLM_TRAINING_CAPTURE=true on the service (off by default — transcripts contain
-whatever was on screen).
+Needs training capture on in the service (on by default since 2026-12-06, REQUIREMENTS 11fr.1;
+OPENFIST_LLM_TRAINING_CAPTURE=false turns it off). Transcripts contain whatever was on screen.
 """
 from __future__ import annotations
 

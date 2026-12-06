@@ -5,6 +5,7 @@ passed). Below the gate nothing is exported or trained; the held-out side is a f
 only when it picks the verified answer's action often enough on the held-out pairs.
 """
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -89,8 +90,21 @@ def test_promotion_needs_agreement_on_the_held_out_actions():
     assert D.action_of('{"steps": [{"tool": "ui_click"}]}') == "ui_click" and D.action_of("no json") == ""
 
 
-def test_the_owners_words_and_the_answer(tmp_path, monkeypatch):
+def test_capture_is_on_by_default_and_both_readers_agree(monkeypatch):
+    # REQUIREMENTS 11fr.1 (the owner, 2026-12-06): "I want training capture on by default".
     monkeypatch.delenv("OPENFIST_LLM_TRAINING_CAPTURE", raising=False)
+    assert D.capture_on() is True
+    monkeypatch.setenv("OPENFIST_LLM_TRAINING_CAPTURE", "false")
+    assert D.capture_on() is False
+    # The service reads the same setting at start; one default for both readers, or capture and the gate disagree.
+    pattern = re.compile(r'os\.getenv\("OPENFIST_LLM_TRAINING_CAPTURE",\s*"([^"]*)"\)')
+    for rel in ("openfist-service/openfist_main.py", "openfist-service/distill.py"):
+        defaults = pattern.findall((REPO / rel).read_text(encoding="utf-8"))
+        assert defaults and set(defaults) == {"true"}, (rel, defaults)
+
+
+def test_the_owners_words_and_the_answer(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENFIST_LLM_TRAINING_CAPTURE", "false")
     for words in ("how many training pairs do you have?", "distillation status", "can you train a specialist yet?"):
         assert D.compile_distill(words, set())["steps"][0]["tool"] == "__distill__"
     assert D.compile_distill("train my dog", set()) is None

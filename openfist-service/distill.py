@@ -6,8 +6,8 @@ own answers -- but ONLY answers whose outcome was proven by code, never by a mod
 
   verified runs   a project task that COMMITTED (code_commit is gated on its own tests going green) -> run "task-<id>";
                   a bench run whose programmatic checks passed, imported by scripts/train/distill.py import-bench
-  the pairs       llm_transcripts rows of those runs (captured only with OPENFIST_LLM_TRAINING_CAPTURE=true: a
-                  transcript holds whatever was on the screen and in his files, so it is his choice to turn on)
+  the pairs       llm_transcripts rows of those runs (captured by default, REQUIREMENTS 11fr.1; a transcript holds
+                  whatever was on the screen and in his files and stays on this machine; =false turns it off)
   the gate        per specialist, at least OPENFIST_DISTILL_MIN_PAIRS (300) verified pairs, with a held-out fifth (by
                   run: one run's pairs are never on both sides) and at least 3 held-out runs. Below it, nothing trains --
                   the gate says how many it has and how many it needs.
@@ -45,7 +45,7 @@ def min_agreement() -> float:
 
 
 def capture_on() -> bool:
-    return os.getenv("OPENFIST_LLM_TRAINING_CAPTURE", "false").strip().lower() in {"1", "true", "yes", "on"}
+    return os.getenv("OPENFIST_LLM_TRAINING_CAPTURE", "true").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _conn(db: Any) -> sqlite3.Connection:
@@ -192,8 +192,8 @@ def compile_distill(goal: str, host_tools_set: set) -> Optional[Dict[str, Any]]:
 def render(st: Dict[str, Any]) -> str:
     lines = []
     if not st["capture"]:
-        lines.append("Capture is OFF: no prompt/answer pairs are being kept (OPENFIST_LLM_TRAINING_CAPTURE=true turns it on; "
-                     "a transcript holds whatever was on the screen and in your files, so it is your call).")
+        lines.append("Capture is OFF: no prompt/answer pairs are being kept (OPENFIST_LLM_TRAINING_CAPTURE=false is set; "
+                     "remove it or set it to true to turn capture back on).")
     lines.append(f"{st['transcripts']} captured pair(s); {st['verified_runs']} run(s) verified by code (committed after green tests, "
                  "or a bench run whose checks passed).")
     for name, g in st["specialists"].items():

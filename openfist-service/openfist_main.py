@@ -9173,16 +9173,16 @@ def record_llm_call(span: Dict[str, Any]) -> None:
         pass
 
 
-LLM_TRAINING_CAPTURE_ENABLED = os.getenv("OPENFIST_LLM_TRAINING_CAPTURE", "false").strip().lower() in {"1", "true", "yes", "on"}
+LLM_TRAINING_CAPTURE_ENABLED = os.getenv("OPENFIST_LLM_TRAINING_CAPTURE", "true").strip().lower() in {"1", "true", "yes", "on"}
 LLM_TRANSCRIPT_MAX_CHARS = clamp_int(int(os.getenv("OPENFIST_LLM_TRANSCRIPT_MAX_CHARS", "24000") or 24000), 1000, 200000)
 
 
 def ensure_llm_transcripts_table(conn: sqlite3.Connection) -> None:
     """Prompt/completion pairs, kept apart from telemetry because they are bulky and sensitive.
 
-    This is the raw material for fine-tuning on the owner's own desktop (PLAN Phase 9), and it is OFF by
-    default on purpose: a transcript contains whatever was on screen and in his files at the time.
-    Turn it on deliberately with OPENFIST_LLM_TRAINING_CAPTURE=true, knowing the database then holds it.
+    This is the raw material for fine-tuning on the owner's own desktop (PLAN Phase 9, 10au SI5). It is ON by
+    default (the owner, 2026-12-06: "I want training capture on by default"); it stays in this machine's database and a
+    transcript holds whatever was on screen and in his files at the time. OPENFIST_LLM_TRAINING_CAPTURE=false turns it off.
     """
     conn.execute(
         """
