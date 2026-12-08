@@ -59,6 +59,9 @@ class Client:
     def call(self, tool: str, **args: Any) -> Any:
         return self.request("POST", "/control", {"tool": tool, "args": args})
 
+    def call_args(self, tool: str, args: Dict[str, Any]) -> Any:
+        return self.request("POST", "/control", {"tool": tool, "args": args})
+
     def tools(self) -> Any:
         return self.request("GET", "/tools")
 
@@ -305,6 +308,69 @@ def run_check(client: Client, *, keys: bool = False, scratch: str = "", say: Cal
     return ck
 
 
+# --------------------------------------------------------------------------- 11fq CC4: Claude Code's two calls into OpenFist
+CLAUDE_CRED_PREFIX = "openfist-claude-code:"     # equal to claude_context.CRED_PREFIX (tests/test_claude_context.py)
+HOOK_FIELDS = ("session_id", "cwd", "transcript_path", "prompt", "source", "trigger", "custom_instructions", "compact_summary",
+               "last_assistant_message", "reason", "hook_event_name", "model", "permission_mode")
+
+
+def claude_target(root: str) -> str:
+    import hashlib
+    import host_paths  # noqa: WPS433 - one resolver for every caller's path (10aw LR4)
+    return CLAUDE_CRED_PREFIX + hashlib.sha1(str(host_paths.safe_resolve(Path(root), root)).lower().encode("utf-8")).hexdigest()[:16]
+
+
+def claude_key(start: str, read: Optional[Callable[[str], Optional[str]]] = None) -> Tuple[str, str]:
+    """(key, repo) for the connected repo that holds `start` (walking up), from the OS credential store -- the key is
+    never in a config file; `connect claude code` put it there."""
+    if read is None:
+        try:
+            import cloud_keys  # noqa: WPS433 - the agent's own credential-store reader
+            read = cloud_keys.read_at
+        except Exception:  # noqa: BLE001
+            return "", ""
+    import host_paths  # noqa: WPS433
+    try:
+        p = host_paths.safe_resolve(Path(start or "."), start)
+    except host_paths.BadPath:
+        return "", ""
+    for d in [p] + list(p.parents):
+        try:
+            k = read(claude_target(str(d)))
+        except Exception:  # noqa: BLE001
+            k = None
+        if k:
+            return k, str(d)
+    return "", ""
+
+
+def claude_headers(repo: str, say: Callable[[str], None] = print, read: Optional[Callable[[str], Optional[str]]] = None) -> int:
+    """Claude Code's `headersHelper` for the openfist MCP server: the repo's key as a header, or {} (exit 0 either way)."""
+    key, _ = claude_key(repo, read)
+    say(json.dumps({"X-Openfist-Api-Key": key} if key else {}))
+    return 0
+
+
+def claude_hook(url: str, stdin_text: str, say: Callable[[str], None] = print, read: Optional[Callable[[str], Optional[str]]] = None,
+                client: Optional[Callable[[str, str], "Client"]] = None) -> int:
+    """Claude Code's SessionStart command hook (at launch its MCP servers do not exist yet). Prints the hook's output, or
+    nothing; always exit 0 -- OpenFist down, slow or unconnected must never get in his way."""
+    try:
+        payload = json.loads(stdin_text or "{}")
+        key, _ = claude_key(str(payload.get("cwd") or os.getcwd()), read)
+        if not key:
+            return 0
+        args: Dict[str, Any] = {k: (v if isinstance(v, str) else "") for k, v in payload.items() if k in HOOK_FIELDS}
+        args["event"] = str(payload.get("hook_event_name") or "SessionStart")
+        c = (client or (lambda u, k: Client(u, k, timeout=float(os.getenv("OPENFIST_CLAUDE_HOOK_SECONDS", "") or 8))))(url, key)
+        text = str(((c.call("claude_context_hook", **args) or {}).get("result") or {}).get("text") or "")
+        if text:
+            say(text)
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
 def main(argv: Optional[list] = None) -> int:
     p = argparse.ArgumentParser(description="Call the OpenFist host agent with signed requests")
     p.add_argument("--url", default=os.getenv("OPENFIST_AGENT_URL", "http://127.0.0.1:8091"))
@@ -318,7 +384,14 @@ def main(argv: Optional[list] = None) -> int:
     k = sub.add_parser("check", help="drive a running agent end to end; exit 0 when every step passes")
     k.add_argument("--keys", action="store_true", help="also make, use and revoke a scoped key (master key only)")
     k.add_argument("--scratch", default="", help="a folder on the agent's machine for the file steps (default <install root>/evaluation/agent-check)")
+    h = sub.add_parser("claude-headers", help="11fq: Claude Code's headersHelper -- the repo's key from the credential store")
+    h.add_argument("--repo", default=".")
+    sub.add_parser("claude-hook", help="11fq: Claude Code's SessionStart hook -- reads the hook's JSON on stdin")
     a = p.parse_args(argv)
+    if a.cmd == "claude-headers":
+        return claude_headers(a.repo)
+    if a.cmd == "claude-hook":
+        return claude_hook(a.url, sys.stdin.buffer.read().decode("utf-8", "replace"))
     if not a.key:
         p.error("no key: pass --key or set OPENFIST_KEY")
     client = Client(a.url, a.key, sign=not a.plain)

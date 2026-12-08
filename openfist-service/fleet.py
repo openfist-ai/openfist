@@ -25,12 +25,14 @@ stack is the head -- the split that already exists between the stack's own agent
     stack is wrong).
   * Nothing here names a machine: every name comes from the owner's install, his aliases or his word (11cv).
 """
+import json
 import re
 import secrets
 import sqlite3
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+import httpx
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -501,6 +503,51 @@ def register_routes(app: Any, db_fn: Callable[[], str], address_fn: Callable[[An
     app.add_api_route("/api/fleet/join", api_join, methods=["POST"])
     app.add_api_route("/api/fleet/join/confirm", api_confirm, methods=["POST"])
     app.add_api_route("/api/fleet/members", api_members, methods=["GET"])
+    app.add_api_route("/api/fleet/read", api_read, methods=["POST"])
+
+
+# 11fq CC1: a fleet member's file, read for the host agent's digest tools (Claude Code asks the agent on this PC; the
+# member's address and key live here). Read-only tools only, each checked at the level of the tail it amounts to.
+FLEET_READ_TOOLS = {"log_digest": "file_tail", "file_digest": "file_tail", "file_tail": "file_tail"}
+
+
+async def member_read(host: Dict[str, Any], tool: str, args: Dict[str, Any], post: Optional[Callable[..., Any]] = None) -> Tuple[int, Any]:
+    """POST the member's /control with its own key; (status, body)."""
+    if post is None:
+        async with httpx.AsyncClient(timeout=110.0) as client:
+            r = await client.post(host["url"] + "/control", json={"tool": tool, "args": args},
+                                  headers={"X-Openfist-Api-Key": host["api_key"], "Content-Type": "application/json"})
+            try:
+                return r.status_code, r.json()
+            except ValueError:
+                return r.status_code, {"detail": r.text[:300]}
+    return await post(host, tool, args)
+
+
+async def api_read(request: Request) -> JSONResponse:
+    """POST /api/fleet/read {machine, tool, args} -> the member's answer (behind the login; the host agent presents the
+    local automation token from loopback)."""
+    body = await _json(request)
+    tool = str(body.get("tool") or "")
+    if tool not in FLEET_READ_TOOLS:
+        return JSONResponse({"detail": f"only {', '.join(sorted(FLEET_READ_TOOLS))} are read through the fleet this way"}, status_code=400)
+    name = str(body.get("machine") or "").strip()
+    host = host_for(_ROUTE["db"](), name)
+    if not host:
+        return JSONResponse({"detail": f"no fleet member called {name!r}; say \"list my machines\""}, status_code=404)
+    refusal = profile_refusal(host["profile"], FLEET_READ_TOOLS[tool])
+    if refusal:
+        return JSONResponse({"detail": refusal}, status_code=403)
+    args = body.get("args") if isinstance(body.get("args"), dict) else {}
+    try:
+        status, out = await member_read(host, tool, args, _ROUTE.get("member_post"))
+    except Exception as exc:  # pylint: disable=broad-except
+        mark_seen(_ROUTE["db"](), name, str(exc)[:200])
+        return JSONResponse({"detail": f"{name} did not answer: {exc}"[:300]}, status_code=503)
+    if status >= 400:
+        detail = out.get("detail") if isinstance(out, dict) else out
+        return JSONResponse({"detail": detail if isinstance(detail, str) else json.dumps(detail)[:500]}, status_code=status)
+    return JSONResponse({"ok": True, "machine": name, "result": out})
 
 
 def _stated_address(body: Dict[str, Any]) -> str:

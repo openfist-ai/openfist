@@ -44,6 +44,10 @@ ACTIONS: Dict[str, Any] = {}   # action -> async (what, ports, db, run_id=) -> (
 _CC_INSTALL_RE = re.compile(r"^(?:please )?(?:install|set up|setup|get)(?: the)? claude code(?: (?:on|for) (?:this pc|openfist))?[.!]?$", re.I)   # 11fs D3
 _CC_STATUS_RE = re.compile(r"^(?:is claude code (?:installed|set up|there|on this pc)|claude code (?:status|runs?)|"
                            r"(?:what|how) (?:did|is) claude code (?:do|doing)(?: on it)?)\??$", re.I)
+_CC_CONTEXT_RE = re.compile(r"^(?:please )?(?P<verb>connect|hook up|disconnect|unhook)(?: openfist)?(?: (?:to|from))? claude code"   # 11fq CC4
+                            r"(?: (?:to|for|in|with|from|on) (?P<what>[^.!?]{1,80}))?[.!]?$", re.I)
+_CC_MEASURE_RE = re.compile(r"^(?:is openfist (?:saving|helping) claude code(?: anything| tokens)?|claude code (?:context|savings|tokens)(?: report)?|"
+                            r"measure claude code|how much (?:does|did) openfist save claude code)\??$", re.I)
 _STATUS_RE = re.compile(r"^(?:is (?:the )?cloud (?:connected|on|set up)|cloud status|(?:which|what) cloud (?:is|am i) (?:connected|using)|is " + _PROV + r" connected)\??$", re.I)
 _MODEL_RE = re.compile(r"^(?:please )?(?:set|use) (?:the )?(?:" + _PROV + r" )?(?:cloud )?model (?:to )?(?P<model>[A-Za-z0-9][\w.\-:]{1,80})[.!]?$", re.I)
 
@@ -157,6 +161,13 @@ def parse_request(goal: str) -> Optional[Dict[str, Any]]:
     text = re.sub(r"\s+", " ", str(goal or "")).strip()
     if not text or len(text) > 140:
         return None
+    m = _CC_CONTEXT_RE.match(text)
+    if m:
+        verb = m.group("verb").lower()
+        return {"action": "claude_context_disconnect" if verb in ("disconnect", "unhook") else "claude_context_connect",
+                "what": (m.group("what") or "").strip()}
+    if _CC_MEASURE_RE.match(text):
+        return {"action": "claude_context_measure"}
     m = _ADD_KEY_RE.match(text) or _CONNECT_RE.match(text)
     if m:
         return {"action": "connect", "provider": provider_name(m.groupdict().get("prov") or "") or ""}
@@ -363,7 +374,7 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
     if what == "status":
         return _out(True, {"connected": connected(db)}, status_line(db))
     if what in ACTIONS:     # 11fs D3: Claude Code's install offer and its runs (claude_code_lane registers them)
-        ok, public, summary = await ACTIONS[what](what, ports, db, run_id=str(run_id))
+        ok, public, summary = await ACTIONS[what](what, ports, db, run_id=str(run_id), args=args)
         return _out(ok, public, summary)
     return _out(False, {}, "I didn't understand that cloud request.")
 

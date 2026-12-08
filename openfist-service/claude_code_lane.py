@@ -277,7 +277,7 @@ async def collect_pending(ports: Any, db_path: Any) -> int:
 
 
 # --------------------------------------------------------------------------- his phrases
-async def manage(what: str, ports: Any, db_path: Any, *, run_id: str) -> Tuple[bool, Dict[str, Any], str]:
+async def manage(what: str, ports: Any, db_path: Any, *, run_id: str, args: Optional[Dict[str, Any]] = None) -> Tuple[bool, Dict[str, Any], str]:
     """'install claude code' and 'claude code status' (routed by cloud_lane's phrases)."""
     try:
         st = await _call(ports, "claude_code_status", {})
@@ -308,4 +308,70 @@ async def manage(what: str, ports: Any, db_path: Any, *, run_id: str) -> Tuple[b
     return True, {"installed": bool(st.get("installed")), "runs": len(recent)}, "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------------------- 11fq CC4: connect claude code
+_ALL_RE = re.compile(r"\ball (?:of )?(?:my |the )?projects\b|\bevery project\b", re.I)
+_SELF_RE = re.compile(r"^(?:this (?:repo|project|pc)|openfist|here|it)$", re.I)
+
+
+def repos_for(db_path: Any, words: str) -> Tuple[Optional[List[str]], str]:
+    """The repos a "connect claude code ..." means: [] = OpenFist's own (the host's default); "all my projects" = every
+    registered project; a project's name = that one. (None, why) when the words name nothing known."""
+    words = str(words or "").strip()
+    if not words or _SELF_RE.match(words):
+        return [], ""
+    if _ALL_RE.search(words):
+        folders = [str(p.get("folder") or "") for p in projects.all_projects(db_path) if str(p.get("folder") or "").strip()]
+        return folders, ""
+    proj = project_for(db_path, words)
+    if not proj or not str(proj.get("folder") or "").strip():
+        return None, (f"I don't know a project called \"{words}\". Say \"connect claude code\" for OpenFist's own repo, "
+                      "or register the project first (\"start a project ...\").")
+    return [str(proj["folder"])], ""
+
+
+async def context_manage(what: str, ports: Any, db_path: Any, *, run_id: str, args: Optional[Dict[str, Any]] = None) -> Tuple[bool, Dict[str, Any], str]:
+    """11fq: "connect claude code" / "disconnect claude code" / "is openfist saving claude code". The host does the work:
+    the key is minted and kept there (its credential store), never here."""
+    action = {"claude_context_connect": "connect", "claude_context_disconnect": "disconnect", "claude_context_measure": "measure"}[what]
+    repos, why = repos_for(db_path, str((args or {}).get("what") or ""))
+    if repos is None:
+        return False, {}, why
+    try:
+        res = await _call(ports, "claude_connect", {"action": action, "repos": repos}, timeout=90)
+    except Exception as exc:  # noqa: BLE001
+        return False, {}, f"I couldn't reach the host agent: {str(exc)[:200]}"
+    rows = [r for r in (res.get("results") or []) if isinstance(r, dict)]
+    ok = bool(res.get("ok")) and bool(rows)
+    ledger.record(db_path, source="claude_context", action=f"claude_context.{action}", target=", ".join(str(r.get("repo")) for r in rows)[:300],
+                  ok=ok, run_id=run_id, summary=f"{action} {len(rows)} repo(s)")
+    if not ok:
+        return False, {}, f"That did not work: {str(res.get('error') or res.get('detail') or res)[:300]}"
+    if action == "connect":
+        lines = [f"Claude Code is connected to {r['repo']}: hooks in .claude\\settings.local.json, the openfist MCP server in "
+                 f"{r['written'][1]}, and a key for that repo only in this PC's credential store (never a file)."
+                 + (f" Its records: {', '.join(r.get('records') or [])}." if r.get("records") else "") for r in rows]
+        lines.append("Start Claude Code in that folder: it gets a brief at the start and after a compaction, the requirement "
+                     "and plan sections that bear on each prompt, and the log_digest / file_digest tools. Every add is logged "
+                     "with its size and sources (\"is openfist saving claude code\" shows them and the before/after numbers). "
+                     "\"disconnect claude code\" undoes it.")
+        return True, {"repos": [r["repo"] for r in rows]}, "\n".join(lines)
+    if action == "disconnect":
+        return True, {"repos": [r["repo"] for r in rows]}, "\n".join(
+            f"Disconnected Claude Code from {r['repo']}: its hooks, the MCP entry and the key are gone. "
+            "What it learned (decisions, his words, checkpoints) stays for a reconnect." for r in rows)
+    out = []
+    for r in rows:
+        sm = r.get("summary") or {}
+        b, a = sm.get("before") or {}, sm.get("after") or {}
+        if not (b.get("sessions") or a.get("sessions")):
+            out.append(f"{r['repo']}: no Claude Code sessions on this PC yet, so nothing to measure.")
+            continue
+        out.append(f"{r['repo']}: before connecting, {b.get('sessions', 0)} sessions, about {b.get('tokens_at_start')} tokens at the "
+                   f"start, {b.get('record_and_log_read_tokens')} spent reading logs and records, {b.get('compactions')} compactions each; "
+                   f"after, {a.get('sessions', 0)} sessions, {a.get('tokens_at_start')}, {a.get('record_and_log_read_tokens')}, {a.get('compactions')}.")
+    return True, {"repos": [r.get("repo") for r in rows]}, "\n".join(out)
+
+
 cloud_lane.ACTIONS.update({"claude_code_install": manage, "claude_code_status": manage})   # his phrases, parsed by the cloud lane
+cloud_lane.ACTIONS.update({"claude_context_connect": context_manage, "claude_context_disconnect": context_manage,
+                           "claude_context_measure": context_manage})

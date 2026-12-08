@@ -46,9 +46,14 @@ def mcp_tool(entry: Dict[str, Any]) -> Dict[str, Any]:
             "annotations": {"readOnlyHint": bool(entry.get("read_only")), "title": entry["name"].replace("_", " ")}}
 
 
+RAW_TEXT_TOOLS = {"claude_context_hook"}   # 11fq: Claude Code reads a hook tool's text as a hook's stdout -- it must be exactly that
+
+
 def content_for(tool: str, result: Any) -> Dict[str, Any]:
     """A tool's reply as MCP content: pictures as image blocks, everything else as JSON text + structuredContent."""
     payload = result.get("result", result) if isinstance(result, dict) else result
+    if tool in RAW_TEXT_TOOLS and isinstance(payload, dict):
+        return {"content": [{"type": "text", "text": str(payload.get("text") or "")}], "isError": False}
     content: List[Dict[str, Any]] = []
     if tool == "image_fetch" and isinstance(payload, dict):
         meta = []

@@ -66,6 +66,8 @@ import services          # W3.2 (A4): named services with a readiness test and a
 import looks             # W3.3 (B3): run the real thing -- services, a probe, log lines and pictures, one digest
 import host_paths        # 10aw LR3/LR4: one resolver for every caller's path (container paths mapped; a bad one is a 400)
 import code_tools        # W3.4 (G3): read_range, repo_map, build_parse, test_parse -- code context for a local model
+import digest_tools      # 11fq CC1: log_digest / file_digest -- read here, verbatim numbered lines out
+import claude_context    # 11fq CC2-CC5: Claude Code's context manager -- hooks, store, connect, measure
 import shells            # W3.5 (A3): shells and REPLs that persist between calls (pipes; a Job Object each)
 import pc_admin          # H1-H3 (11fc): services, scheduled tasks, firewall, apps, drivers, disks, packages, containers
 import media_tools       # H5 (11fc): ffmpeg presets -- cut, gif, shrink, audio, frames, thumbnail
@@ -421,11 +423,11 @@ TRUST_PROFILE_TOOLSETS: Dict[str, set[str]] = {
 W2_READ_TOOLS = {"job_wait", "job_tail", "job_list", "job_result", "holds_status", "owner_presence",
                  "file_get", "tree", "grep", "image_fetch", "changeset_list", "changeset_show", "trash_list",
                  "service_status", "service_logs", "service_list", "service_wait", "look_wait", "look_list",
-                 "read_range", "repo_map", "build_parse", "test_parse", "shell_read", "shell_list"}
+                 "read_range", "repo_map", "build_parse", "test_parse", "shell_read", "shell_list", "log_digest", "file_digest"}
 W2_ACT_TOOLS = {"job_start", "job_kill", "job_pin", "file_put", "patch_apply", "archive", "git", "key_create", "key_list", "key_revoke",
                 "changeset_apply", "changeset_rollback", "file_trash", "trash_restore",
                 "service_start", "service_stop", "service_renew", "look_start",
-                "shell_open", "shell_send", "shell_close"}
+                "shell_open", "shell_send", "shell_close", "claude_context_hook", "claude_connect"}
 TRUST_PROFILE_TOOLSETS["observe_only"] |= W2_READ_TOOLS
 TRUST_PROFILE_TOOLSETS["desktop_assist"] |= W2_READ_TOOLS | W2_ACT_TOOLS
 # H1-H6 (11fc): "anything the user can do". Reading the PC is observation; changing it is the run_script level, and the
@@ -5334,6 +5336,13 @@ def owner_presence_now() -> Dict[str, Any]:
 claude_code.bind(lambda spec: _job_start_from_spec(spec, host_jobs.new_stamp(), False), JOBS_DIR,     # 11fs D3
                  Path(os.getenv("OPENFIST_CLAUDE_WORKTREES", "") or (JOBS_DIR.parent / "claude-worktrees")),
                  cloud_keys.read_secret, run_quiet=lambda argv, timeout: quiet_run(argv, capture_output=True, text=True, timeout=timeout))
+digest_tools.bind(fleet_read=digest_tools.service_fleet_read, this_machine=fleet_beacon.machine_name)   # 11fq CC1
+claude_context.bind(state_dir=JOBS_DIR.parent / "claude-context", keys=KEY_STORE, mask=secret_vault.mask,   # 11fq CC2-CC5
+                    cred_store=lambda t, v: cloud_keys.store_at(t, v, "OpenFist: Claude Code key for one repo (11fq)"),
+                    cred_read=cloud_keys.read_at, cred_forget=cloud_keys.forget_at, python=sys.executable,
+                    running_jobs=lambda: host_jobs.jobs(JOBS_DIR, limit=200, running_only=True, with_tail=False, boot=agent_log.BOOT_ID),
+                    agent_dir=Path(__file__).resolve().parent, agent_url=f"http://127.0.0.1:{DEFAULT_PORT}",
+                    key_roots=lambda: None if CURRENT_KEY.get().master else list(CURRENT_KEY.get().roots))
 job_tools.bind(job_tools.Context(JOBS_DIR, agent_log.BOOT_ID, start_job=_job_start_from_spec, presence=owner_presence_now,
                                  prepare=_job_prepare,
                                  caller=lambda: "owner" if CURRENT_KEY.get().master else CURRENT_KEY.get().id))

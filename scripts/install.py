@@ -33,7 +33,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 REPO = Path(__file__).resolve().parent.parent
 IS_WINDOWS = os.name == "nt"
@@ -2495,6 +2495,29 @@ def join_fleet(args: Any, info: Dict[str, Any], report: Report, base_python: Opt
 
 # ----------------------------------------------------------------------------- main
 
+def claude_code_switch(action: str, repos: List[str], call: Optional[Callable[[str, Dict[str, Any]], Any]] = None) -> int:
+    """11fq CC4: `install.py --claude-code connect|disconnect|status|measure [--repo PATH]` -- the same host tool the
+    chat's "connect claude code" uses, called with the owner's key from .env on this machine's agent."""
+    if call is None:
+        env = parse_env((REPO / ".env").read_text(encoding="utf-8")) if (REPO / ".env").is_file() else {}
+        key = env.get("OPENFIST_HOST_CONTROL_API_KEY", "")
+        if not key:
+            print("no OPENFIST_HOST_CONTROL_API_KEY in .env: install first")
+            return 1
+        sys.path.insert(0, str(REPO / "host-control-agent"))
+        import openfist_client  # noqa: WPS433
+        client = openfist_client.Client(f"http://127.0.0.1:{env.get('OPENFIST_HOST_CONTROL_PORT', '8091') or 8091}", key, timeout=120)
+        call = client.call_args
+    try:
+        out = call("claude_connect", {"action": action, "repos": [str(Path(r).resolve()) for r in repos]})
+    except Exception as exc:  # pylint: disable=broad-except
+        print(f"the host agent did not answer: {exc}")
+        return 1
+    res = out.get("result", out) if isinstance(out, dict) else {}
+    print(json.dumps(res, indent=1, default=str))
+    return 0 if isinstance(res, dict) and res.get("ok") else 1
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Install OpenFist and everything it can do.")
     parser.add_argument("--skip-docker", action="store_true", help="leave the container stack alone")
@@ -2523,10 +2546,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                              "never a changed value) and stop. Every start-stack runs it")
     parser.add_argument("--env-check", action="store_true",
                         help="11ft: list the settings .env is missing, by name only; writes nothing")
+    parser.add_argument("--claude-code", choices=("connect", "disconnect", "status", "measure"), default=None,
+                        help="11fq: OpenFist as Claude Code's context manager -- hooks, the MCP entry and a key scoped to the "
+                             "repo (kept in the OS credential store) for --repo (default: this install's own repo); "
+                             "disconnect removes them; measure compares sessions before and after")
+    parser.add_argument("--repo", action="append", default=[], help="with --claude-code: a repo folder (repeatable)")
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     if args.env_only or args.env_check:
         return env_only(check=args.env_check)
+    if args.claude_code:
+        return claude_code_switch(args.claude_code, list(args.repo))
 
     info = detect_platform()
     report = Report()
