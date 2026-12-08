@@ -64,6 +64,12 @@ def quiet_creationflags(existing: int = 0) -> int:
 
 def quiet_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(kwargs)
+    # 10aw (host-control.log.2, 2026-12-05 20:11): a text-mode child decoded with the console code page (cp1252) died
+    # in subprocess's reader thread on byte 0x81 and its output was lost. Text from a child is read as UTF-8, and a
+    # byte that is not UTF-8 becomes U+FFFD instead of an exception -- unless the caller named an encoding.
+    if out.get("text") or out.get("universal_newlines"):
+        out.setdefault("encoding", "utf-8")
+        out.setdefault("errors", "replace")
     if CHILD_ENV.get():
         out["env"] = child_env(out.get("env"))
     out["creationflags"] = quiet_creationflags(int(out.get("creationflags", 0) or 0))

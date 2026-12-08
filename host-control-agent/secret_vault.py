@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 import cloud_keys
+from quiet_spawn import quiet_run   # every child process, no flashing windows (11r), text read as UTF-8
 import tool_specs
 from job_tools import ToolError
 
@@ -279,7 +280,7 @@ def _protect(folder: Path) -> str:
         argv = ["icacls", str(folder), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"]
         if user:
             argv += [f"{user}:(OI)(CI)F"]
-        cp = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        cp = quiet_run(argv, capture_output=True, text=True, timeout=60)
         return "protected" if cp.returncode == 0 else f"icacls said: {(cp.stderr or cp.stdout).strip()[:200]}"
     os.chmod(folder, 0o700)
     return "protected"

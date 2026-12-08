@@ -15,9 +15,11 @@ as unavailable, so nothing else in the agent breaks.
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import io
 import sys
+import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -42,6 +44,46 @@ TEXT_TYPES = {"Text", "Document", "Edit"}
 _MAX_SNAPSHOTS = 6
 _SNAPSHOTS: Dict[str, Dict[str, Any]] = {}  # snapshot_id -> {"nodes": [...], "controls": {id: control}, "hwnd": int}
 _LATEST_SNAPSHOT_ID = ""
+
+
+# ----------------------------------------------------------------------------- COM on the calling thread
+# 10aw LR5 (run 570, host-control.log.1 2026-12-07 05:58): ui_tree answered HTTP 500 "CoInitialize has not been called".
+# FastAPI runs each call on a worker thread; uiautomation creates its IUIAutomation object on first use, and COM had
+# never been initialised on the worker thread that made that first call (whether it worked depended on which thread
+# came first). Every entry point of this module initialises COM on its own thread through one wrapper, `com_thread`;
+# tests/test_lr345_host_paths.py fails when a public function that reaches `auto` is not wrapped, or when another
+# module of the agent talks to UI Automation / COM without an initialiser.
+_COM_STATE = threading.local()
+
+
+def ensure_com() -> None:
+    """COM ready on this thread, once per thread; never uninitialised (worker threads live as long as the agent, and
+    the snapshots below keep elements made on them)."""
+    if getattr(_COM_STATE, "ready", False) or not UIA_AVAILABLE:
+        return
+    init = getattr(auto, "InitializeUIAutomationInCurrentThread", None)    # comtypes.CoInitializeEx() for this thread
+    if init is None:
+        try:
+            import comtypes  # type: ignore  # an older uiautomation without the helper
+            init = comtypes.CoInitializeEx
+        except Exception:  # noqa: BLE001 - no COM here (not Windows): nothing to initialise
+            init = None
+    if init is not None:
+        try:
+            init()
+        except OSError:
+            pass                                           # already initialised here in another apartment: COM is usable
+    _COM_STATE.ready = True
+
+
+def com_thread(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """The one wrapper for every entry point that reaches UI Automation."""
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        ensure_com()
+        return fn(*args, **kwargs)
+    wrapper.com_thread = True  # type: ignore[attr-defined]
+    return wrapper
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -132,6 +174,7 @@ def _resolve_window(args: Dict[str, Any]) -> Any:
     return top
 
 
+@com_thread
 def serialize_tree(
     root: Any,
     max_nodes: int = 200,
@@ -217,6 +260,7 @@ def _lookup(args: Dict[str, Any]) -> Tuple[Any, Dict[str, Any]]:
 
 
 # ----------------------------------------------------------------------------- tools
+@com_thread
 def handle_ui_tree(args: Dict[str, Any]) -> Dict[str, Any]:
     if not UIA_AVAILABLE:
         return _unavailable("ui_tree")
@@ -246,6 +290,7 @@ def handle_ui_tree(args: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+@com_thread
 def handle_ui_find(args: Dict[str, Any]) -> Dict[str, Any]:
     """Search the active window for elements by name substring / control type / automation id."""
     if not UIA_AVAILABLE:
@@ -270,6 +315,7 @@ def handle_ui_find(args: Dict[str, Any]) -> Dict[str, Any]:
 DISCARD_BUTTON_NAMES = ("don't save", "don’t save", "dont save", "discard", "don't save changes", "close without saving")
 
 
+@com_thread
 def dismiss_save_prompt(pid: int, timeout_s: float = 2.0) -> Dict[str, Any]:
     """After WM_CLOSE, Notepad/WordPad may ask 'Save changes?'. Find that dialog for *pid* and press
     the discard button (UIA Invoke), so app_close on a scratch document does not hang and Win11 Notepad
@@ -302,6 +348,7 @@ def dismiss_save_prompt(pid: int, timeout_s: float = 2.0) -> Dict[str, Any]:
 EDITABLE_TYPES = {"Edit", "Document"}
 
 
+@com_thread
 def focused_document(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The editable control that keystrokes would land in, and what it already contains.
 
@@ -339,6 +386,7 @@ def _window_info(root: Any) -> Dict[str, Any]:
         return {"title": "", "pid": 0}
 
 
+@com_thread
 def new_document(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Ctrl+N in the focused editor, then verify the caret is in an EMPTY document.
 
@@ -371,14 +419,17 @@ def new_document(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     }
 
 
+@com_thread
 def handle_editor_new_document(args: Dict[str, Any]) -> Dict[str, Any]:
     return new_document(args)
 
 
+@com_thread
 def handle_focused_document(args: Dict[str, Any]) -> Dict[str, Any]:
     return focused_document(args)
 
 
+@com_thread
 def handle_ui_click(args: Dict[str, Any]) -> Dict[str, Any]:
     """Activate an element by id. Prefers UIA patterns (no mouse movement, works when occluded),
     falls back to a real click at the element's centre."""
@@ -420,6 +471,7 @@ def handle_ui_click(args: Dict[str, Any]) -> Dict[str, Any]:
     return {"ok": True, "method": method, "element": {k: node.get(k) for k in ("id", "type", "name", "rect")}}
 
 
+@com_thread
 def handle_ui_set_value(args: Dict[str, Any]) -> Dict[str, Any]:
     """Set text on an edit/document/combo by id. ValuePattern first (atomic, unicode-safe); otherwise
     focus + select-all + typed keys. Never touches the clipboard."""
@@ -462,6 +514,7 @@ def handle_ui_set_value(args: Dict[str, Any]) -> Dict[str, Any]:
             "element": {k: node.get(k) for k in ("id", "type", "name")}}
 
 
+@com_thread
 def current_tree_hash(max_nodes: int = 200) -> str:
     """Cheap fingerprint of the active window's interactive tree (used for change detection / state diffs)."""
     if not UIA_AVAILABLE:
@@ -474,6 +527,7 @@ def current_tree_hash(max_nodes: int = 200) -> str:
         return ""
 
 
+@com_thread
 def handle_ui_wait_change(args: Dict[str, Any]) -> Dict[str, Any]:
     """Block until the active window's tree differs from `before_hash` (default: the latest snapshot)."""
     if not UIA_AVAILABLE:
@@ -521,6 +575,7 @@ def draw_marks(image: Any, nodes: List[Dict[str, Any]], max_marks: int = 60) -> 
     return image, marks
 
 
+@com_thread
 def handle_screenshot_marks(args: Dict[str, Any], capture_screenshot: Callable[[], Any],
                             text_nodes: Optional[Callable[[Any], List[Dict[str, Any]]]] = None) -> Dict[str, Any]:
     """Set-of-marks screenshot: numbered boxes over interactive elements, plus the mark table. The model

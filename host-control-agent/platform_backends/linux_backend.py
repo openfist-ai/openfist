@@ -8,10 +8,12 @@ import subprocess
 
 try:
     from quiet_spawn import quiet_popen, quiet_run   # every child process, no flashing windows
+    import host_paths                                # 10aw LR4: a caller's path is resolved in one place
 except ImportError:   # imported as a package from outside the agent directory
     import sys as _sys, pathlib as _pathlib
     _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent.parent))
     from quiet_spawn import quiet_popen, quiet_run
+    import host_paths
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -310,7 +312,7 @@ class LinuxBackend(PlatformBackend):
     ) -> Tuple[List[str], Optional[Path], str]:
         normalized = str(app_id or "").strip().lower()
         safe_args = [str(item) for item in (args or [])]
-        working_dir = Path(cwd).resolve() if cwd else None
+        working_dir = host_paths.safe_resolve(Path(cwd), cwd) if cwd else None
         linux_aliases: Dict[str, List[str]] = {
             "chrome": ["google-chrome"],
             "edge": ["microsoft-edge"],
@@ -338,7 +340,7 @@ class LinuxBackend(PlatformBackend):
         if language == "auto":
             language = self.get_native_shell()
 
-        working_dir = Path(cwd).resolve() if cwd else None
+        working_dir = host_paths.safe_resolve(Path(cwd), cwd) if cwd else None
 
         if language in {"bash", "sh"}:
             return _run_process(

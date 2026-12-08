@@ -54,6 +54,11 @@ GUARDED = [
     REPO / "scripts" / "install.py",
     REPO / "tests" / "conftest.py",                     # P4-E5: it hashes the tree with git on every full run
 ]
+# 10aw: the list above was an audit -- secret_vault (icacls), fleet_beacon (getmac), cloud_keys and content_search were
+# missing from it and spawned directly. Every module of the agent is guarded now, so module N+1 is in by being there.
+_AGENT = REPO / "host-control-agent"
+GUARDED += [p for p in sorted(list(_AGENT.glob("*.py")) + list((_AGENT / "platform_backends").glob("*.py")))
+            if p.name != "quiet_spawn.py" and p not in GUARDED]
 # The two helpers are the only places allowed to call subprocess directly.
 ALLOWED_FUNCTIONS = {"quiet_run", "quiet_popen"}
 

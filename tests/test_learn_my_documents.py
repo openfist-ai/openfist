@@ -245,7 +245,7 @@ def test_the_rag_upload_endpoint_uses_the_same_store_and_reads_pdfs():
 # --------------------------------------------------------------------------- the host lists a folder
 
 def test_file_search_lists_a_whole_folder_when_one_is_named_and_refuses_one_outside():
-    assert "explicit_folder = isinstance(requested_roots, list)" in AGENT_SRC
+    assert "explicit_folder = bool(explicit_paths)" in AGENT_SRC          # 10aw: the named folders, through the path door
     assert "if not words and not explicit_folder:" in AGENT_SRC
     assert "outside the readable roots" in AGENT_SRC
     assert "max(1, min(int(args.get(\"max_results\") or 20), 2000))" in AGENT_SRC

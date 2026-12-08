@@ -31,6 +31,7 @@ import file_tools as FT
 import office_files
 import tool_specs
 from job_tools import ToolError
+from quiet_spawn import quiet_popen   # every child process through the one door (11r)
 
 TEXT_KINDS = {"txt", "md", "markdown", "csv", "tsv", "log", "json", "xml", "yaml", "yml", "ini", "cfg", "conf", "toml",
               "py", "js", "ts", "tsx", "jsx", "cs", "java", "c", "cpp", "h", "hpp", "go", "rs", "rb", "php", "html", "htm",
@@ -247,9 +248,9 @@ def open_with_default(path: Path) -> None:
     if os.name == "nt":
         os.startfile(str(path))  # type: ignore[attr-defined]  # noqa: S606 -- the owner's double-click
     elif sys.platform == "darwin":
-        subprocess.Popen(["open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603,S607
+        quiet_popen(["open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603,S607
     else:
-        subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603,S607
+        quiet_popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603,S607
 
 
 @tool_specs.register("file_open", FileOpenArgs, "Open a document with the program this PC opens it with (a double-click). "

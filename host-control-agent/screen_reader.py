@@ -36,6 +36,7 @@ _PORTS: Dict[str, Any] = {"grab": None, "offset": None}
 
 _WIN_OCR = r"""
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false   # 10aw: the text read is UTF-8, not the OEM code page
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
 $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]

@@ -70,8 +70,8 @@ _MAC_RE = __import__("re").compile(r"\b([0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})\b", _
 def mac_addresses(run: Any = None) -> List[str]:
     """C5 (11fj.28): this machine's wired/wireless MACs, the one carrying the LAN address first -- what the stack keeps at
     pairing so "wake <name>" can send the magic packet later. No packet is sent; nothing leaves the machine but the join."""
-    import subprocess
-    run = run or (lambda argv: subprocess.run(argv, capture_output=True, text=True, timeout=15).stdout)
+    from quiet_spawn import quiet_run   # 10aw: getmac through the one door (no console window, text read as UTF-8)
+    run = run or (lambda argv: quiet_run(argv, capture_output=True, text=True, timeout=15).stdout)
     found: List[str] = []
     try:
         if os.name == "nt":

@@ -391,11 +391,16 @@ def _agent_tools(roots):
     import os, shutil, re
     from typing import Any, Dict, List, Optional
     tree = ast.parse(AGENT_SRC)
-    names = {"FOLDER_SCAN_MAX", "_standard_root_of", "handle_folder_scan", "handle_file_move", "_pick_search_roots"}
+    names = {"FOLDER_SCAN_MAX", "_standard_root_of", "handle_folder_scan", "handle_file_move", "_pick_search_roots",
+             "caller_path", "_caller_abs_path"}                                    # 10aw LR3/LR4: the one path door
+    sys.path.insert(0, str(REPO / "host-control-agent"))
+    import host_paths
     body = [n for n in tree.body if (isinstance(n, (ast.FunctionDef, ast.Assign)) and
             (getattr(n, "name", None) in names or any(getattr(t, "id", None) in names for t in getattr(n, "targets", []))))]
     ns = {"Path": Path, "time": time, "os": os, "shutil": shutil, "re": re, "HTTPException": _HTTPException, "Any": Any, "Dict": Dict,
-          "List": List, "Optional": Optional, "readable_roots": lambda: [Path(r).resolve() for r in roots]}
+          "List": List, "Optional": Optional, "readable_roots": lambda: [Path(r).resolve() for r in roots],
+          "host_paths": host_paths, "_INSTALL_ROOT": Path(roots[0]) if roots else Path("."),
+          "running_on_windows": lambda: os.name == "nt"}
     exec(compile(ast.Module(body=body, type_ignores=[]), "<agent>", "exec"), ns, ns)
     return ns
 

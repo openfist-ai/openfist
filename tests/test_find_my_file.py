@@ -26,6 +26,8 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "openfist-service"))
 import openfist_main as mod  # noqa: E402
+sys.path.insert(0, str(REPO / "host-control-agent"))
+import host_paths  # noqa: E402
 import local_files as lf  # noqa: E402
 
 AGENT_SRC = io.open(REPO / "host-control-agent" / "host_control_main.py", encoding="utf-8").read()
@@ -133,7 +135,8 @@ def test_the_gate_runs_in_run_agent_beside_the_other_ground_truth_gates():
 def _agent_file_tools(tmp_home: Path, file_root: Path):
     """Compile the agent's file_search / file_fetch out of the real source against a temp home."""
     tree = ast.parse(AGENT_SRC)
-    wanted = {"readable_roots", "resolve_readable_path", "_pick_search_roots", "handle_file_search", "handle_file_fetch"}
+    wanted = {"readable_roots", "resolve_readable_path", "_pick_search_roots", "handle_file_search", "handle_file_fetch",
+              "caller_path", "_caller_abs_path"}                                   # 10aw LR3/LR4: the one path door
     nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
     consts = [n for n in tree.body if isinstance(n, ast.Assign) and any(
         isinstance(t, ast.Name) and t.id in {"_STANDARD_USER_FOLDERS", "_SEARCH_SKIP_DIR_NAMES", "FILE_FETCH_MAX_BYTES",
@@ -154,7 +157,8 @@ def _agent_file_tools(tmp_home: Path, file_root: Path):
 
     ns = {"os": os, "re": __import__("re"), "time": time, "base64": base64, "Path": Path, "List": list, "Dict": dict,
           "Any": object, "HTTPException": HTTPException, "HOST_FILE_ROOT": file_root, "HOST_ALLOWED_ABSOLUTE_PATHS": [],
-          "resolve_host_file_path": resolve_host_file_path}
+          "resolve_host_file_path": resolve_host_file_path, "Optional": __import__("typing").Optional, "host_paths": host_paths,
+          "_INSTALL_ROOT": file_root, "running_on_windows": lambda: os.name == "nt"}
     real_home = Path.home
     Path.home = staticmethod(lambda: tmp_home)  # type: ignore[assignment]
     try:

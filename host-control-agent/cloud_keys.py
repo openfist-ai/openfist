@@ -28,6 +28,8 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from quiet_spawn import quiet_run   # every child process, no flashing windows (11r), text read as UTF-8
+
 PROVIDERS: Dict[str, Dict[str, Any]] = {
     "anthropic": {"label": "Anthropic", "host": "api.anthropic.com", "key_re": re.compile(r"^sk-ant-[A-Za-z0-9_\-]{20,}$"),
                   "target": "OpenFist/cloud-anthropic"},
@@ -130,7 +132,7 @@ def _win_forget(target: str) -> bool:
 
 
 def _mac(args: List[str], check: bool) -> subprocess.CompletedProcess:
-    return subprocess.run(["security", *args], capture_output=True, text=True, timeout=20, check=check)
+    return quiet_run(["security", *args], capture_output=True, text=True, timeout=20, check=check)
 
 
 def store_at(target: str, secret: str, comment: str = "OpenFist cloud lane key (11cx)") -> None:

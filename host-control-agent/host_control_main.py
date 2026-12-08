@@ -63,6 +63,7 @@ import changesets        # W3.0 (B4): patch_apply with a record, so a change can
 import trash             # W3.1 (A6): deleting is moving to a same-volume trash only the owner empties
 import services          # W3.2 (A4): named services with a readiness test and a lease
 import looks             # W3.3 (B3): run the real thing -- services, a probe, log lines and pictures, one digest
+import host_paths        # 10aw LR3/LR4: one resolver for every caller's path (container paths mapped; a bad one is a 400)
 import code_tools        # W3.4 (G3): read_range, repo_map, build_parse, test_parse -- code context for a local model
 import shells            # W3.5 (A3): shells and REPLs that persist between calls (pipes; a Job Object each)
 import pc_admin          # H1-H3 (11fc): services, scheduled tasks, firewall, apps, drivers, disks, packages, containers
@@ -1085,36 +1086,75 @@ def resolve_host_file_path(path_value: str) -> Path:
     normalized = str(path_value or "").strip()
     if not normalized:
         raise HTTPException(status_code=400, detail="path is required")
-
-    # Check if the path is absolute (e.g. C:\share\file.ps1 or /home/user/file)
-    candidate = Path(normalized)
-    if candidate.is_absolute():
-        resolved = candidate.resolve()
-        # Allow if under HOST_FILE_ROOT
-        if HOST_FILE_ROOT in resolved.parents or resolved == HOST_FILE_ROOT:
-            return resolved
-        # Allow if under any explicitly allowed absolute path
-        for allowed in HOST_ALLOWED_ABSOLUTE_PATHS:
-            if allowed in resolved.parents or resolved == allowed or resolved.parent == allowed:
-                resolved.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        # 10aw LR3: the service's view (/app/.env, /app/skill-packs/...) is the install folder seen through compose
+        candidate = host_paths.from_container(normalized, _INSTALL_ROOT)
+        if candidate is None:
+            why = host_paths.invalid_reason(normalized, running_on_windows())   # 10aw LR4: "D:\openfist:" is a 400
+            if why:
+                raise host_paths.BadPath(normalized, why)
+            candidate = Path(normalized)
+        # Check if the path is absolute (e.g. C:\share\file.ps1 or /home/user/file)
+        if candidate.is_absolute():
+            resolved = host_paths.safe_resolve(candidate, normalized)
+            # Allow if under HOST_FILE_ROOT
+            if HOST_FILE_ROOT in resolved.parents or resolved == HOST_FILE_ROOT:
                 return resolved
-        if owner_named(normalized) or owner_named(str(resolved)):      # 11cg: the owner named it -- theirs to change
-            return resolved
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Absolute path '{normalized}' is outside OPENFIST_HOST_FILE_ROOT and "
-                "not listed in OPENFIST_HOST_ALLOWED_PATHS. Set OPENFIST_HOST_ALLOWED_PATHS "
-                "to a semicolon-separated list of allowed absolute directories."
-            ),
-        )
+            # Allow if under any explicitly allowed absolute path
+            for allowed in HOST_ALLOWED_ABSOLUTE_PATHS:
+                if allowed in resolved.parents or resolved == allowed or resolved.parent == allowed:
+                    resolved.parent.mkdir(parents=True, exist_ok=True)
+                    return resolved
+            if owner_named(normalized) or owner_named(str(resolved)):      # 11cg: the owner named it -- theirs to change
+                return resolved
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Absolute path '{normalized}' is outside OPENFIST_HOST_FILE_ROOT and "
+                    "not listed in OPENFIST_HOST_ALLOWED_PATHS. Set OPENFIST_HOST_ALLOWED_PATHS "
+                    "to a semicolon-separated list of allowed absolute directories."
+                ),
+            )
 
-    # Relative path — resolve under HOST_FILE_ROOT (original behavior)
-    normalized = normalized.replace("\\", "/").lstrip("/")
-    resolved = (HOST_FILE_ROOT / normalized).resolve()
+        # Relative path — resolve under HOST_FILE_ROOT (original behavior)
+        normalized = normalized.replace("\\", "/").lstrip("/")
+        resolved = host_paths.safe_resolve(HOST_FILE_ROOT / normalized, str(path_value))
+    except host_paths.BadPath as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if HOST_FILE_ROOT not in resolved.parents and resolved != HOST_FILE_ROOT:
         raise HTTPException(status_code=400, detail="path must remain inside OPENFIST_HOST_FILE_ROOT")
     return resolved
+
+
+def caller_path(path_value: Any) -> Path:
+    """10aw LR4: any other path a caller hands the agent (a cwd, a search root): mapped and resolved by host_paths,
+    a bad one answered with a plain 400 naming it."""
+    try:
+        return host_paths.resolve(str(path_value or ""), _INSTALL_ROOT, windows=running_on_windows())
+    except host_paths.BadPath as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _caller_abs_path(text: Any) -> Optional[Path]:
+    """10aw LR3/LR4: an absolute (or container) path a caller named, resolved; None for a name such as 'documents'.
+    A malformed one is a 400 naming it."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    try:
+        if host_paths.from_container(raw, _INSTALL_ROOT) is None and not host_paths.is_absolute(raw):
+            return None
+    except host_paths.BadPath as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return caller_path(raw)
+
+
+def _listed_path(entry: Path) -> Path:
+    """An entry a listing found, resolved when it can be (a broken link or reparse point is listed as found)."""
+    try:
+        return host_paths.safe_resolve(entry)
+    except host_paths.BadPath:
+        return entry
 
 
 def run_process(
@@ -1157,7 +1197,12 @@ def parse_json_output(stdout: str) -> Any:
     try:
         return json.loads(text)
     except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to parse JSON output: {text[:240]}") from exc
+        # 10aw: run 558's observe_state failed here and the reply kept only the first 240 characters, which were fine;
+        # say where it broke and what was there, so the next one names its cause
+        around = text[max(0, exc.pos - 160):exc.pos + 80]
+        raise HTTPException(status_code=502, detail=(
+            f"Failed to parse JSON output from a PowerShell child ({exc.msg} at line {exc.lineno} column {exc.colno}, "
+            f"character {exc.pos} of {len(text)}): ...{around}...")) from exc
 
 
 def parse_region(args: Dict[str, Any]) -> Optional[Tuple[int, int, int, int]]:
@@ -1329,7 +1374,7 @@ def clipboard_read_text() -> Dict[str, Any]:
 def resolve_app_launch_command(app_id: str, args: List[str], cwd: Optional[str]) -> Tuple[List[str], Optional[Path], str]:
     normalized = str(app_id or "").strip().lower()
     safe_args = [str(item) for item in (args or [])]
-    working_dir = Path(cwd).resolve() if cwd else None
+    working_dir = caller_path(cwd) if cwd else None
     if working_dir and not working_dir.exists():
         working_dir.mkdir(parents=True, exist_ok=True)
 
@@ -3266,6 +3311,9 @@ def handle_app_launch(args: Dict[str, Any]) -> Dict[str, Any]:
     try:
         popen_kwargs: Dict[str, Any] = PLATFORM_BACKEND.app_launch_popen_kwargs()
         process = quiet_popen(command, cwd=str(working_dir) if working_dir else None, **popen_kwargs)  # noqa: S603,S607
+    except FileNotFoundError as exc:                    # 10aw: run 558 asked for "discord", which is not installed
+        raise HTTPException(status_code=404, detail=(
+            f"app_launch: no program '{app_id}' was found on this PC (not installed, or not on PATH): {exc}")) from exc
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"app_launch failed: {exc}") from exc
     trusted = register_launched_process(resolved_app_id, command, int(process.pid or 0))
@@ -3689,11 +3737,12 @@ def handle_folder_list(args: Dict[str, Any]) -> Dict[str, Any]:
     entries: List[Dict[str, Any]] = []
     iterator = target_path.rglob("*") if recursive else target_path.iterdir()
     for entry in iterator:
+        found = _listed_path(entry)
         entries.append(
             {
-                "path": str(entry.resolve()),
-                "relative_path": (str(entry.resolve().relative_to(HOST_FILE_ROOT)).replace("\\", "/")
-                                  if HOST_FILE_ROOT in entry.resolve().parents else str(entry.resolve())),
+                "path": str(found),
+                "relative_path": (str(found.relative_to(HOST_FILE_ROOT)).replace("\\", "/")
+                                  if HOST_FILE_ROOT in found.parents else str(found)),
                 "is_dir": entry.is_dir(),
             }
         )
@@ -3707,8 +3756,8 @@ FOLDER_SCAN_MAX = 2000
 def _standard_root_of(path: Path) -> Optional[Path]:
     """The readable root (a standard user folder, the writable root, or an allowed path) this path is under."""
     try:
-        resolved = path.resolve()
-    except OSError:
+        resolved = host_paths.safe_resolve(path)
+    except host_paths.BadPath:
         return None
     for root in readable_roots():
         if resolved == root or root in resolved.parents:
@@ -3728,11 +3777,8 @@ def handle_folder_scan(args: Dict[str, Any]) -> Dict[str, Any]:
         if root.name.lower() in (low, low + "s") or str(root).lower() == low:
             target = root
             break
-    if target is None and Path(requested).is_absolute():
-        try:
-            resolved = Path(requested).resolve()
-        except OSError:
-            resolved = None
+    if target is None:
+        resolved = _caller_abs_path(requested)                 # 10aw LR3/LR4: mapped, or a 400 naming a bad path
         if resolved is not None and resolved.is_dir() and _standard_root_of(resolved) is not None:
             target = resolved
     if target is None:      # NOT the search tools' "unknown -> all roots" fallback: a scan of the wrong folder is a wrong plan
@@ -3813,8 +3859,8 @@ def readable_roots() -> List[Path]:
     out: List[Path] = []
     for root in roots:
         try:
-            resolved = root.resolve()
-        except OSError:
+            resolved = host_paths.safe_resolve(root)
+        except host_paths.BadPath:
             continue
         if resolved.is_dir() and str(resolved).lower() not in seen:
             seen.add(str(resolved).lower())
@@ -3825,9 +3871,8 @@ def readable_roots() -> List[Path]:
 def resolve_readable_path(path_value: str) -> Path:
     """An absolute path under any readable root, else the writable-root rules of resolve_host_file_path."""
     normalized = str(path_value or "").strip()
-    candidate = Path(normalized) if normalized else None
-    if candidate is not None and candidate.is_absolute():
-        resolved = candidate.resolve()
+    resolved = _caller_abs_path(normalized)                    # 10aw LR3/LR4: container paths mapped, bad ones a 400
+    if resolved is not None:
         for root in readable_roots():
             if resolved == root or root in resolved.parents:
                 return resolved
@@ -3850,11 +3895,11 @@ def _pick_search_roots(requested: Any) -> List[Path]:
             if root.name.lower() in (low, low + "s") or str(root).lower() == low:
                 if root not in chosen:
                     chosen.append(root)
-        if Path(text).is_absolute():
-            try:
-                resolved = Path(text).resolve()
-            except OSError:
-                continue
+        try:
+            resolved = _caller_abs_path(text)
+        except HTTPException:
+            continue                                           # a malformed root is not searched (the reply lists what was)
+        if resolved is not None:
             for root in all_roots:
                 if (resolved == root or root in resolved.parents) and resolved.is_dir() and resolved not in chosen:
                     chosen.append(resolved)
@@ -3868,7 +3913,9 @@ def handle_file_search(args: Dict[str, Any]) -> Dict[str, Any]:
     query = str(args.get("query", "") or "").strip()
     words = [w for w in re.split(r"[\s*]+", query.lower()) if w]
     requested_roots = args.get("roots")
-    explicit_folder = isinstance(requested_roots, list) and any(Path(str(r)).is_absolute() for r in requested_roots if str(r).strip())
+    explicit_paths = ([p for p in (_caller_abs_path(r) for r in requested_roots if str(r).strip()) if p is not None]
+                      if isinstance(requested_roots, list) else [])
+    explicit_folder = bool(explicit_paths)
     # 11bt: with an explicit folder, an empty query lists everything under it (an ingest).
     # Without one, an empty query would walk the whole home tree for nothing.
     if not words and not explicit_folder:
@@ -3877,8 +3924,7 @@ def handle_file_search(args: Dict[str, Any]) -> Dict[str, Any]:
     folder_hint = str(args.get("folder_hint", "") or "").strip().lower().rstrip("*")
     max_results = max(1, min(int(args.get("max_results") or 20), 2000))
     roots = _pick_search_roots(requested_roots)
-    if explicit_folder and not any(Path(str(r)).is_absolute() and any(
-            Path(str(r)).resolve() == root or root in Path(str(r)).resolve().parents for root in roots) for r in requested_roots if str(r).strip()):
+    if explicit_folder and not any(any(p == root or root in p.parents for root in roots) for p in explicit_paths):
         raise HTTPException(status_code=403, detail="that folder is outside the readable roots (standard user folders, OPENFIST_HOST_READABLE_ROOTS)")
     deadline = time.monotonic() + FILE_SEARCH_TIME_BUDGET_SECONDS
     matches: List[Dict[str, Any]] = []
@@ -4508,7 +4554,7 @@ def handle_browser_screenshot(args: Dict[str, Any]) -> Dict[str, Any]:
     if save_as:
         # A file the service can hand back to browser_upload without knowing where this install
         # lives (REQUIREMENTS.md 11q/11v): a name in, an absolute path under the install root out.
-        target = (_INSTALL_ROOT / "evaluation" / "attachments" / save_as).resolve()
+        target = caller_path(str(_INSTALL_ROOT / "evaluation" / "attachments" / save_as))
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(screenshot_bytes)
         result["path"] = str(target)
@@ -5006,7 +5052,7 @@ def handle_run_script(args: Dict[str, Any]) -> Dict[str, Any]:
     cwd = str(args.get("cwd", "")).strip() or str(_repo_root())
     if not CURRENT_KEY.get().master:                  # W2.5: a scoped key's scripts run inside its roots
         cwd = str(args.get("cwd", "")).strip() or (CURRENT_KEY.get().roots[:1] or [""])[0]
-        require_key_root(Path(cwd).resolve() if cwd else "", "cwd")
+        require_key_root(caller_path(cwd) if cwd else "", "cwd")
     save_as = str(args.get("save_as", "")).strip() or None
 
     # Optionally save the script as a file first
@@ -5208,7 +5254,7 @@ def _job_prepare(spec: Dict[str, Any]) -> Dict[str, Any]:
     if not ident.master:                              # W2.5: a scoped key's job runs in its roots (its first root by default)
         cwd = cwd or (ident.roots[0] if ident.roots else "")
         try:
-            require_key_root(Path(cwd).resolve() if cwd else "", "cwd")
+            require_key_root(caller_path(cwd) if cwd else "", "cwd")
         except HTTPException as exc:
             raise job_tools.ToolError(403, str(exc.detail)) from None
     return {**spec, "cwd": cwd, "standard_user": run_as_standard_user(script), "key": ident.id,
@@ -5262,7 +5308,7 @@ def _ft_read(path: str) -> Path:
         require_key_root(resolved)                    # W2.5: a scoped key reads only inside its roots
         return resolved
     except HTTPException as exc:
-        raise job_tools.ToolError(exc.status_code if exc.status_code == 403 else 403, str(exc.detail)) from None
+        raise job_tools.ToolError(exc.status_code if exc.status_code in (400, 403) else 403, str(exc.detail)) from None
 
 
 def _ft_write(path: str) -> Path:
@@ -5272,7 +5318,7 @@ def _ft_write(path: str) -> Path:
         require_key_root(resolved)                    # W2.5: and writes only inside them
         return resolved
     except HTTPException as exc:
-        raise job_tools.ToolError(403, str(exc.detail)) from None
+        raise job_tools.ToolError(400 if exc.status_code == 400 else 403, str(exc.detail)) from None
 
 
 def _ft_start_job(spec: Dict[str, Any]) -> Dict[str, Any]:
@@ -6108,8 +6154,8 @@ def enforce_key_scope(ident: Any, tool: str, args: Any) -> None:
         args.pop(OWNER_REQUEST_ARG, None)             # it cannot borrow the owner's word for a protected path
     if spec is None and isinstance(args, dict):        # an untyped tool: every path-like argument stays in the roots
         for raw in key_store.path_args(args):
-            target = Path(raw) if Path(raw).is_absolute() else (HOST_FILE_ROOT / raw)
-            require_key_root(target.resolve(), "path")
+            target = _caller_abs_path(raw) or caller_path(str(HOST_FILE_ROOT / raw))     # 10aw LR4: a bad path is a 400
+            require_key_root(target, "path")
 
 
 class KeyCreateArgs(tool_specs.ToolArgs):
@@ -6130,7 +6176,7 @@ class KeyIdArgs(tool_specs.ToolArgs):
 
 @tool_specs.register("key_create", KeyCreateArgs, "Mint a scoped key (master key only); the key is shown once.", group="keys", owner_only=True)
 def _key_create(a: KeyCreateArgs) -> Dict[str, Any]:
-    roots = [str(Path(r).resolve()) for r in a.roots]
+    roots = [str(caller_path(r)) for r in a.roots]
     labelled: List[str] = []
     if a.os_roots:                                    # S10 (11fj.10): Windows, not the agent, keeps its jobs in its roots
         if not roots or a.elevate:
@@ -6178,6 +6224,30 @@ def _key_revoke(a: KeyIdArgs) -> Dict[str, Any]:
     return {"ok": hit, "id": a.id, "revoked": hit}
 
 
+def escaped_error(tool: str, exc: BaseException) -> Tuple[int, str]:
+    """10aw (LR4, LR5 and the class behind them): an exception that escapes a tool handler is answered with its cause.
+
+    The host log of 2026-12-06/07 had seven HTTP 500s whose reply to the planner was "Internal Server Error" and nothing
+    else (a malformed path, COM not initialised); the planner could not tell what was wrong and tried the same call
+    again. Now the reply names the tool, the exception and its message; what the caller handed in that the OS refused
+    is a 4xx; and the traceback still goes to the agent's log (uvicorn no longer prints it once this is an
+    HTTPException)."""
+    import traceback
+    print(secret_vault.mask(f"TOOL ERROR tool={tool} {type(exc).__name__}: {str(exc)[:300]}"), flush=True)
+    print(secret_vault.mask("".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-6000:]), flush=True)
+    if isinstance(exc, host_paths.BadPath):
+        return 400, str(exc)
+    if isinstance(exc, FileNotFoundError):
+        status = 404
+    elif isinstance(exc, PermissionError):
+        status = 403
+    elif isinstance(exc, (IsADirectoryError, NotADirectoryError, ValueError)):
+        status = 400
+    else:
+        status = 500
+    return status, f"{tool} failed inside the host agent: {type(exc).__name__}: {str(exc)[:600]}"
+
+
 @app.post("/control")
 def control(
     payload: ControlRequest,
@@ -6209,7 +6279,8 @@ def control(
             raise HTTPException(status_code=409, detail=(
                 f"{tool}: PyAutoGUI fail-safe fired because the mouse is parked in a screen corner. "
                 "Move the mouse or set OPENFIST_PYAUTOGUI_FAILSAFE=false (the default) and restart the host agent."))
-        raise
+        status, detail = escaped_error(tool, exc)     # 10aw: never a bare "Internal Server Error"
+        raise HTTPException(status_code=status, detail=secret_vault.mask_obj(detail)) from exc
     if isinstance(result, dict) and result.get("job"):
         request.state.job = str(result.get("job"))
     return {
