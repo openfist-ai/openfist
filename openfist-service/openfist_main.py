@@ -100,6 +100,7 @@ import channel
 import channel_matrix
 import catalog_refresh
 import cloud_lane
+import claude_offer  # 11fs D2: OpenFist offers Claude when it would help, through the permission door
 import community_discord   # 11fm: the community Discord -- docs-only answers, no tools, the host holds the token
 import deliverable   # 11fo: what the owner asked to get back decides the road (a text, a file, an act), not the nouns in his sentence
 import feeds
@@ -12290,9 +12291,9 @@ async def _google_chat(
 
 async def provider_chat(messages: List[Dict[str, str]], model: str, options_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Route chat request to the active provider."""
-    _cloud = get_observability_context().get("cloud")
+    _cloud = claude_offer.lane(get_observability_context(), str(get_memory_db_path()))   # 11fs D2: his words, or an offer he allowed
     if _cloud:   # 11cx: this run asked for the cloud -- through the host's key, the one chokepoint, the ledger
-        return await cloud_lane.chat(owner_ports(), str(_cloud), messages)
+        return await cloud_lane.chat(owner_ports(), str(_cloud), messages, why=str(get_observability_context().get("cloud_why") or ""))
     provider = _get_active_provider()
     ptype = provider.get("provider_type", "ollama").lower()
     api_key = provider.get("api_key", "") or ""
@@ -12322,9 +12323,9 @@ async def provider_chat(messages: List[Dict[str, str]], model: str, options_over
 
 async def provider_generate(prompt: str, model: str, options_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Route generate request to the active provider."""
-    _cloud = get_observability_context().get("cloud")
+    _cloud = claude_offer.lane(get_observability_context(), str(get_memory_db_path()))
     if _cloud:   # 11cx
-        _res = await cloud_lane.chat(owner_ports(), str(_cloud), [{"role": "user", "content": prompt}])
+        _res = await cloud_lane.chat(owner_ports(), str(_cloud), [{"role": "user", "content": prompt}], why=str(get_observability_context().get("cloud_why") or ""))
         return {"response": _res.get("message", {}).get("content", ""), **{k: v for k, v in _res.items() if k.startswith("_openfist_")}}
     provider = _get_active_provider()
     ptype = provider.get("provider_type", "ollama").lower()
@@ -18907,6 +18908,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
     metrics_increment("agent_runs_total", 1)
     ensure_observability_context(prefix="agent", run_id=run_id, phase="agent_run", step=0)
     set_observability_context_fields(cloud=_cloud or None, machine=_machine or None, via_channel=(str(getattr(payload, "conversation_id", "") or "") == "channel") or None)   # 11cx: every model call of this run reads it; absent = local. 11da: every tool call reads machine
+    _cloud = _cloud or await claude_offer.at_start(str(get_memory_db_path()), run_id=run_id, goal=goal, ctx=get_observability_context(), channel=str(getattr(payload, "conversation_id", "") or "") == "channel", set_lane=set_observability_context_fields)   # 11fs D2: a code change, or past the local context
 
     model = get_model(payload.model)
     model_roles = get_agent_model_roles(model)
@@ -21405,6 +21407,8 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                     elif last_action in {"respond", "verify"}:
                         dead_end_streak = 0
 
+                if dead_end_streak and not _cloud:   # 11fs D2: failed twice in a row, or a class the bench says does poorly here: offer Claude
+                    _cloud = await claude_offer.on_failures(str(get_memory_db_path()), run_id=run_id, goal=goal, trace=trace, streak=dead_end_streak, goal_type=request_intake_contract.get("goal_type"), ctx=get_observability_context(), channel=str(getattr(payload, "conversation_id", "") or "") == "channel", set_lane=set_observability_context_fields)
                 if dead_end_streak >= dead_end_streak_limit:
                     metrics_increment("agent_dead_ends_total", 1)
                     escalation, ladder_used = next_escalation_step_for_failure_class(

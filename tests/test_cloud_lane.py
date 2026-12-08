@@ -330,7 +330,8 @@ def test_the_lane_is_wired_at_the_chokepoint_and_never_a_planners():
     # per request: the lane is read off the run's context by the two model chokepoints
     for fn in ("async def provider_chat(", "async def provider_generate("):
         body = MAIN[MAIN.index(fn):MAIN.index(fn) + 900]
-        assert '_cloud = get_observability_context().get("cloud")' in body and "cloud_lane.chat(owner_ports(), str(_cloud)" in body
+        # 11fs D2: the lane is read through claude_offer.lane (his words, or an offer he allowed within the budget)
+        assert '_cloud = claude_offer.lane(get_observability_context(), str(get_memory_db_path()))' in body and "cloud_lane.chat(owner_ports(), str(_cloud)" in body
     run = MAIN[MAIN.index("goal, _cloud_want = cloud_lane.split_request(goal)"):MAIN.index("goal, _cloud_want = cloud_lane.split_request(goal)") + 1200]
     assert 'if str(getattr(payload, "conversation_id", "") or "") == "channel":' in run and "cloud_lane.NOT_FROM_PHONE" in run      # not from the phone
     assert "cloud_lane.resolve_provider(str(get_memory_db_path()), _cloud_want)" in run

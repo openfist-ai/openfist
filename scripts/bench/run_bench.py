@@ -409,13 +409,14 @@ def _auto_answer_confirms(stop: "threading.Event", answer: str) -> None:
         try:
             r = httpx.get(f"{OPENFIST_URL}/api/agent/pending-input", timeout=5)
             for item in (r.json() or {}).get("pending") or []:
-                if item.get("kind") != "confirm" or item.get("state") != "waiting":
-                    continue
+                if item.get("kind") not in ("confirm", "permission") or item.get("state") != "waiting":
+                    continue                       # 11fs D2: a permission door (the Claude offer among them) is denied: nobody is here
                 key = (str(item.get("run_id")), str(item.get("asked_at")))
                 if key in seen:
                     continue
                 seen.add(key)
-                httpx.post(f"{OPENFIST_URL}/api/agent/pending-input", json={"run_id": str(item.get("run_id")), "action": answer}, timeout=5)
+                httpx.post(f"{OPENFIST_URL}/api/agent/pending-input", json={"run_id": str(item.get("run_id")),
+                           "action": answer if item.get("kind") == "confirm" else "deny"}, timeout=5)
                 CONFIRMS_ANSWERED.append({"run_id": item.get("run_id"), "skill": item.get("skill"), "answer": answer, "prompt": item.get("prompt")})
                 print(f"    (confirm door: answered {answer!r} to {item.get('skill')})", flush=True)
         except Exception:  # noqa: BLE001

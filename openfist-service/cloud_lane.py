@@ -362,7 +362,7 @@ def _ollama_shape(res: Dict[str, Any], provider: str) -> Dict[str, Any]:
             "_openfist_cloud": {"provider": provider, "bytes_out": int(res.get("bytes_out") or 0), "bytes_in": int(res.get("bytes_in") or 0)}}
 
 
-async def chat(ports: Any, provider: str, messages: List[Dict[str, Any]], max_tokens: int = 0) -> Dict[str, Any]:
+async def chat(ports: Any, provider: str, messages: List[Dict[str, Any]], max_tokens: int = 0, why: str = "") -> Dict[str, Any]:
     """One completion through the host's `cloud_complete` (the one chokepoint: a ledger line, an egress entry). The
     reply has Ollama's shape so every caller of provider_chat is unchanged. A failure raises: the owner asked for the
     cloud, so the run says what went wrong instead of quietly answering locally."""
@@ -381,7 +381,8 @@ async def chat(ports: Any, provider: str, messages: List[Dict[str, Any]], max_to
         _egress(ports, provider, "cloud_complete", False, sent, int(res.get("bytes_in") or 0), why[:120])
         _count(db, provider, int(res.get("bytes_out") or sent), int(res.get("bytes_in") or 0), why)
         raise RuntimeError(f"the cloud lane failed: {why}")
-    _egress(ports, provider, "cloud_complete", True, int(res.get("bytes_out") or sent), int(res.get("bytes_in") or 0), f"owner asked for the cloud: {model}")
+    _egress(ports, provider, "cloud_complete", True, int(res.get("bytes_out") or sent), int(res.get("bytes_in") or 0),
+            f"{why}: {model}"[:160] if why else f"owner asked for the cloud: {model}")   # 11fs D2: an offer's reason
     _count(db, provider, int(res.get("bytes_out") or sent), int(res.get("bytes_in") or 0))
     return _ollama_shape(res, provider)
 
