@@ -106,19 +106,20 @@ def test_four_controls_and_an_input_do_not_fit_on_a_phone():
     assert ".goal-entry.actions-open .goal-input-row #fileUploadBtn," in SHELL
 
 
-def test_the_send_button_is_a_mic_when_there_is_nothing_to_send():
-    assert ".composer-send.is-mic .composer-send-icon { display: none; }" in SHELL
-    assert ".composer-send.is-mic .composer-mic-icon { display: block; }" in SHELL
+def test_the_send_button_is_always_a_send_button():
+    """11fv (2026-12-08): the Send button no longer turns into the Voice-mode mic on an empty box; it is a Send button,
+    disabled while there is nothing to send. Dictation has its own button."""
+    assert "is-mic" not in SHELL and "is-mic" not in JS
     block = JS[JS.index("var syncSend = function ()"):]
     block = block[:block.index("if (goal) goal.addEventListener('input', syncSend);")]
-    assert "sendBtn.classList.toggle('is-mic', mic);" in block
-    assert "sendBtn.setAttribute('aria-label', mic ? 'Voice' : 'Send');" in block
+    assert "sendBtn.setAttribute('aria-label', 'Send');" in block
+    assert "sendBtn.disabled = runBtn.disabled || !hasText;" in block
+    assert 'id="dictateBtn"' in SHELL and ".goal-input-row .composer-send, .goal-input-row .composer-dictate { display: flex; }" in SHELL
 
 
 def test_send_drives_the_existing_run_button_rather_than_a_second_code_path():
     block = JS[JS.index("initAppShell"):]
     assert "runBtn.click();" in block
-    assert "if (voiceBtn) voiceBtn.click();" in block
 
 
 def test_the_two_action_rows_live_behind_a_disclosure_on_a_phone():

@@ -61,7 +61,7 @@
       '.task-banner .tb-meta{color:var(--muted-dim,var(--muted));white-space:nowrap;flex:none;font-size:.78rem;}',
       '@keyframes tbPulse{0%,100%{opacity:.35}50%{opacity:1}}',
       '.tasks-new{display:flex;gap:.5rem;margin:.25rem 0 .75rem;}',
-      '.tasks-new input{flex:1;min-width:0;}',
+      '.tasks-new textarea{flex:1;min-width:0;resize:vertical;min-height:2.4em;font:inherit;}',
       '.tasks-body{display:grid;grid-template-columns:240px 1fr;gap:.75rem;min-height:320px;}',
       '@media (max-width:720px){.tasks-body{grid-template-columns:1fr;}.task-banner .tb-title{max-width:45%;}.task-banner .tb-meta{display:none;}}',
       '.tasks-list{display:flex;flex-direction:column;gap:.4rem;max-height:62vh;overflow:auto;}',
@@ -94,7 +94,7 @@
       '.task-ev.finished .te-t{color:var(--success);}',
       '.task-actions{display:flex;gap:.4rem;flex-wrap:wrap;}',
       '.task-tell{display:flex;gap:.4rem;}',
-      '.task-tell input{flex:1;min-width:0;}',
+      '.task-tell textarea{flex:1;min-width:0;resize:vertical;min-height:2.4em;font:inherit;}',
       '.task-question{border:1px solid var(--warn);background:var(--warn-soft);border-radius:8px;padding:.5rem .6rem;font-size:.86rem;}',
       '.task-report{border:1px solid var(--panel-border);border-radius:8px;padding:.6rem .75rem;font-size:.88rem;max-height:50vh;overflow:auto;}',
       '.task-empty{color:var(--muted);font-size:.86rem;padding:1rem .25rem;}'
@@ -229,7 +229,7 @@
     if (!d) return;
     var feedBox = d.querySelector('.task-feed');
     var stick = !feedBox || (feedBox.scrollHeight - feedBox.scrollTop - feedBox.clientHeight < 40);
-    var tellBox = d.querySelector('.task-tell input');
+    var tellBox = d.querySelector('.task-tell textarea');
     var draft = tellBox ? tellBox.value : '';
     var hadFocus = tellBox && document.activeElement === tellBox;
     d.textContent = '';
@@ -258,7 +258,7 @@
     }
     d.appendChild(acts);
     var tell = el('div', 'task-tell');
-    var input = el('input'); input.type = 'text';
+    var input = el('textarea'); input.rows = 2;   // 11fv: Enter is a new line here too; the button sends
     input.placeholder = t.status === 'waiting' ? 'Answer it…' : (['done', 'stopped', 'failed'].indexOf(t.status) >= 0 ? 'Ask for more (it picks up again)…' : 'Tell it something (steer it)…');
     input.value = draft;
     var send = button(t.status === 'waiting' ? 'Answer' : 'Tell', 'btn-primary', async function () {
@@ -268,7 +268,7 @@
       try { await api('POST', '/api/tasks/' + t.id + '/tell', { text: text }); } catch (e) { alertLine(e.message); }
       poll(); refreshDetail(false);
     });
-    input.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); send.click(); } });
+    input.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && !ev.isComposing) { ev.preventDefault(); send.click(); } });
     tell.appendChild(input); tell.appendChild(send);
     d.appendChild(tell);
     if (hadFocus) input.focus();
@@ -328,7 +328,8 @@
       openPanel(t ? t.id : 0);
     });
     $('tasksNewBtn').addEventListener('click', startTask);
-    $('tasksNewGoal').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); startTask(); } });
+    // 11fv: Enter makes a new line; Start (or Ctrl/Cmd+Enter) starts the task
+    $('tasksNewGoal').addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && !ev.isComposing) { ev.preventDefault(); startTask(); } });
     document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && state.open) closePanel(); });
     document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
     window.openTasksPanel = openPanel;   // the chat's "Tasks" mentions and the tray can open it

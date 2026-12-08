@@ -1910,18 +1910,22 @@
       border-color: transparent;
     }
     .composer-send[disabled] { opacity: 0.45; cursor: default; }
-    .composer-mic-icon { display: none; }
-    .composer-send.is-mic .composer-send-icon { display: none; }
-    .composer-send.is-mic .composer-mic-icon { display: block; }
-    .composer-send.is-mic {
-      background: var(--surface-muted);
-      color: var(--text);
-      border-color: var(--panel-border);
-      opacity: 1;
-    }
     .composer-more { font-size: 1.4rem; line-height: 1; }
     .composer-more[aria-expanded="true"] { transform: rotate(45deg); }
     .composer-btn, .composer-more { display: none; }   /* phone only — see the query below */
+    /* 11fv: Send and Dictate are in the composer everywhere; Enter is a new line, so Send is the way to send */
+    .goal-input-row .composer-send, .goal-input-row .composer-dictate { display: flex; }
+    .composer-dictate { position: relative; transition: box-shadow 80ms linear, background 120ms; }
+    .composer-dictate[aria-pressed="true"] {
+      background: var(--accent, #3b82f6); color: #fff; border-color: var(--accent, #3b82f6);
+      /* the level meter: the ring grows with what the microphone hears */
+      box-shadow: 0 0 0 calc(2px + var(--dictate-level, 0) * 9px) color-mix(in srgb, var(--accent, #3b82f6) 35%, transparent);
+    }
+    .composer-dictate.is-busy { opacity: 0.6; cursor: progress; }
+    .composer-dictate.dictate-unavailable { opacity: 0.6; border-style: dashed; }
+    .dictate-note { font-size: 0.8rem; color: var(--muted-text, #9aa0aa); margin-top: 0.3rem; }
+    .dictate-note[data-kind="error"] { color: var(--danger, #e5484d); }
+    .dictate-note[hidden] { display: none; }
 
     /* --- Jump to latest --------------------------------------------------- */
     .jump-latest {
@@ -2499,7 +2503,7 @@
       <button id="closeTasksBtn" aria-label="Close tasks">✕</button>
     </div>
     <p class="muted small">Long work OpenFist does in the background, one step at a time, while you do other things. It pauses whenever you chat, and it keeps going if you close this page. Say "work on ..." in the chat, or start one here.</p>
-    <div class="tasks-new"><input id="tasksNewGoal" type="text" autocomplete="off" placeholder="What should I work on? e.g. find good engineering manager jobs for me"><button id="tasksNewBtn" type="button" class="btn-primary">Start</button></div>
+    <div class="tasks-new"><textarea id="tasksNewGoal" rows="2" autocomplete="off" placeholder="What should I work on? e.g. find good engineering manager jobs for me"></textarea><button id="tasksNewBtn" type="button" class="btn-primary">Start</button></div>
     <div class="tasks-body"><div id="tasksList" class="tasks-list"></div><div id="tasksDetail" class="task-detail"></div></div>
   </div>
   <div id="trayOverlay" class="settings-overlay"></div>
@@ -2660,7 +2664,7 @@
         <button id="jumpLatestBtn" class="jump-latest" type="button" hidden>Jump to latest ↓</button>
 
         <div class="goal-entry">
-          <label for="goal"><b>Goal:</b> (steering request) <span class="muted small">&mdash; Enter to send, Shift+Enter for a new line</span></label>
+          <label for="goal"><b>Goal:</b> (steering request) <span class="muted small">&mdash; Enter for a new line; Send (or Ctrl+Enter) sends</span></label>
           <div class="goal-input-row" style="display:flex; gap:0.5rem; align-items:flex-start;">
             <textarea id="goal" rows="1" placeholder="Message Open Fist…"></textarea>
             <label id="fileUploadBtn" title="Attach files" style="display:flex;align-items:center;justify-content:center;width:44px;height:44px;background:var(--surface-muted);border:1px solid var(--panel-border);border-radius:8px;cursor:pointer;flex-shrink:0;font-size:1.2rem;" aria-label="Attach files">
@@ -2674,17 +2678,20 @@
             </button>
             <button id="moreActionsBtn" class="composer-btn composer-more" type="button"
                     title="More actions" aria-label="More actions" aria-expanded="false">+</button>
-            <button id="sendBtn" class="composer-btn composer-send" type="button"
-                    title="Send (Enter)" aria-label="Send">
-              <svg class="composer-send-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                   stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
-              </svg>
-              <svg class="composer-mic-icon" width="20" height="20" viewBox="0 0 24 24" fill="none"
+            <button id="dictateBtn" class="composer-btn composer-dictate" type="button" aria-pressed="false" data-level="0"
+                    title="Dictate: speak and the words go into the box (tap again, or pause, to stop)" aria-label="Dictate">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
                 <line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>
+              </svg>
+            </button>
+            <button id="sendBtn" class="composer-btn composer-send" type="button"
+                    title="Send (Ctrl+Enter)" aria-label="Send" disabled>
+              <svg class="composer-send-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
               </svg>
             </button>
             <button id="voiceMicBtn" class="voice-mic-btn" style="display:none;" title="Start voice input" aria-label="Voice input">
@@ -2698,6 +2705,7 @@
           </div>
           <div id="fileUploadPreview" style="display:none; margin-top:0.4rem; padding:0.4rem; background:var(--surface-muted); border-radius:6px; font-size:0.8em;"></div>
           <div id="voiceStatusIndicator" class="voice-status-indicator"></div>
+          <div id="dictateNote" class="dictate-note" role="status" aria-live="polite" hidden></div>
 
           <div class="action-row">
             <button id="runAgentBtn" class="btn-primary">Run Agent (tools + memory)</button>
@@ -2794,5 +2802,6 @@
   </div>
   <script src="/static/main-ui.js?v=__UI_VERSION__" defer></script>
   <script src="/static/tasks-ui.js?v=__UI_VERSION__" defer></script>
+  <script src="/static/dictation.js?v=__UI_VERSION__" defer></script>
 </body>
 </html>

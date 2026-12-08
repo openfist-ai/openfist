@@ -107,13 +107,14 @@ def test_the_setup_script_offers_a_way_out_when_tailscale_is_not_wanted():
 
 
 # --------------------------------------------------------------------------- typing a goal
-def test_enter_sends_the_goal_and_shift_enter_makes_a_new_line():
-    """Requested 2026-09-05. The goal box is a textarea on purpose — goals get formatted — so the
-    modifier is what distinguishes "another line" from "go"."""
+def test_enter_makes_a_new_line_and_only_send_sends():
+    """11fv (2026-12-08) replaces the 2026-09-05 Enter-sends rule: "The user should be able to press enter without
+    sending a message and when they are ready to send it, they will press the send button." Ctrl/Cmd+Enter stays a
+    keyboard way to send. (The headless-browser test is tests/integration/test_browser_integration.py.)"""
     js = _ui()
-    start = js.index("Enter sends the goal; Shift+Enter is a newline")
-    block = js[start:start + 900]
-    assert "event.key !== 'Enter' || event.shiftKey" in block
+    start = js.index("11fv (2026-12-08): Enter makes a new line; only the Send button sends.")
+    block = js[start:start + 1200]
+    assert "if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;" in block
     assert "event.preventDefault()" in block
     assert "runAgent()" in block
 
@@ -122,8 +123,8 @@ def test_it_does_not_fire_mid_composition_or_mid_run():
     """Enter accepts an IME candidate; sending there would eat the word. And the Run button is
     disabled while a run is in flight, so the key must match it."""
     js = _ui()
-    start = js.index("Enter sends the goal; Shift+Enter is a newline")
-    block = js[start:start + 900]
+    start = js.index("11fv (2026-12-08): Enter makes a new line; only the Send button sends.")
+    block = js[start:start + 1200]
     assert "event.isComposing || event.keyCode === 229" in block
     assert "if (agentRunning) return;" in block
     assert "if (!goalBox.value.trim()) return;" in block
@@ -131,4 +132,4 @@ def test_it_does_not_fire_mid_composition_or_mid_run():
 
 def test_the_shortcut_is_discoverable_from_the_label():
     html = _html()
-    assert "Enter to send, Shift+Enter for a new line" in html
+    assert "Enter for a new line; Send (or Ctrl+Enter) sends" in html

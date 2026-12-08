@@ -2046,6 +2046,7 @@ const VoiceSystem = (function() {
     }
   }
 
+  window.openfistPcmToWav = pcmToWav;   // 11fv: dictation (static/dictation.js) sends the same 16 kHz WAV
   // --- HTTP fallback transcription (for push-to-talk) ---
   async function transcribeRecordedChunks() {
     if (recordedChunks.length === 0) return;
@@ -4887,15 +4888,15 @@ function wireUiEvents() {
   bind('runAgentBtn', runAgent);
   bind('stopAgentBtn', stopAgentRun);
 
-  // Enter sends the goal; Shift+Enter is a newline. The textarea is multi-line on purpose (goals
-  // get formatted), so the modifier is what distinguishes "another line" from "go".
+  // 11fv (2026-12-08): Enter makes a new line; only the Send button sends. "The user should be able to
+  // press enter without sending a message and when they are ready to send it, they will press the
+  // send button." Ctrl/Cmd+Enter stays a keyboard way to send (Enter alone never does).
   const goalBox = document.getElementById('goal');
   if (goalBox) {
     goalBox.addEventListener('keydown', function(event) {
-      if (event.key !== 'Enter' || event.shiftKey) return;
+      if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;   // plain Enter: the textarea's own new line
       // IME composition uses Enter to accept a candidate; sending there would eat the word.
       if (event.isComposing || event.keyCode === 229) return;
-      // Ctrl/Cmd+Enter also sends, so the habit works either way.
       event.preventDefault();
       if (agentRunning) return;                 // the Run button is disabled mid-run; match it
       if (!goalBox.value.trim()) return;
@@ -7004,23 +7005,18 @@ async function saveBrowserChoice(choice) {
     var jump = document.getElementById('jumpLatestBtn');
 
     // --- the send arrow is the Run Agent button, wearing a chat app's clothes -------------
+    // 11fv: it is always a Send button (disabled while the box is empty or a run is going). It used to
+    // turn into the Voice-mode mic on an empty box; dictation has its own button now (#dictateBtn).
     if (sendBtn && runBtn) {
-      var voiceBtn = document.getElementById('voiceModeBtn');
       sendBtn.addEventListener('click', function () {
-        // Empty box: this button is the mic, not a send that does nothing.
-        if (sendBtn.classList.contains('is-mic')) {
-          if (voiceBtn) voiceBtn.click();
-          return;
-        }
+        if (sendBtn.disabled) return;
         runBtn.click();
       });
       var syncSend = function () {
         var hasText = !!(goal && goal.value.trim());
-        var mic = !hasText && !!voiceBtn;
-        sendBtn.classList.toggle('is-mic', mic);
-        sendBtn.setAttribute('aria-label', mic ? 'Voice' : 'Send');
-        sendBtn.title = mic ? 'Voice' : 'Send (Enter)';
-        sendBtn.disabled = mic ? false : (runBtn.disabled || !hasText);
+        sendBtn.setAttribute('aria-label', 'Send');
+        sendBtn.title = 'Send (Ctrl+Enter)';
+        sendBtn.disabled = runBtn.disabled || !hasText;
       };
       if (goal) goal.addEventListener('input', syncSend);
       // Run Agent flips runBtn.disabled while a run is in flight; mirror it.
