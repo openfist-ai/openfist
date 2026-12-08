@@ -3,6 +3,8 @@ under an answer, and the trace-alignment stamps. Pure functions of dicts; nothin
 import os
 from typing import Any, Dict, List
 
+from conversation_context import ECHO_LONG_WORDS
+
 # 11df (the owner, 2026-10-04): "Clean up the answer outputs to just contain the answer. I don't want any debug or test
 # info in there anymore." The reply is the answer; the criteria block and the step list stay in the run record (the
 # "Thinking" panel, the ledger, the run history) and come back under the answer only with OPENFIST_SHOW_RUN_DETAILS=true.
@@ -108,3 +110,35 @@ def attach_trace_alignment_metadata(
             item["run_context_token"] = safe_run_token
         if safe_contract_id and not str(item.get("contract_id") or "").strip():
             item["contract_id"] = safe_contract_id
+
+
+def render_desktop_summary(goal: str, trace: List[Dict[str, Any]], evidence_blocks: List[Dict[str, Any]]) -> str:
+    """Plain, evidence-only final response for desktop goals: what ran, what changed, nothing invented."""
+    actions: List[str] = []
+    deltas: List[str] = []
+    for item in trace:
+        if not isinstance(item, dict):
+            continue
+        act = str(item.get("action") or "")
+        if act in {"run_tool", "operator", "host_fast_path"}:
+            tool = str(item.get("tool") or item.get("operator") or item.get("workflow") or "").strip()
+            result = item.get("tool_result") if isinstance(item.get("tool_result"), dict) else {}
+            ok = bool(result.get("ok", True)) if result else True
+            if tool and tool not in {"observe_state", "ui_tree", "screenshot", "ui_wait_change"}:
+                actions.append(f"{tool} ({'ok' if ok else 'failed'})")
+        elif act == "state_delta":
+            d = str(item.get("detail") or "").strip()
+            if d and d != "no observable change":
+                deltas.append(d)
+    said = " ".join(str(goal or "").split())
+    # 10at row B: a request is restated only when it is a short instruction; "Done: <a pasted note>" is an echo.
+    short = "\n" not in str(goal or "").strip() and len(said.split()) < ECHO_LONG_WORDS and len(said) <= 120
+    lines = [f"Done: {said}" if short else "Done."]
+    if actions:
+        lines.append("Actions: " + " → ".join(actions[:12]))
+    if deltas:
+        lines.append("Observed: " + "; ".join(deltas[-4:]))
+    ok_blocks = [b for b in evidence_blocks if isinstance(b, dict) and b.get("ok")]
+    if ok_blocks and not deltas:
+        lines.append(f"Evidence: {len(ok_blocks)} successful tool result(s) recorded.")
+    return "\n".join(lines)

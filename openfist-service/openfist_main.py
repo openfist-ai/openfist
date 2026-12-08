@@ -126,7 +126,7 @@ import verdict_logprob  # 11fj.3 (P6): one verdict call that reads P(PASS) from 
 import prompt_reuse  # 11fj.2 (G1): how much of each task step's prompt is the previous step's, measured
 import everyday  # 11fc: H1-H6 -- the PC's own administration, packages, containers, media and office files: plannable, asked about, said in words
 import activity  # 11cs: "where did my day go" -- the owner's desktop sampled by the scheduler, kept here, reported with no model
-from run_render import compose_evidence_backed_response, attach_trace_alignment_metadata  # 11cr: the reply's last mile
+from run_render import compose_evidence_backed_response, attach_trace_alignment_metadata, render_desktop_summary  # 11cr: the reply's last mile
 import mcp_trust as _mcpt
 from memory_manager import (  # noqa: F401
     ensure_longterm_tables as _mm_ensure_longterm_tables,
@@ -1085,7 +1085,9 @@ def goal_requests_negative_desktop_state(goal: str) -> bool:
 
 def infer_required_outputs(goal: str, goal_type: str) -> List[str]:
     safe_type = infer_goal_type(goal_type)
-    if safe_type == "artifact_generation":
+    if safe_type == "artifact_generation" and deliverable.asks_for_file(goal):
+        # 10at row A: the file contract only when HIS request asks for a file -- never because the road classifier saw
+        # "write" or "report" somewhere in a pasted note or a code-fix instruction (task 28, runs 566 and 569).
         lowered_goal = str(goal or "").strip().lower()
         if any(token in lowered_goal for token in {"on my computer", "on my pc", "local file", "host file", "local artifact"}):
             return ["Create requested host-local artifact and provide resulting host path"]
@@ -1125,7 +1127,7 @@ def infer_success_test(goal: str, goal_type: str, required_outputs: List[str]) -
         if goal_requests_negative_desktop_state(goal):
             return "Requested application/process confirmed not running/open"
         return "Desktop action executed and confirmed"
-    if safe_type == "artifact_generation":
+    if safe_type == "artifact_generation" and deliverable.asks_for_file(goal):
         return "Artifact created under /workspace and path provided"
     return f"Goal satisfied: {str(goal or '').strip()}"
 
@@ -2350,6 +2352,9 @@ from conversation_context import (  # noqa: F401
     _SMALL_TALK_MAX_WORDS,
     detect_conversational_goal,
     response_echoes_goal,
+    ECHO_LONG_WORDS,
+    pasted_material,
+    material_question,
     RECENT_TURNS_LIMIT,
     RECENT_TURN_MAX_CHARS,
     _RESULT_TRAILER_RE,
@@ -2482,40 +2487,10 @@ def trace_has_substantive_tool_success(trace: Sequence[Dict[str, Any]], tools: I
     )
 
 
-_PSEUDO_TOOL_SYNONYMS = {
-    "screenshot_tool": "screenshot", "take_screenshot": "screenshot", "capture_screen": "screenshot",
-    "screen_shot": "screenshot", "screencapture": "screen_capture", "browser_screenshot_tool": "browser_screenshot",
-    "open_browser": "browser_open", "open_url": "browser_open", "navigate": "browser_navigate",
-    "type_text": "keyboard_type", "click": "mouse_click", "launch_app": "app_launch", "open_app": "app_launch",
-}
-
-
-def resolve_pseudo_tool(tool_name: str, tool_args: Any, host_tools_set: set) -> Optional[Tuple[str, Dict[str, Any]]]:
-    """'browser' + args.action 'click' -> ('browser_click', args without action). None when the
-    name is real or nothing matches."""
-    name = str(tool_name or "").strip().lower()
-    if not name or name in host_tools_set:
-        return None
-    # The fallback planner wrote screenshot_tool / take_screenshot on 2026-09-07 and each cost a
-    # step of "does not exist". A name that is one real tool with decoration is that tool.
-    for synonym, real in _PSEUDO_TOOL_SYNONYMS.items():
-        if name == synonym and real in host_tools_set:
-            return real, (dict(tool_args) if isinstance(tool_args, dict) else {})
-    if not isinstance(tool_args, dict):
-        return None
-    action = str(tool_args.get("action") or tool_args.get("operation") or tool_args.get("command") or "").strip().lower()
-    if not action:
-        return None
-    for candidate in (f"{name}_{action}", action if action.startswith(name + "_") else ""):
-        if candidate and candidate in host_tools_set:
-            args = {k: v for k, v in tool_args.items() if k not in {"action", "operation", "command"}}
-            if candidate == "browser_navigate" and "url" not in args:
-                for key in ("target", "link", "href", "address", "page", "website"):
-                    if args.get(key):
-                        args["url"] = args.pop(key)
-                        break
-            return candidate, args
-    return None
+from tool_dispatch import (  # noqa: F401  -- 10at row E: the tool-name table lives in its seam
+    _PSEUDO_TOOL_SYNONYMS, _INVENTED_TOOLS, INVENTED_SEARCH_TOOLS, invented_search_query, invented_writing_tool,
+    resolve_pseudo_tool,
+)
 
 
 # 2026-09-10 (§11ae): a shell command that queries the HOST OS -- "how much disk space is on my
@@ -9225,8 +9200,15 @@ def record_llm_transcript(model: str, call_profile: str, messages: Any, payload:
                  serialized, completion[:LLM_TRANSCRIPT_MAX_CHARS]),
             )
             conn.commit()
+        global _LLM_TRANSCRIPT_PRUNED_AT
+        if time.time() - _LLM_TRANSCRIPT_PRUNED_AT > 6 * 3600:   # 10at row G: capture is on, so it has a size limit
+            _LLM_TRANSCRIPT_PRUNED_AT = time.time()
+            distill.prune_transcripts(get_memory_db_path())
     except Exception:  # pylint: disable=broad-except
         pass
+
+
+_LLM_TRANSCRIPT_PRUNED_AT = 0.0
 
 
 def summarize_llm_usage(run_id: Optional[str] = None, recent_runs: int = 0) -> Dict[str, Any]:
@@ -11559,9 +11541,13 @@ def check_required_artifacts(goal: str, screenshots: Sequence[Dict[str, Any]],
     #   (a) a criterion claims one was created;
     #   (b) the GOAL is recognisably a request to make something.
     # (b) is one regex for all modalities rather than one per modality.
+    #
+    # 10at row A (2026-12-08): leg (b) reads HIS request's opening (deliverable.asks_for_file), not a creation word
+    # anywhere in the goal: a pasted note that mentions "write the report" (run 566) and a code-fix instruction
+    # (run 569) are not requests for a file, and were blocked as if they were.
     promises = criteria_promising_an_artifact(criteria_mapping)
     goal_text = str(goal or "")
-    asks_for_a_thing = bool(_CREATION_GOAL_RE.search(goal_text)) and not _EXPLAIN_GOAL_RE.search(goal_text)
+    asks_for_a_thing = deliverable.asks_for_file(goal_text) and not _EXPLAIN_GOAL_RE.search(goal_text)
     if _RETRY_GOAL_RE.search(goal_text) and _CREATION_NOUN_RE.search(goal_text):
         # "retry the last song generation" is still a request for a song.
         asks_for_a_thing = True
@@ -11685,35 +11671,6 @@ def extract_screenshot_b64(run_result: Any) -> str:
 
 
 STEP_DECISION_ACTIONS = {"run_tool", "run_command", "run_tools_parallel", "respond", "analyze"}
-
-
-def render_desktop_summary(goal: str, trace: List[Dict[str, Any]], evidence_blocks: List[Dict[str, Any]]) -> str:
-    """Plain, evidence-only final response for desktop goals: what ran, what changed, nothing invented."""
-    actions: List[str] = []
-    deltas: List[str] = []
-    for item in trace:
-        if not isinstance(item, dict):
-            continue
-        act = str(item.get("action") or "")
-        if act in {"run_tool", "operator", "host_fast_path"}:
-            tool = str(item.get("tool") or item.get("operator") or item.get("workflow") or "").strip()
-            result = item.get("tool_result") if isinstance(item.get("tool_result"), dict) else {}
-            ok = bool(result.get("ok", True)) if result else True
-            if tool and tool not in {"observe_state", "ui_tree", "screenshot", "ui_wait_change"}:
-                actions.append(f"{tool} ({'ok' if ok else 'failed'})")
-        elif act == "state_delta":
-            d = str(item.get("detail") or "").strip()
-            if d and d != "no observable change":
-                deltas.append(d)
-    lines = [f"Done: {goal.strip()}"]
-    if actions:
-        lines.append("Actions: " + " → ".join(actions[:12]))
-    if deltas:
-        lines.append("Observed: " + "; ".join(deltas[-4:]))
-    ok_blocks = [b for b in evidence_blocks if isinstance(b, dict) and b.get("ok")]
-    if ok_blocks and not deltas:
-        lines.append(f"Evidence: {len(ok_blocks)} successful tool result(s) recorded.")
-    return "\n".join(lines)
 
 
 def is_valid_step_decision(decision: Any, host_tools_set: set) -> bool:
@@ -19751,6 +19708,15 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             )
             return build_response()
 
+        # --- 10at row C: a long pasted note is material, not orders (runs 566/567) ---
+        if not resume_source_state and pasted_material(goal):
+            final_response = material_question(goal)
+            trace.append({"step": 1, "action": "respond", "response": final_response, "reason": "pasted_material"})
+            append_memory("agent_final_response", final_response)
+            emit_agent_event(run_id=run_id, event_type="run_complete", text="A pasted note with no request: asked what to do with it.",
+                             metadata={"chars": len(goal)})
+            return build_response()
+
         # --- Teach/Remember fast-path: handle teaching processes and storing knowledge ---
         if not resume_source_state:
             _teach_intent = _mm_detect_teach_intent(goal)
@@ -22635,6 +22601,29 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                         tool_name, tool_args = _resolved
                     # Reject hallucinated tool names early — before we waste a
                     # round-trip to the runner that will 403-reject it anyway.
+                    _query = invented_search_query(tool_name, tool_args) if tool_name.lower() not in host_tools_set else ""
+                    if _query:
+                        # 10at row E: "web_search" is not a tool, but searching is a job OpenFist has a lane for. Run
+                        # the same web fan-out the web_research escalation uses and hand the planner what was read.
+                        _found_text = ""
+                        try:
+                            _search_wf = compile_host_fast_path_workflow(
+                                _research_goal_text(_query), host_tools_set=set(host_tools), capability_preflight={"blocked": False})
+                            if isinstance(_search_wf, dict) and _search_wf.get("workflow") == "research.web":
+                                _sr = await execute_host_fast_path_workflow(_search_wf, tool_timeout_seconds=tool_timeout_seconds,
+                                                                            llm_model=synthesis_model)
+                                _found_text = str((_sr.get("context") or {}).get("research_answer") or "").strip()
+                        except Exception as exc:  # pylint: disable=broad-except
+                            LOGGER.info("invented web_search fan-out failed: %s", exc)
+                        trace.append({"step": step, "action": "tool_name_coerced", "from": tool_name, "to": "research.web",
+                                      "query": _query, "ok": bool(_found_text)})
+                        scratchpad.append(
+                            (f"'{tool_name}' is not a tool, so OpenFist searched the web for \"{_query}\". What was read:\n\n"
+                             f"{_found_text[:4000]}\n\nUse it now; do not search again for the same thing.") if _found_text else
+                            (f"'{tool_name}' is not a tool, and the web search for \"{_query}\" found nothing usable. "
+                             "Say so plainly rather than guessing."))
+                        attempted_actions.discard(current_action_hash)
+                        continue
                     if tool_name.lower() not in host_tools_set:
                         _closest = ""
                         _tn_lower = tool_name.lower()
@@ -22647,6 +22636,9 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                             f"Available tools: {host_tools_text}. "
                             + (f"Did you mean '{_closest}'?" if _closest else "Pick one from the list above.")
                         )
+                        if invented_writing_tool(tool_name):   # 10at row E: writing the text is the model's own job
+                            warning_text = (f"'{tool_name}' is not a tool: writing, outlining, formatting and analysing "
+                                            "text is your own job. Write it yourself and give it in a respond action.")
                         trace.append({"step": step, "action": "invalid_tool_name", "tool": tool_name, "warning": warning_text})
                         scratchpad.append(warning_text)
                         # never executed, so it must not count as "already tried" — the model needs the tool-list

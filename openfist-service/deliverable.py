@@ -140,6 +140,50 @@ def kind(goal: Any) -> Optional[str]:
     return TEXT
 
 
+# ------------------------------------------------------------------------------------------------ did he ask for a file?
+# 10at row A (task 28, runs 566 and 569, 2026-12-06): "Create requested artifact under /workspace" was demanded of a
+# pasted note and of a code-fix instruction, because a creation word ("write", "report", "file") appeared ANYWHERE in
+# the goal, or the road classifier said artifact_generation. A file is owed only when HIS request asks for one: its
+# opening verb makes a thing (a song, a picture, a spreadsheet, a file), or it names where to put the result.
+_FILE_VERB = (r"generate|create|make|write(?:\s+(?:up|out))?|compose|draw|paint|sketch|render|produce|build|design|"
+              r"export|save|record|synthesi[sz]e|put\s+together|whip\s+up|prepare|give")
+_FILE_NOUN = (r"songs?|music|melod(?:y|ies)|tunes?|jingles?|soundtracks?|beats?|instrumentals?|tracks?|midi|audio|"
+              r"images?|pictures?|photos?|artworks?|illustrations?|logos?|icons?|banners?|posters?|drawings?|paintings?|"
+              r"sketch(?:es)?|graphics?|wallpapers?|videos?|animations?|clips?|gifs?|svgs?|pngs?|"
+              r"files?|documents?|docs?|reports?|spreadsheets?|workbooks?|csvs?|charts?|graphs?|diagrams?|pdfs?|"
+              r"slides?|slide\s*decks?|decks?|presentations?|archives?|zips?")
+_FILE_ASK_RE = re.compile(
+    r"^(?:" + _FILE_VERB + r")\b(?:\s+(?:me|us|him|her|them)\b)?[^.?!:;\n]{0,50}?\b(?:" + _FILE_NOUN + r")\b", re.I)
+_WANT_RE = re.compile(r"^(?:i\s+(?:need|want|would\s+like|'d\s+like)|get\s+me|i'?m\s+after)\s+(?:a|an|the|some|my|\d+)\s+"
+                      r"(?:[\w\-]+\s+){0,3}?(?:" + _FILE_NOUN + r")\b", re.I)
+_CORRECTION_LEAD_RE = re.compile(r"^(?:no|nope|actually|sorry|i\s+meant?)\b[,.!]?\s+(?:i\s+meant?\b[,:]?\s+)?", re.I)
+_PLACE_RE = re.compile(
+    r"\b(?:save|store|export)\s+(?:it|that|this|them)\b|"
+    r"\b(?:to|into|as)\s+(?:a\s+|the\s+|my\s+)?(?:new\s+)?(?:text\s+|word\s+|markdown\s+)?(?:file|document)\b|"
+    r"\b(?:as|called|named)\s+[\"']?[\w\-. ]{0,60}\.(?:txt|md|docx?|rtf|odt|pdf|html?|csv|json|png|jpe?g|svg|mp3|wav|mid)\b|"
+    r"/workspace\b", re.I)
+
+
+def asks_for_file(goal: Any) -> bool:
+    """True when the owner's request asks for a file back. Read from his request's opening, never from a word that
+    happens to appear further on: what he pasted after a colon, a second sentence, or a long note is material."""
+    text = re.sub(r"\s+", " ", str(goal or "")).strip()
+    if not text:
+        return False
+    found = kind(text)
+    if found == FILE:
+        return True
+    if found in (TEXT, POST, ACT):
+        return False                                  # a text is the reply; a post or an act is not a file
+    text = _CORRECTION_LEAD_RE.sub("", text, count=1)    # "no, I mean generate a picture of ..."
+    lead = _LEAD_RE.match(text)
+    rest = text[lead.end():] if lead else text
+    first = re.split(r"(?<=[.!?])\s+|:\s+|\n", rest, maxsplit=1)[0][:200]     # his first sentence, before any paste
+    if _FILE_ASK_RE.match(first) or _WANT_RE.match(first):
+        return True
+    return bool(_PLACE_RE.search(first)) and bool(_VERB_RE.match(first) or _FILE_ASK_RE.match(first))
+
+
 # ------------------------------------------------------------------------------------------------ the net
 # What a TEXT request may still do: read. Everything else changes something on the PC or outside it.
 TEXT_RUN_TOOLS = frozenset({

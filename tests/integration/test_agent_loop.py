@@ -240,6 +240,20 @@ class HallucinationTests(AgentLoopHarness):
         self.assertTrue("did not" in final.lower() or "verifier" in final.lower() or "not" in final.lower(), final)
 
 
+class PastedNoteTests(AgentLoopHarness):
+    """10at row C (runs 566/567): a long note with no request of its own is material -- ask, act on nothing."""
+
+    def test_a_pasted_note_is_answered_with_a_question_and_nothing_runs(self):
+        note = ("The plan is in the repo folder:\n\n" + "\n".join(
+            f"• Section {i}: the status table, the owner's words and the defaults taken for this piece of work." for i in range(12))
+            + "\n\n• To confirm the fix, send the announcement sentence again.")
+        result = self.run_goal(note)
+        self.assertEqual(self.world.tools_used(), [], "a note is not orders: nothing may run")
+        final = str(result.get("final_response") or "")
+        self.assertIn("not acted on it", final)
+        self.assertTrue(any(isinstance(t, dict) and t.get("reason") == "pasted_material" for t in result.get("trace", [])))
+
+
 class RobustnessTests(AgentLoopHarness):
     policy = staticmethod(garbage_then_good_policy)
 

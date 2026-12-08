@@ -76,6 +76,30 @@ def verified_runs(db: Any) -> Dict[str, str]:
     return out
 
 
+def keep_days() -> int:
+    """How long a transcript from a run nobody verified is kept (10at row G, 11fr.1): capture is on by default now."""
+    try:
+        return max(1, int(os.getenv("OPENFIST_LLM_TRANSCRIPT_KEEP_DAYS", "30") or 30))
+    except ValueError:
+        return 30
+
+
+def prune_transcripts(db: Any, days: int = 0) -> int:
+    """Drop transcripts older than `days` (default keep_days()) unless their run is verified -- the verified pairs are
+    the training material and are kept. Returns rows removed."""
+    days = days or keep_days()
+    runs = list(verified_runs(db))
+    with _conn(db) as c:
+        if not _has(c, "llm_transcripts"):
+            return 0
+        cutoff = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - days * 86400))
+        keep = ",".join("?" for _ in runs)
+        q = "DELETE FROM llm_transcripts WHERE created_at < ?" + (f" AND (run_id IS NULL OR run_id NOT IN ({keep}))" if runs else "")
+        cur = c.execute(q, [cutoff] + runs)
+        c.commit()
+        return int(cur.rowcount or 0)
+
+
 def pairs(db: Any, specialist: str = "") -> List[Dict[str, Any]]:
     runs = verified_runs(db)
     with _conn(db) as c:

@@ -97,10 +97,15 @@ def _echo_words(t: str) -> List[str]:
     return re.sub(r"[^a-z0-9 ]+", " ", str(t or "").lower()).split()
 
 
-def response_echoes_goal(response: str, goal: str) -> bool:
-    """11br: "So that's how it goes." -> the model answered "So that's how it goes." and the verifier
-    scored it 1/1. Repeating the request is not answering it, whatever the criteria say."""
-    r, g = _echo_words(response), _echo_words(goal)
+# 10at row B (run 567, 2026-12-06): "Done: <his whole pasted note>" + "Actions: ..." got past the echo gate, because the
+# run's own report lines made the reply longer than the request. A status word in front and the run's report lines
+# after are not an answer either.
+ECHO_LONG_WORDS = 12           # a request this long is never restated as a report (render_desktop_summary keeps to it)
+_STATUS_LEAD_RE = re.compile(r"^\s*(?:done|completed?|finished|sure|ok(?:ay)?|got it|all set|not done)\s*[:.!,\-\u2014]\s*", re.I)
+_REPORT_LINE_RE = re.compile(r"^\s*(?:(?:actions?|observed|evidence|results?|steps?)\s*:|verifier note\b|>\s*\*\*blocked)", re.I)
+
+
+def _echo_test(r: List[str], g: List[str]) -> bool:
     if not r or not g:
         return False
     if r == g:
@@ -108,6 +113,62 @@ def response_echoes_goal(response: str, goal: str) -> bool:
     # The goal plus at most two words of padding ("Sure! So that's how it goes.") is still an echo.
     return len(r) <= len(g) + 2 and " ".join(g) in " ".join(r)
 
+
+def response_echoes_goal(response: str, goal: str) -> bool:
+    """11br: "So that's how it goes." -> the model answered "So that's how it goes." and the verifier
+    scored it 1/1. Repeating the request is not answering it, whatever the criteria say."""
+    g = _echo_words(goal)
+    if _echo_test(_echo_words(response), g):
+        return True
+    if len(g) < ECHO_LONG_WORDS:
+        return False           # "Done: open notepad" + "Actions: app_launch (ok)" is the desktop report, not an echo
+    body = "\n".join(ln for ln in str(response or "").splitlines() if not _REPORT_LINE_RE.match(ln))
+    return _echo_test(_echo_words(_STATUS_LEAD_RE.sub("", body, count=1)), g)
+
+
+
+# 10at row C (runs 566 and 567, 2026-12-06): the owner pasted his notes (1,772 characters, "The plan is in D:\openfist:
+# ...") and OpenFist executed them: 57 steps, a file named "D:\openfist:", and "Done: <the note>". A long paste that
+# carries no request of its own is material: ask what to do with it, and act on nothing.
+MATERIAL_MIN_CHARS = 600
+_IMPERATIVES = (
+    r"open|close|find|search|look|show|tell|give|get|make|create|write|draft|summari[sz]e|read|check|fix|run|start|stop|"
+    r"restart|install|uninstall|update|upgrade|delete|remove|move|rename|copy|save|send|post|play|pause|set|turn|add|"
+    r"put|explain|translate|compare|list|review|analy[sz]e|use|using|work|resume|continue|implement|build|do|go|remind|"
+    r"schedule|watch|take|download|upload|print|type|paste|keep|remember|note|plan|research|rewrite|edit|change|"
+    r"convert|clean|tidy|organi[sz]e|sort|merge|split|reply|respond|answer|draw|generate|compose|leverag(?:e|ing)|"
+    r"try|retry|book|buy|order|call|email|text|message|ask|proofread|polish|format|extract|pull|push|commit|deploy|"
+    r"test|debug|verify|confirm|cancel|enable|disable|connect|disconnect|launch|kill|load|unload|help|brief|"
+    r"translate|rate|grade|score|critique|improve|shorten|expand|outline|transcribe")
+_ASK_START_RE = re.compile(
+    r"^[\s\"'(\[]*(?:(?:please|pls|kindly|hey|hi|ok(?:ay)?|so|now|then|also|openfist)\b[,:!.]?\s*)*"
+    r"(?:(?:can|could|would|will|should|may)\s+(?:you|we|i)\b|i(?:'d|\s+would)?\s+(?:like|want|need)\b|let'?s\b|"
+    r"(?:what|who|whom|whose|when|where|why|how|which|is|are|am|was|were|do|does|did|have|has)\b|"
+    r"(?:" + _IMPERATIVES + r")\b)", re.I)
+
+
+def pasted_material(goal: str) -> bool:
+    """True for a long paste with no request of its own: neither its opening sentence nor a short last line asks
+    for anything. "summarize this: <note>" and "<note>\n\nsummarize it" are requests; "The plan is in ...: <note>"
+    is not."""
+    text = str(goal or "").strip()
+    if len(text) < MATERIAL_MIN_CHARS:
+        return False
+    first = re.split(r"(?<=[.!?])\s+|:\s|\n", text, maxsplit=1)[0]
+    if _ASK_START_RE.match(first):
+        return False
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    last = lines[-1] if lines else ""
+    if len(lines) > 1 and len(last) <= 200 and _ASK_START_RE.match(last):
+        return False
+    return True
+
+
+def material_question(goal: str) -> str:
+    n = len(str(goal or "").strip())
+    return (f"That reads like a note you pasted ({n:,} characters) rather than a request, so I have not acted on it. "
+            "Tell me what to do with it and paste it after a colon, for example \u201csummarize this: \u2026\u201d, "
+            "\u201csave this as a note: \u2026\u201d or \u201cwork on this: \u2026\u201d.")
 
 
 RECENT_TURNS_LIMIT = 6
