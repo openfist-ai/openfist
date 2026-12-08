@@ -122,7 +122,10 @@ def test_the_chat_renders_the_checked_answer():
 
 def test_the_hook_steps_aside_without_a_browser_or_for_what_the_documents_lane_never_claimed():
     assert FF.compile_lookup(Q1, [], {"run_script"}, clean, is_document_question=lambda g: True) is None
-    assert FF.compile_lookup(Q1, [], TOOLS, clean, is_document_question=lambda g: False) is None   # not a doc-lane question
+    # 11fu a (runs 575, 576): a price question is this road's whether or not the documents lane would claim it; any
+    # other today question the documents lane never claimed is left to the generic search
+    assert FF.compile_lookup(Q1, [], TOOLS, clean, is_document_question=lambda g: False)["workflow"] == "research.web"
+    assert FF.compile_lookup("who won the Seahawks game?", [], TOOLS, clean, is_document_question=lambda g: False) is None
     assert FF.compile_lookup("what did I claim at Contoso?", [], TOOLS, clean, is_document_question=lambda g: True) is None
 
 

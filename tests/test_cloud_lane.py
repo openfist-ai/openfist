@@ -334,7 +334,7 @@ def test_the_lane_is_wired_at_the_chokepoint_and_never_a_planners():
     run = MAIN[MAIN.index("goal, _cloud_want = cloud_lane.split_request(goal)"):MAIN.index("goal, _cloud_want = cloud_lane.split_request(goal)") + 1200]
     assert 'if str(getattr(payload, "conversation_id", "") or "") == "channel":' in run and "cloud_lane.NOT_FROM_PHONE" in run      # not from the phone
     assert "cloud_lane.resolve_provider(str(get_memory_db_path()), _cloud_want)" in run
-    assert "set_observability_context_fields(cloud=_cloud or None, machine=_machine or None)" in MAIN   # 11da rides along
+    assert "set_observability_context_fields(cloud=_cloud or None, machine=_machine or None" in MAIN   # 11da rides along
     # the brief carries it; the ledger counts it
     assert "cloud_lane.brief_line(db_path)" in BRIEF and 'str(b.get("cloud") or "")' in BRIEF
     assert '"secret_store", "secret_forget", "cloud_complete"' in io.open(REPO / "openfist-service" / "ledger.py", encoding="utf-8").read()

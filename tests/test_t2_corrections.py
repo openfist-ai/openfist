@@ -80,7 +80,7 @@ def test_the_words_and_the_answer(tmp_path):
 
 
 def test_wired_in_the_service():
-    assert "corrections.observe(get_memory_db_path(), run_id, goal, normalized_status, trace, final_response)" in MAIN
+    assert "corrections.observe(get_memory_db_path(), run_id, goal, normalized_status, trace, env_settings.scrub_env_display(final_response))" in MAIN   # 11fu d
     assert "corrections.compile_corrections(_og, host_tools_set)" in MAIN and '"__corrections__": corrections.run_step' in MAIN
     assert "corrections.configure(lambda g: (compile_host_fast_path_workflow(g," in MAIN
 

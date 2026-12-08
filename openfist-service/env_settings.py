@@ -122,3 +122,98 @@ def write_env_changes(changes: Dict[str, str]) -> Dict[str, Any]:
         key.startswith(prefix) or key == prefix for key in applied for prefix in ENV_RECREATE_KEYS
     )
     return {"applied": applied, "needs_recreate": needs_recreate}
+
+
+# ---------------------------------------------------------------------------
+# 11fu d (PLAN 10aw, runs 570-574): "print out the full openfist /app/.env"
+#
+# Asked for his .env, OpenFist shows the WHOLE file, every value exactly as written (the owner, 2026-12-08: "if I ask
+# for the .env file, I need the full file, not masked pwds, keys, and tokens... show the whole thing"). Runs 570-574
+# looked for /app/.env on Windows (/app is the service's view of the install folder), searched for a file NAMED
+# "print out env openfist", and wandered for 30 steps. The file is right here: the service reads its own mount.
+#
+# It is read and shown without a model pass, so the values never enter a prompt. What would carry them on -- the run
+# record, memory, the training transcripts, the chat history the next turn's prompt is built from -- goes through
+# scrub_env_display(), which keeps the answer's words and drops the file's lines. The chat itself keeps the file (he
+# can scroll back to it). Over the phone channel it is not sent: the keys would pass through a chat service's servers
+# (item 3: credentials are never sent); the reply says where to ask instead.
+# ---------------------------------------------------------------------------
+
+_ENV_NAME_RE = re.compile(r"(?<![\w.])\.env(?![\w.])|\b(?:dot\s*env|env\s+file)\b", re.IGNORECASE)
+_ENV_WRITE_RE = re.compile(
+    r"\b(?:add|set|change|edit|update|remove|delete|append|write|modify|replace|backfill|fix|rename|copy|move|create|"
+    r"generate|make|put|insert|uncomment|merge|restore|reset|sync|upload|send\s+it\s+to|email|post)\b", re.IGNORECASE)
+_ENV_PATH_RE = re.compile(r"[A-Za-z]:[\\/][^\s>\"']*|(?<![\w:])/(?:[\w.-]+/)+[\w.-]*")
+_ENV_OTHER_PLACE_RE = re.compile(
+    r"\b(?:in|from|of|for)\s+(?:my|the)\s+([\w-]+)\s+(?:project|repo|repository|folder|directory|app|site|server)\b",
+    re.IGNORECASE)
+SHOWN_ENV_INFO = "dotenv"
+# a cut-off copy (a preview, a truncated turn) has no closing fence: everything after the opening one goes
+_SHOWN_BLOCK_RE = re.compile(r"(`{3,})" + SHOWN_ENV_INFO + r"(?:\\r|\r)?(?:\\n|\n).*?(?:(?:\\r|\r)?(?:\\n|\n)\1(?!`)|\Z)", re.DOTALL)
+SCRUBBED_ENV_TEXT = "(the .env file's lines were shown in the chat; they are not kept anywhere else)"
+ENV_SHOW_MAX_BYTES = 512 * 1024
+
+
+def asks_for_env_file(goal: str) -> bool:
+    """OpenFist's own .env named, to be seen (not changed): "print out the full openfist /app/.env", "what's in my .env",
+    "find the .env file from openfist", a pasted `dir /s .env` of the install folder. A path or a project that is not
+    OpenFist's is someone else's .env, and is left to the file search."""
+    text = str(goal or "")
+    if not _ENV_NAME_RE.search(text) or _ENV_WRITE_RE.search(text):
+        return False
+    for path in _ENV_PATH_RE.findall(text):
+        low = "/".join(path.lower().split("\\"))
+        if "openfist" not in low and not low.startswith("/app/"):
+            return False
+    other = [m.group(1) for m in _ENV_OTHER_PLACE_RE.finditer(text) if m.group(1).lower() not in {"openfist", "own", "this"}]
+    return not other
+
+
+def _fence(content: str) -> str:
+    longest = max((len(m.group(0)) for m in re.finditer(r"`{3,}", content)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def show_env_answer(path: Any = None, via_channel: bool = False) -> str:
+    """The answer: the whole file, as written, in one block. Read at answer time, never stored in the workflow."""
+    if via_channel:
+        return ("Your .env holds your keys and passwords, so I don't send it over the phone channel: it would pass through "
+                "the chat service's servers. Ask for it in the OpenFist app and I'll show the whole file there, as written.")
+    target = Path(path) if path else ENV_FILE_PATH
+    try:
+        raw = target.read_bytes()
+    except FileNotFoundError:
+        return (f"OpenFist's settings file isn't where the service reads it (`{target}`), so on this install the settings "
+                "come from the environment only. The installer writes it next to `docker-compose.yml`.")
+    except OSError as exc:
+        return f"I couldn't read OpenFist's settings file (`{target}`): {exc.strerror or exc}."
+    cut = len(raw) > ENV_SHOW_MAX_BYTES
+    # every value as written; only the line endings are the chat's (a Windows file's CR would print as a stray mark)
+    content = re.sub(r"\r\n?", "\n", raw[:ENV_SHOW_MAX_BYTES].decode("utf-8", errors="replace")).rstrip("\n")
+    lines = content.count("\n") + 1 if content else 0
+    fence = _fence(content)
+    where = "OpenFist's install folder" + (f" (`{target}` inside the service)" if str(target).startswith("/app/") else f" (`{target}`)")
+    return (f"**Your OpenFist settings file** -- the `.env` in {where}, {lines} lines, exactly as written:\n\n"
+            f"{fence}{SHOWN_ENV_INFO}\n{content}\n{fence}"
+            + (f"\n\nThe file is larger than {ENV_SHOW_MAX_BYTES // 1024} KB; this is its first part." if cut else ""))
+
+
+def compile_show_env(goal: str, via_channel: bool = False) -> Any:
+    """The road: one deterministic step, no model. The file's text is not in the workflow (the run record keeps the
+    workflow); the renderer reads it when it writes the answer."""
+    if not asks_for_env_file(goal):
+        return None
+    return {"workflow": "settings.show_env", "evidence": "captured", "terminal": True,
+            "inputs": {"path": str(ENV_FILE_PATH), "via_channel": bool(via_channel)},
+            "steps": [{"tool": "__set_context__", "args": {"env_file": "shown"}}]}
+
+
+def scrub_env_display(text: Any) -> Any:
+    """The shown file's lines taken out of anything that would carry them past the chat: a prompt, a memory, a run
+    record, a training transcript. Works on the answer as written and on its JSON form. Non-text passes through."""
+    if not isinstance(text, str) or SHOWN_ENV_INFO not in text:
+        return text
+    def _one(m: "re.Match[str]") -> str:
+        nl = "\n" if "\n" in m.group(0) else "\\n"        # the JSON form stays valid JSON
+        return f"{m.group(1)}{SHOWN_ENV_INFO}{nl}{SCRUBBED_ENV_TEXT}{nl}{m.group(1)}"
+    return _SHOWN_BLOCK_RE.sub(_one, text)

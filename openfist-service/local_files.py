@@ -79,7 +79,14 @@ _STOP_WORDS = {
     "attach", "share", "under", "inside", "at", "onto", "into", "then", "also", "one", "resume", "resumes",
     "downloads", "desktop", "pictures", "videos", "music", "photos", "internet", "not", "no", "these",
     "links", "are", "link", "web", "s", "t", "real", "isn", "doesn", "exist", "exists", "there", "but",
+    # 11fu a (runs 572-574): what to DO with the file is not its name -- "find and print out the .env file" searched
+    # for a file named "print out env"
+    "print", "out", "printout", "display", "contents", "content", "full", "whole", "entire", "dump", "view", "cat",
+    "see", "read",
 }
+# 11fu a: a dot-file is named by its dot (".env", ".gitignore"); the word regex below drops the dot, and "env" alone
+# is a different search
+_DOT_FILE_REGEX = re.compile(r"(?<![\w.\\/])(\.[A-Za-z0-9][\w-]*(?:\.[\w-]+)*)")
 _PLACEHOLDER_PATH_REGEX = re.compile(
     r"(?:<[^>]{2,40}>|\byour[_ ]?user\s*name\b|\bor\s+similar\s+path\b|\\username\\|/username/|\(or\s+similar\))",
     re.IGNORECASE,
@@ -165,6 +172,9 @@ def parse_file_search_request(goal: str) -> Dict[str, Any]:
     # A resume/CV goal keeps "resume" as a name word only when nothing else names the file.
     if not words and re.search(r"\b(?:resume|résumé|cv)\b", text, re.IGNORECASE):
         words = ["resume"]
+    dots = [d for d in _DOT_FILE_REGEX.findall(core) if d[1:].lower() not in _EXTENSION_WORDS]
+    if dots:
+        words = list(dict.fromkeys(dots))
     query = " ".join(dict.fromkeys(words))
     return {
         "query": query,

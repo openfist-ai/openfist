@@ -424,10 +424,12 @@ def test_bings_tracking_redirect_is_decoded_or_every_result_looks_like_bing():
 
 # ---------------------------------------------------------------- a search box is not a chat box
 def _load_query_cleaner():
-    import ast as _ast, re as _re
+    import ast as _ast, re as _re, sys
     src = (REPO / "openfist-service" / "openfist_main.py").read_text(encoding="utf-8")
     tree = _ast.parse(src)
-    ns = {"re": _re}
+    sys.path.insert(0, str(REPO / "openfist-service"))
+    import query_frame   # 11fu a: the frame is stripped before the filler words
+    ns = {"re": _re, "query_frame": query_frame}
     for node in _ast.walk(tree):
         if isinstance(node, _ast.Assign) and any(
                 isinstance(t, _ast.Name) and t.id.startswith("_SEARCH_") for t in node.targets):

@@ -47,6 +47,7 @@ MOD = T.MOD
 DRIVEN = {
     # workflow                         goal that compiles to it              extra tools needed
     "math.evaluate":                  ("what is 17 * 23?",                                   set()),
+    "settings.show_env":              ("print out the full openfist /app/.env",               set()),   # 11fu d
     "compose.text":                   ("write a short bio for my github profile",            set()),   # 11fo
     "llm.knowledge_synthesis":        ("what is the difference between TCP and UDP?",       set()),
     "research.web":                   ("In Windows, how do I force a window out of always-on-top?", set()),
@@ -218,6 +219,34 @@ class MathTests(FastPathHarness):
         self.assertIn("math.evaluate", _workflow_names(result), [t.get("action") for t in result["trace"]])
         self.assertIn("391", str(result.get("final_response") or ""))
         self.assertEqual(sum(self.llm_calls().values()), 0, self.llm_calls())
+
+
+class ShowEnvTests(FastPathHarness):
+    """11fu d (runs 570-574): asked for OpenFist's .env, the whole file is shown exactly as written, by the service, with
+    no model call and no host tool -- and the file's lines are not kept in the run record."""
+
+    def test_the_whole_env_is_shown_as_written_and_kept_out_of_the_run_record(self):
+        import tempfile
+        folder = Path(tempfile.mkdtemp())
+        env = folder / ".env"
+        env.write_bytes(b"# keys\r\nOPENFIST_FAKE_API_KEY=sk-not-a-real-key-1234\r\nOPENFIST_FAKE_PASSWORD='p a s s'\r\n")   # a Windows file
+        old = MOD.env_settings.ENV_FILE_PATH
+        MOD.env_settings.ENV_FILE_PATH = env
+        try:
+            result = self.run_goal(DRIVEN["settings.show_env"][0])
+        finally:
+            MOD.env_settings.ENV_FILE_PATH = old
+        self.assertIn("settings.show_env", _workflow_names(result), [t.get("action") for t in result["trace"]])
+        answer = str(result.get("final_response") or "")
+        self.assertIn("OPENFIST_FAKE_API_KEY=sk-not-a-real-key-1234\nOPENFIST_FAKE_PASSWORD='p a s s'", answer)   # as written, unmasked
+        self.assertEqual(sum(self.llm_calls().values()), 0, self.llm_calls())
+        self.assertEqual(self.world.tools_used(), [])
+        import sqlite3
+        with sqlite3.connect(str(MOD.get_memory_db_path())) as conn:
+            stored = " ".join(str(r[0]) for r in conn.execute("SELECT entry FROM agent_run_history"))
+            stored += " ".join(str(r[0]) for r in conn.execute("SELECT payload FROM agent_run_state"))
+        self.assertIn("exactly as written", stored)
+        self.assertNotIn("sk-not-a-real-key-1234", stored)
 
 
 class ComposeTests(FastPathHarness):

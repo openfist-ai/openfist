@@ -417,6 +417,13 @@ HOST_WORKFLOW_REGISTRY: Dict[str, Dict[str, Any]] = {
         "trust_label": "semantic_knowledge",
         "description": "Evaluate an arithmetic question deterministically instead of asking a model to do arithmetic.",
     },
+    "settings.show_env": {
+        "version": "1.0.0",
+        "phase": "phase_5",
+        "release_state": "released",
+        "trust_label": "file_crud",
+        "description": "Show OpenFist's own .env whole, exactly as written, read by the service without a model (11fu d).",
+    },
     "artifact.generate_image": {
         "version": "1.0.0",
         "phase": "phase_5",

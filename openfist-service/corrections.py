@@ -18,6 +18,18 @@ _CORRECTION_RE = re.compile(
     r"^\s*(?:no|nope)[,.!]\s+(?:I\s+(?:meant|wanted|asked)|that)\b|^\s*(?:you'?re|you\s+are)\s+wrong\b|"
     r"\bnot\s+what\s+I\s+(?:wanted|meant|asked(?:\s+for)?)\b|^\s*sure\s+you\s+can\b|^\s*(?:yes|yeah)\s+you\s+can\b|"
     r"^\s*(?:wrong|incorrect)[.!]?\s*$|^\s*you\s+(?:didn'?t|did\s+not)\s+(?:answer|do|look|use|read)\b", re.I)
+# 11fu b (run 577): "I'm looking for a macbook, not a flight" corrects the request before it -- it is not a new request.
+_REDIRECT_RE = re.compile(
+    r"^\s*(?:no[,.!]?\s+|nope[,.!]?\s+)?(?:i'?m|i\s+am|i\s+was|we'?re)\s+(?:looking\s+for|asking\s+(?:about|for)|after|"
+    r"searching\s+for|interested\s+in|talking\s+about)\s+(?P<want>.+?)(?:\s*[,;]?\s*(?:and\s+|but\s+)?not\s+(?P<not>.+?))?\s*[.!]*\s*$|"
+    r"^\s*(?:no[,.!]?\s+|nope[,.!]?\s+)?i\s+(?:meant|mean|wanted|asked\s+(?:for|about))\s+(?P<want2>.+?)"
+    r"(?:\s*[,;]?\s*(?:and\s+|but\s+)?not\s+(?P<not2>.+?))?\s*[.!]*\s*$", re.I)
+# "<this>, not <that>" is a redirect only when <that> is in the request before it
+_SWAP_RE = re.compile(r"^\s*(?:no[,.!]?\s+)?(?P<want>[^,.;:!?]{2,60}?)\s*,\s*not\s+(?P<not>[^,.;:!?]{2,40}?)\s*[.!]*\s*$", re.I)
+_ARTICLE_RE = re.compile(r"^(?:a|an|the|some|one|any)\s+", re.I)
+FOLD_MAX_WORDS = 16
+MAX_BACK = 4
+_FOLDED: Dict[str, str] = {}
 _LAST: Dict[str, Any] = {}
 _PORTS: Dict[str, Any] = {"compile_route": None}
 
@@ -33,7 +45,56 @@ def _conn(db_path: Any) -> sqlite3.Connection:
 
 
 def is_correction(text: Any) -> bool:
-    return bool(_CORRECTION_RE.search(str(text or "")))
+    t = str(text or "")
+    return bool(_CORRECTION_RE.search(t) or (_REDIRECT_RE.match(t) and len(t.split()) <= FOLD_MAX_WORDS))
+
+
+def _bare(phrase: str) -> str:
+    return _ARTICLE_RE.sub("", " ".join(str(phrase or "").split())).strip(" ,.;!?")
+
+
+def _stem_in(word: str, text: str) -> bool:
+    w = re.escape(word.lower().rstrip("s"))
+    return bool(re.search(r"(?<![a-z0-9])" + w + r"(?:e?s)?(?![a-z0-9])", text.lower()))
+
+
+def fold(goal: str, recent_turns: Any) -> str:
+    """11fu b (run 577): a short redirect folded into the request it corrects. "I'm looking for a macbook, not a flight"
+    after "find the cheapest ... MacBook Pro M4 Max" is that request again (its subject was right; its road was wrong);
+    "I'm looking for a hotel, not a flight" after "find a cheap flight to Denver" is "find a cheap hotel to Denver".
+    Anything else -- no request before it, or a redirect that shares nothing with it -- comes back unchanged."""
+    _FOLDED.clear()                           # every run asks once, first: only this run's fold is remembered
+    text = " ".join(str(goal or "").split())
+    if not text or len(text.split()) > FOLD_MAX_WORDS:
+        return goal
+    m = _REDIRECT_RE.match(text)
+    want = _bare((m.group("want") or m.group("want2") or "") if m else "")
+    no = _bare((m.group("not") or m.group("not2") or "") if m else "")
+    swap = None if m else _SWAP_RE.match(text)
+    if swap:
+        want, no = _bare(swap.group("want")), _bare(swap.group("not"))
+    if not want:
+        return goal
+    prior = ""
+    users = [str(t.get("content") or "").strip() for t in (recent_turns or []) if isinstance(t, dict) and t.get("role") == "user"]
+    if users and " ".join(users[-1].split()) == text:
+        users = users[:-1]
+    for earlier in reversed(users[-MAX_BACK:]):
+        if earlier and not is_correction(earlier) and not _SWAP_RE.match(earlier):
+            prior = earlier
+            break
+    if not prior:
+        return goal
+    folded = ""
+    if no and _stem_in(no.split()[-1], prior):
+        last = no.split()[-1]
+        folded = re.sub(r"(?<![A-Za-z0-9])" + re.escape(last.rstrip("sS")) + r"(?:e?s)?(?![A-Za-z0-9])", want, prior, count=1, flags=re.I)
+    elif not swap and any(_stem_in(w, prior) for w in want.split() if len(w) >= 3):
+        folded = prior
+    if not folded:
+        return goal
+    _FOLDED[folded] = text
+    return folded
 
 
 def route_of(trace: Any) -> str:
@@ -49,6 +110,7 @@ def route_of(trace: Any) -> str:
 def observe(db_path: Any, run_id: Any, goal: Any, status: Any, trace: Any, final_response: Any) -> Optional[int]:
     """Called once per finished run. A run whose words correct the run before it files that run as a case."""
     rid, text = str(run_id or ""), str(goal or "").strip()
+    text = _FOLDED.pop(text, text)            # 11fu b: a folded redirect is filed in his words
     last = dict(_LAST)
     new_id = None
     if last and last.get("run_id") != rid and is_correction(text) and not last.get("filed"):

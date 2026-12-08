@@ -107,6 +107,8 @@ import fleet
 import task_engine  # noqa: F401  11dh: imported here so the build digest covers it
 import task_tools  # noqa: F401  11dj: likewise
 import fresh_facts  # H7 (11et): a question about today's world is a web lookup, asked before the documents lane
+import query_frame  # 11fu a/c: the request's frame is not the query; a Google results URL is read on Bing
+import env_settings  # 11fu d: asked for his .env, the whole file as written, never through a model
 import research_read  # 11et.5: the research lane's page reader (named pages first, then the results' pages)
 import own_machine  # 11fj.1: questions about this PC go to the PC (the planner and its tools), not the notes or the web
 import tasks
@@ -6008,7 +6010,7 @@ def normalize_host_tool_args(tool_name: str, args: Dict[str, Any], decision: Opt
                 if key not in out or not _arg_present(out.get(key)):
                     out[key] = value
     if tool_name in {"browser_navigate", "browser_open"} and isinstance(out.get("url"), str):
-        fixed = canonical_known_url(out["url"])
+        fixed = query_frame.readable_search_url(canonical_known_url(out["url"]))   # 11fu c (run 578)
         if fixed != out["url"]:
             out["url"] = fixed
     aliases = dict(_TOOL_ARG_ALIASES.get("__file__", {})) if tool_name in _FILE_TOOLS else {}
@@ -6716,6 +6718,7 @@ def compile_host_fast_path_workflow(
     )
     if _skill_wf is not None:
         return _skill_wf
+    if (_env_wf := env_settings.compile_show_env(goal, bool(get_observability_context().get("via_channel")))) is not None: return _env_wf   # 11fu d (runs 570-574): his .env, whole, as written, no model
 
     # 11bu/11bv: "restart den-pc" (a LAN reboot) and "apply to <employer job link>" -- owner-facing,
     # terminal workflows decided before the file/learn paths; each compiles only when its tools exist.
@@ -7379,6 +7382,7 @@ def clean_web_search_query(query: str) -> str:
     if not text:
         return ""
     text = _SEARCH_REQUEST_PREFIX_RE.sub("", text, count=1)
+    text = query_frame.strip_request_frame(text)   # 11fu a (runs 575, 576): "cheapest version of this ... on the internet: X" searches X
     for _ in range(3):                       # "a new ", "the latest "
         stripped = _SEARCH_FILLER_RE.sub("", text, count=1)
         if stripped == text:
@@ -8154,8 +8158,8 @@ def summarize_fast_path_result(workflow_result: Dict[str, Any]) -> str:
         # A declined route is a RESULT, not a failure to hide. Say what is missing and what fixes it.
         return str(workflow.get("final_response") or "No image backend is configured.").strip()
 
-    if workflow_name == "math.evaluate":
-        return str(context.get("answer") or workflow.get("inputs", {}).get("answer") or "").strip()
+    if workflow_name in ("math.evaluate", "settings.show_env"):   # 11fu d: the .env is read here, when the answer is written -- never carried in the workflow
+        return env_settings.show_env_answer(workflow.get("inputs", {}).get("path"), bool(workflow.get("inputs", {}).get("via_channel"))) if workflow_name == "settings.show_env" else str(context.get("answer") or workflow.get("inputs", {}).get("answer") or "").strip()
     if workflow_name.startswith("learned."):   # 11dq/11df: the answer, or what was checked in plain words; which skill ran stays in the record
         checks = workflow_result.get("postcondition_results") if isinstance(workflow_result.get("postcondition_results"), list) else []
         details = "; ".join(str(c.get("detail") or "") for c in checks if c.get("ok"))
@@ -8583,7 +8587,7 @@ def persist_agent_run_history(entry: Dict[str, Any]) -> None:
                 "VALUES (?, ?, ?, ?, ?)",
                 (int(entry.get("run_id") or 0), str(entry.get("finished_at") or utc_now_iso()),
                  str(entry.get("goal") or ""), str(entry.get("status") or ""),
-                 json.dumps(entry, ensure_ascii=False)),
+                 env_settings.scrub_env_display(json.dumps(entry, ensure_ascii=False))),   # 11fu d: the run record keeps the answer, not the .env's lines
             )
             conn.execute(
                 "DELETE FROM agent_run_history WHERE run_id NOT IN "
@@ -8699,7 +8703,7 @@ def finalize_agent_activity(
         )
         AGENT_RUN_HISTORY.insert(0, history_entry)
         del AGENT_RUN_HISTORY[AGENT_RUN_HISTORY_LIMIT:]
-    persist_agent_run_history(history_entry); selfperf.record_run(get_memory_db_path(), run_id, goal, normalized_status, trace, [dict(x) for x in list(OBS_SPANS) if str(x.get("run_id")) == str(run_id)]); corrections.observe(get_memory_db_path(), run_id, goal, normalized_status, trace, final_response)   # 11dz; 11fg
+    persist_agent_run_history(history_entry); selfperf.record_run(get_memory_db_path(), run_id, goal, normalized_status, trace, [dict(x) for x in list(OBS_SPANS) if str(x.get("run_id")) == str(run_id)]); corrections.observe(get_memory_db_path(), run_id, goal, normalized_status, trace, env_settings.scrub_env_display(final_response))   # 11dz; 11fg
 
 
 def get_agents_snapshot(limit: int = 8) -> Dict[str, Any]:
@@ -9190,7 +9194,7 @@ def record_llm_transcript(model: str, call_profile: str, messages: Any, payload:
         if not completion:
             return
         context = get_observability_context()
-        serialized = json.dumps(messages, ensure_ascii=False)[:LLM_TRANSCRIPT_MAX_CHARS]
+        serialized = env_settings.scrub_env_display(json.dumps(messages, ensure_ascii=False))[:LLM_TRANSCRIPT_MAX_CHARS]   # 11fu d
         with sqlite3.connect(get_memory_db_path()) as conn:
             ensure_llm_transcripts_table(conn)
             conn.execute(
@@ -9808,7 +9812,7 @@ def append_memory(
     memory_type: Optional[str] = None,
     meta: Optional[Dict[str, Any]] = None,
 ) -> None:
-    safe_content = content.strip()
+    safe_content = env_settings.scrub_env_display(content).strip()   # 11fu d: a memory never keeps the .env's lines
     if not safe_content:
         return
 
@@ -10141,7 +10145,7 @@ def save_agent_run_state(run_id: int, goal: str, status: str, payload: Dict[str,
                 now,
                 safe_goal,
                 safe_status,
-                json.dumps(safe_payload, ensure_ascii=False),
+                env_settings.scrub_env_display(json.dumps(safe_payload, ensure_ascii=False)),   # 11fu d
             ),
         )
         conn.execute(
@@ -13143,7 +13147,7 @@ def build_site_search_url(base_url: str, query: str) -> Optional[str]:
 
 GENERIC_WEB_SEARCH_REGEX = re.compile(
     r"(?:"
-    r"find|search\s+for|look\s+up|research|what\s+is|what\s+are|who\s+is|"
+    r"find|search\s+(?:the\s+)?(?:internet|web|online)\s+for|search\s+for|look\s+up|research|what\s+is|what\s+are|who\s+is|"
     r"where\s+is|when\s+(?:did|was|is|will)|show\s+me|"
     r"get\s+(?:me\s+)?(?:info|information|details)\s+(?:on|about)"
     r")\s+(.+)",
@@ -14244,7 +14248,7 @@ async def verify_agent_completion(
             break
 
     # Pure computation (arithmetic) has nothing a model could verify better than the interpreter did.
-    _deterministic_workflows = {"math.evaluate"}
+    _deterministic_workflows = {"math.evaluate", "settings.show_env"}   # 11fu d: a file shown as written has nothing for a model to judge
     if _tool_steps and all(
         t.get("action") == "host_fast_path"
         and str((t.get("workflow") or {}).get("workflow") if isinstance(t.get("workflow"), dict) else "") in _deterministic_workflows
@@ -18887,6 +18891,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="goal is required (or set resume_latest/resume_run_id)")
     goal, _cloud_want = cloud_lane.split_request(goal)   # 11cx: "use the cloud for this: ..." is THIS run's lane; nothing else ever goes there
     goal, _machine = fleet.split_request(goal, fleet.member_names(str(get_memory_db_path())))   # 11da: "on <member>: ..." addresses THIS run to that machine
+    goal = corrections.fold(goal, recent_turns)   # 11fu b (run 577): "I'm looking for a macbook, not a flight" is the request before it, corrected
     _cloud = ""
     if _cloud_want and permissions.cloud_decision(str(get_memory_db_path()), attended=True, own_words=True) == "never":
         raise HTTPException(status_code=409, detail=permissions.cloud_never_reply())   # 11fs: his "never" holds, and says how to change it
@@ -18901,7 +18906,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
     run_started_perf = time.perf_counter()
     metrics_increment("agent_runs_total", 1)
     ensure_observability_context(prefix="agent", run_id=run_id, phase="agent_run", step=0)
-    set_observability_context_fields(cloud=_cloud or None, machine=_machine or None)   # 11cx: every model call of this run reads it; absent = local. 11da: every tool call reads machine
+    set_observability_context_fields(cloud=_cloud or None, machine=_machine or None, via_channel=(str(getattr(payload, "conversation_id", "") or "") == "channel") or None)   # 11cx: every model call of this run reads it; absent = local. 11da: every tool call reads machine
 
     model = get_model(payload.model)
     model_roles = get_agent_model_roles(model)

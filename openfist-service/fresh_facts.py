@@ -367,6 +367,14 @@ def is_lookup(workflow: Any) -> bool:
     return isinstance(workflow, dict) and workflow.get("workflow") == "research.web" and bool((workflow.get("inputs") or {}).get("today"))
 
 
+def is_price_request(goal: str, action_patterns: Sequence[Any] = ()) -> bool:
+    """11fu a (runs 575, 576): a price request said as a command -- "find the cheapest version of this available on the
+    internet: MacBook Pro ..." -- is the same question as "what's the cheapest MacBook Pro ...?". It went to the generic
+    search, which lists links and reads no price; this road reads the stores' pages and checks every price."""
+    g = str(goal or "").strip()
+    return bool(_PRICE_Q.search(g)) and needs_today(g, action_patterns)
+
+
 def compile_lookup(goal: str, recent_turns: Any, host_tools: Iterable[str], clean: Callable[[str], str],
                    is_document_question: Callable[[str], bool], action_patterns: Sequence[Any] = ()) -> Optional[Dict[str, Any]]:
     """The chat's hook, asked before the documents lane: a today question the documents lane would have claimed, or
@@ -374,7 +382,7 @@ def compile_lookup(goal: str, recent_turns: Any, host_tools: Iterable[str], clea
     if not {"browser_session_open", "browser_navigate", "browser_extract", "browser_close"}.issubset(set(host_tools or ())):
         return None
     g = str(goal or "").strip()
-    if not (is_followup(g) or is_document_question(g)):
+    if not (is_followup(g) or is_document_question(g) or is_price_request(g, action_patterns)):
         return None
     r = resolve(g, recent_turns, action_patterns)
     if not r:

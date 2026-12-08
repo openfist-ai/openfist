@@ -60,6 +60,7 @@ COPY projects.py /app/projects.py
 COPY code_worker.py /app/code_worker.py
 COPY task_wait.py /app/task_wait.py
 COPY fresh_facts.py /app/fresh_facts.py
+COPY query_frame.py /app/query_frame.py
 COPY research_read.py /app/research_read.py
 COPY own_machine.py /app/own_machine.py
 COPY prompt_reuse.py /app/prompt_reuse.py

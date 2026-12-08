@@ -17,6 +17,8 @@ import re
 import sqlite3
 from typing import Any, Dict, List, Optional
 
+from env_settings import scrub_env_display
+
 # --- Conversational fast-path detection ---
 _CONVERSATIONAL_PATTERNS = [
     re.compile(r"^(hi|hello|hey|howdy|good\s+(morning|afternoon|evening)|greetings)[\s,.!?]*$", re.IGNORECASE),
@@ -197,7 +199,7 @@ def recent_conversation_turns(db_path: Any, conversation_id: Optional[str], goal
         rows = rows[:-1]
     turns: List[Dict[str, str]] = []
     for role, content in rows[-limit:]:
-        text = _RESULT_TRAILER_RE.sub("", str(content or "")).strip()
+        text = scrub_env_display(_RESULT_TRAILER_RE.sub("", str(content or ""))).strip()   # 11fu d: the .env shown in the chat never rides into the next prompt
         if not text:
             continue
         if len(text) > RECENT_TURN_MAX_CHARS:
