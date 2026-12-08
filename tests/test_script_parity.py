@@ -94,7 +94,19 @@ STEPS = [
     ("a dead mesh climbs the rungs: containers, then the engine", "function Ensure-ContainerMesh", "ensure_container_mesh()"),
     # 2026-10-01: the stack's own chat server needs a registration token; an upgrade gets one here, never by hand (11cw).
     ("stack secrets the installer would have made are generated on an upgrade (11cw)", "function Ensure-StackSecrets", "ensure_stack_secrets()"),
+    ("every start adds the settings a newer build knows about (11ft)", "function Ensure-EnvSettings", "ensure_env_settings()"),
 ]
+
+
+def test_env_settings_and_secrets_run_before_the_native_branch_on_both_sides():
+    # 11ft: a native start (no Docker) must get the new settings and the secrets too, so both run before the branch.
+    ps1, sh = _code(START_PS1), _code(START_SH)
+    native_ps1 = ps1.index("if ($Native) {")
+    native_sh = sh.index('if is_truthy_flag "${OPENFIST_NATIVE}"; then')
+    for marker in ("\nEnsure-EnvSettings\n", "\nEnsure-StackSecrets\n"):
+        assert ps1.index(marker) < native_ps1, f"start-stack.ps1 calls {marker.strip()} after the -Native branch"
+    for marker in ("\nensure_env_settings\n", "\nensure_stack_secrets\n"):
+        assert sh.index(marker) < native_sh, f"start-stack.sh calls {marker.strip()} after the --native branch"
 
 
 def test_the_verdict_is_printed_on_both_the_container_and_native_paths():

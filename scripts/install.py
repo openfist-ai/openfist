@@ -212,12 +212,107 @@ def parse_env(text: str) -> Dict[str, str]:
     return values
 
 
-def merge_env(existing_text: str, example_text: str, updates: Dict[str, str]) -> str:
-    """Idempotent .env authoring: keep every value the user already has, append only keys that
-    are genuinely absent, and never reorder or strip his comments."""
+# 11ft: settings a launcher, compose, a container image, the fleet pairing or a command-line tool sets for itself.
+# A value in .env would fight whatever sets it, so the backfill never writes these, and tests/test_env_settings.py
+# accepts them as declared. Every other setting any file reads is declared in .env.example, as an active KEY=value
+# line (written into .env, as always) or a commented "#KEY=default" line (documentation: the code's default applies,
+# so a newer release can still improve it).
+ENV_INTERNAL_SETTINGS = frozenset({
+    # command-line tools, the bench and the release sync read these from their own environment
+    "OPENFIST_AGENT_URL", "OPENFIST_KEY", "OPENFIST_URL", "OPENFIST_PLUGINS_DIR", "OPENFIST_PROBE_API",
+    "OPENFIST_OLLAMA_URL", "OPENFIST_RELEASE_SYNC", "OPENFIST_RELEASE_SYNC_FOREGROUND", "OPENFIST_RELEASE_SYNC_NOTIFY",
+    # start-stack's own switches, per run
+    "OPENFIST_NATIVE", "OPENFIST_NO_AUTO_START", "OPENFIST_NO_NATIVE_FALLBACK", "OPENFIST_RESTART",
+    "OPENFIST_INITIAL_CHECK_SECONDS", "OPENFIST_DAEMON_TIMEOUT_SECONDS", "OPENFIST_CONTAINER_OLLAMA_PORT",
+    # set by compose, a container image or a launcher (native shape, supervisors)
+    "OPENFIST_CAPABILITY", "OPENFIST_CAPABILITY_DIR", "OPENFIST_CAPABILITY_REPO_ROOT", "OPENFIST_DATA_DIR",
+    "OPENFIST_ENV_FILE", "OPENFIST_MODEL_CATALOG", "OPENFIST_SKILL_PACK_DIR", "OPENFIST_SKILL_DRAFT_DIR",
+    "OPENFIST_TLS_CA_FILE", "OPENFIST_TLS_NATIVE_CADDYFILE", "OPENFIST_TLS_PUBLIC_CADDY", "OPENFIST_HOST",
+    "OPENFIST_MATRIX_URL", "OPENFIST_VOICE_SERVICE_URL", "OPENFIST_RUNTIME_MODE", "OPENFIST_IMAGE_HOST",
+    "OPENFIST_PIPER_PORT", "OPENFIST_PIPER_REQUEST_TIMEOUT", "OPENFIST_PIPER_START_TIMEOUT", "OPENFIST_BAN_FILE",
+    "OPENFIST_HOST_JOBS_DIR", "OPENFIST_HOST_SYNC_DIR", "OPENFIST_HOST_ADDRESS_NOTE", "OPENFIST_HOST_KEY_STORE",
+    "OPENFIST_ALLOW_ELEVATED_FRONT", "OPENFIST_BROWSER_PROFILE_DIR", "OPENFIST_SUPERVISED_BY",
+    # Ollama's own variables inside the llm container, set by compose (OLLAMA_NUM_GPU from OPENFIST_GPU_MAX_LAYERS)
+    "OLLAMA_HOST", "OLLAMA_NUM_GPU",
+    # the fleet's pairing, written at join time
+    "OPENFIST_FLEET_STACK_KEY_ID", "OPENFIST_FLEET_STACK_CA",
+})
+
+ENV_ACTIVE_LINE = re.compile(r"^([A-Z][A-Z0-9_]*)\s*=")
+ENV_DOC_LINE = re.compile(r"^#\s?([A-Z][A-Z0-9_]*)=")
+ENV_MENTION = re.compile(r"^[ \t]*#?[ \t]*([A-Z][A-Z0-9_]*)[ \t]*=", re.M)
+ENV_GROUP_HEADER = re.compile(r"^#\s*-{3}\s.*-{3}\s*$")
+UTF8_BOM = b"\xef\xbb\xbf"
+
+
+def env_example_entries(example_text: str) -> List[Tuple[str, str, str, str, Tuple[str, ...]]]:
+    """(kind, key, line, header, comment) for every setting line of .env.example, in order. kind is "active" for a
+    KEY=value line and "doc" for a commented "#KEY=default" line; header is the "# --- group ---" line it sits under
+    ("" before the first one); comment is the comment lines directly above it (shared by the keys that follow)."""
+    entries: List[Tuple[str, str, str, str, Tuple[str, ...]]] = []
+    header, comment, after_key = "", [], False
+    for raw in example_text.splitlines():
+        line = raw.strip()
+        if not line:
+            comment, after_key = [], False
+            continue
+        match = ENV_ACTIVE_LINE.match(line) or ENV_DOC_LINE.match(line)
+        if match:
+            kind = "doc" if line.startswith("#") else "active"
+            entries.append((kind, match.group(1), line, header, tuple(comment)))
+            after_key = True
+        elif line.startswith("#"):
+            if ENV_GROUP_HEADER.match(line):
+                header, comment, after_key = line, [], False
+            else:
+                if after_key:
+                    comment, after_key = [], False
+                comment.append(line)
+    return entries
+
+
+def env_missing_lines(existing_text: str, example_text: str, today: str = "") -> Tuple[List[str], List[str]]:
+    """What a .env lacks from .env.example, as (lines to append, names). Two kinds arrive (11ft): an active
+    setting the .env does not mention (KEY=value, what the installer always added) and a documented default it does
+    not mention at all (the commented line, with its group header and comment). A key the .env mentions in any form,
+    his own commented-out line included, is left alone; internal settings are never written."""
     existing = parse_env(existing_text)
+    mentioned = set(ENV_MENTION.findall(existing_text)) | set(existing)
+    entries = env_example_entries(example_text)
+    active_in_example = {key for kind, key, _, _, _ in entries if kind == "active"}
+    body: List[str] = []
+    names: List[str] = []
+    last_header: Optional[str] = None
+    last_comment: Optional[Tuple[str, ...]] = None
+    for kind, key, line, header, comment in entries:
+        if key in ENV_INTERNAL_SETTINGS or key in names or key in mentioned:
+            continue
+        if kind == "doc" and key in active_in_example:
+            continue
+        if header and header != last_header:
+            body.extend(["", header])
+            last_header, last_comment = header, None
+        if comment and comment != last_comment:
+            body.extend(comment)
+        last_comment = comment
+        body.append(f"{key}={parse_env(line).get(key, '')}" if kind == "active" else line)
+        names.append(key)
+    if not names:
+        return [], []
+    when = today or time.strftime("%Y-%m-%d")
+    head = [f"# --- added by OpenFist on {when} (11ft): settings this build knows about ---"]
+    if any(line.startswith("#") and ENV_DOC_LINE.match(line) for line in body):
+        head.append('# A line starting with "#" is a documented default: the code\'s own default applies until you '
+                    'remove the "#" and set a value.')
+    return head + body, names
+
+
+def merge_env(existing_text: str, example_text: str, updates: Dict[str, str], today: str = "") -> str:
+    """Idempotent .env authoring: keep every value the user already has, append only keys that
+    are genuinely absent, and never reorder or strip his comments. Keeps the file's line endings."""
+    existing = parse_env(existing_text)
+    newline = "\r\n" if "\r\n" in existing_text else "\n"
     lines = existing_text.splitlines()
-    newline_at_end = existing_text.endswith("\n") or not existing_text
 
     def set_key(key: str, value: str) -> None:
         for index, line in enumerate(lines):
@@ -231,15 +326,71 @@ def merge_env(existing_text: str, example_text: str, updates: Dict[str, str]) ->
             set_key(key, value)
         existing[key] = value
 
-    missing = [(key, value) for key, value in parse_env(example_text).items() if key not in existing]
-    if missing:
+    added, _ = env_missing_lines("\n".join(lines), example_text, today)
+    if added:
         lines.append("")
-        lines.append("# --- added by the installer: settings this build knows about ---")
-        for key, value in missing:
-            lines.append(f"{key}={value}")
+        lines.extend(added)
 
-    text = "\n".join(lines)
-    return text + ("\n" if newline_at_end or not text.endswith("\n") else "")
+    text = newline.join(lines)
+    return text + newline
+
+
+def read_env_file(path: Path) -> Tuple[str, bool]:
+    """The .env's text and whether it starts with a byte-order mark (kept on write)."""
+    data = path.read_bytes() if path.is_file() else b""
+    bom = data.startswith(UTF8_BOM)
+    return data[len(UTF8_BOM):].decode("utf-8") if bom else data.decode("utf-8"), bom
+
+
+def write_env_file(path: Path, old_text: str, new_text: str, bom: bool) -> None:
+    """Write IN PLACE: the .env is a single-file bind mount into the containers, and a rename would leave them on
+    the old file. A pure append (the backfill's case) only appends, so nothing he wrote is rewritten."""
+    if old_text and new_text.startswith(old_text):
+        with open(path, "ab") as handle:
+            handle.write(new_text[len(old_text):].encode("utf-8"))
+        return
+    mode = "r+b" if path.is_file() else "wb"
+    with open(path, mode) as handle:
+        handle.seek(0)
+        handle.write((UTF8_BOM if bom else b"") + new_text.encode("utf-8"))
+        handle.truncate()
+
+
+def backfill_env(env_path: Optional[Path] = None, example_path: Optional[Path] = None,
+                 write: bool = True) -> Tuple[List[str], List[str]]:
+    """11ft: bring an existing .env up to this build's .env.example. Returns (names added, or with write=False the
+    names missing; names in .env that this build does not know). Never changes a value or a comment; no .env, no-op."""
+    env_path = env_path or (REPO / ".env")
+    example_path = example_path or (REPO / ".env.example")
+    if not env_path.is_file() or not example_path.is_file():
+        return [], []
+    text, bom = read_env_file(env_path)
+    example_text, _ = read_env_file(example_path)
+    lines, names = env_missing_lines(text, example_text)
+    declared = {key for _, key, _, _, _ in env_example_entries(example_text)}
+    declared |= set(re.findall(r"\b((?:OPENFIST|OLLAMA)_[A-Z0-9_]+)=", example_text))
+    unknown = sorted(k for k in parse_env(text) if re.match(r"(OPENFIST|OLLAMA)_", k)
+                     and k not in declared and k not in ENV_INTERNAL_SETTINGS)
+    if write and names:
+        write_env_file(env_path, text, merge_env(text, example_text, {}), bom)
+    return names, unknown
+
+
+def env_only(check: bool) -> int:
+    """--env-only / --env-check: quick, quiet when there is nothing to say, never fails the start that calls it."""
+    try:
+        names, unknown = backfill_env(write=not check)
+    except Exception as exc:  # a broken .env must never stop the stack from starting
+        print(f"[env] settings backfill skipped: {exc}")
+        return 0
+    if check:
+        print(f"[env] missing {len(names)}: {', '.join(names)}" if names
+              else "[env] .env has every setting this build knows about")
+        if unknown:
+            print(f"[env] in .env but unknown to this build (kept, never deleted): {', '.join(unknown)}")
+    elif names:
+        print(f"[env] added {len(names)} settings: {', '.join(names)}")
+    return 0
 
 
 HOST_TOOL_LIST_KEYS = ("OPENFIST_ALLOWED_HOST_TOOLS", "OPENFIST_AGENT_HOST_TOOLS")
@@ -297,8 +448,8 @@ def image_api_url(info: Dict[str, Any], port: int) -> str:
 def ensure_env(info: Dict[str, Any], report: Report) -> Dict[str, str]:
     env_path = REPO / ".env"
     example_path = REPO / ".env.example"
-    existing_text = env_path.read_text(encoding="utf-8") if env_path.is_file() else ""
-    example_text = example_path.read_text(encoding="utf-8") if example_path.is_file() else ""
+    existing_text, bom = read_env_file(env_path)
+    example_text, _ = read_env_file(example_path)
     current = parse_env(existing_text)
 
     updates: Dict[str, str] = {}
@@ -347,7 +498,7 @@ def ensure_env(info: Dict[str, Any], report: Report) -> Dict[str, str]:
 
     merged = merge_env(existing_text, example_text, updates)
     if merged != existing_text:
-        env_path.write_text(merged, encoding="utf-8")
+        write_env_file(env_path, existing_text, merged, bom)
         report.add(".env", Report.OK,
                    ("created" if not existing_text else "updated") +
                    (f" ({', '.join(sorted(updates))})" if updates else " (new keys added)"))
@@ -2367,7 +2518,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--profile", default="", help="with --join: observe_only (default), desktop_assist or admin_destructive -- what the stack may do here")
     parser.add_argument("--name", default="", help="with --join: this machine's name in the fleet (default: the hostname)")
     parser.add_argument("--ca-fingerprint", default="", help="with --join: the stack's CA sha256 to pin, when the LAN did not advertise it")
+    parser.add_argument("--env-only", action="store_true",
+                        help="11ft: add the settings this build knows about to .env (defaults only; never a secret, "
+                             "never a changed value) and stop. Every start-stack runs it")
+    parser.add_argument("--env-check", action="store_true",
+                        help="11ft: list the settings .env is missing, by name only; writes nothing")
     args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.env_only or args.env_check:
+        return env_only(check=args.env_check)
 
     info = detect_platform()
     report = Report()

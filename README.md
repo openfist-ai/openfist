@@ -156,6 +156,9 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 When it finishes, open the address it prints and say hello.
 
+Settings live in `.env`. After a `git pull`, the next start adds any settings the new release knows about
+(defaults only; a value you set is never changed). `python scripts/install.py --env-check` lists what is missing.
+
 ## First things to try
 
 - "how much disk space do I have"
@@ -182,6 +185,8 @@ page, to the internet is the installer's choice and responsibility.
   into your network rather than opening a port. If you do open one, keep the login and the
   authenticator step on.
 - **Destructive actions ask first,** once per run.
+- **Training capture is on, and stays on this PC.** The model's prompts and answers are kept locally to train
+  small specialist models. Set `OPENFIST_LLM_TRAINING_CAPTURE=false` in `.env` to turn it off.
 - **Report vulnerabilities privately.** See [SECURITY.md](SECURITY.md).
 
 ## Project layout

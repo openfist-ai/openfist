@@ -187,6 +187,22 @@ function Ensure-StackSecrets {
     }
 }
 
+function Ensure-EnvSettings {
+    # 11ft: settings a newer build added reach this .env on every start, not only at install. install.py --env-only
+    # appends what is missing (defaults only: never a secret, never a changed value, never a launcher's own key) and
+    # prints "[env] added N settings: ..." when it added any. It never fails the start.
+    $envPath = Join-Path $rootDir ".env"
+    if (-not (Test-Path $envPath)) { return }
+    try {
+        $py = Find-BasePython
+        if (-not $py) { return }
+        $out = & $py (Join-Path $rootDir "scripts\install.py") --env-only 2>&1
+        foreach ($line in @($out)) { if ("$line".Trim()) { Write-Host "$line" } }
+    } catch {
+        Write-Host "[env] settings backfill skipped: $($_.Exception.Message)"
+    }
+}
+
 function Ensure-HostControlAgent {
     $enabledRaw = Get-EnvValueFromFile -Key "OPENFIST_HOST_CONTROL_ENABLED" -Default "true"
     if (-not (Test-TruthyValue -Value $enabledRaw)) {
@@ -1104,6 +1120,7 @@ function Write-DockerNpipePermissionGuidance {
 
 $rdctlPath = Get-RdctlPath
 
+Ensure-EnvSettings
 Ensure-StackSecrets
 Ensure-DockerCliAvailable
 Reset-PotentiallyConflictingDockerEnv

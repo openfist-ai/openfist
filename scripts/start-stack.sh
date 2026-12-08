@@ -291,6 +291,17 @@ ensure_stack_secrets() {
   done
 }
 
+ensure_env_settings() {
+  # 11ft: settings a newer build added reach this .env on every start, not only at install. install.py --env-only
+  # appends what is missing (defaults only: never a secret, never a changed value, never a launcher's own key) and
+  # prints "[env] added N settings: ..." when it added any. It never fails the start.
+  local env_path="${ROOT_DIR}/.env" py
+  [[ -f "${env_path}" ]] || return 0
+  py="$(find_base_python)" || return 0
+  "${py}" "${ROOT_DIR}/scripts/install.py" --env-only 2>&1 || echo "[env] settings backfill skipped"
+  return 0
+}
+
 ensure_host_control_agent() {
   local enabled_raw
   enabled_raw="$(get_env_value "OPENFIST_HOST_CONTROL_ENABLED" "true")"
@@ -662,6 +673,10 @@ start_native_stack() {
 }
 # =============================================================================== end native shape
 
+# 11ft/11cw: .env first, in both shapes: settings a newer build added, then the secrets an upgrade lacks.
+ensure_env_settings
+ensure_stack_secrets
+
 if is_truthy_flag "${OPENFIST_NATIVE}"; then
   # 11bn: chosen deliberately. Docker is not consulted at all.
   ensure_host_control_agent
@@ -672,7 +687,6 @@ fi
 # Guarantee a reachable Docker daemon (start/await Rancher Desktop) BEFORE anything that talks to
 # Docker -- GPU detection (`docker info`) and `docker compose up` both assume it is up.
 # 11bo/11bq: when it cannot be, the native shape is the answer, not a hint to click on things.
-ensure_stack_secrets
 daemon_rc=0
 ensure_docker_daemon || daemon_rc=$?
 if [[ ${daemon_rc} -ne 0 ]]; then
