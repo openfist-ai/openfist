@@ -101,7 +101,7 @@ def test_a_fake_session_gets_the_brief_the_right_section_nothing_for_ok_and_a_ch
     start = hook("SessionStart", repo, source="startup")
     brief = ctx_text(start)
     assert "OpenFist brief" in brief and "branch master" in brief
-    assert "Next agent starts here, at CC1" in brief and "PLAN.md:" in brief          # the records' own pointer, with its place
+    assert "[PLAN.md:4] **Part 2.** Next agent starts here, at CC1." in brief         # the records' own pointer, with its place
     assert "pytest suite" in brief                                                     # a job running in this repo
     # a prompt about X gets X's section, verbatim with its file and lines; not the unrelated ones
     out = hook("UserPromptSubmit", repo, prompt="how should the context manager cap the per-prompt add for claude code?")
@@ -136,6 +136,22 @@ def test_a_fake_session_gets_the_brief_the_right_section_nothing_for_ok_and_a_ch
     lines = egress_lines(env)
     assert [x["event"] for x in lines] == ["SessionStart", "UserPromptSubmit", "UserPromptSubmit", "PreCompact", "SessionStart", "UserPromptSubmit"]
     assert all(x["bytes"] > 0 and x["sources"] and x["session"] == "s1" for x in lines)
+
+
+def test_the_next_line_is_the_plans_hand_over_line_never_a_blank_one(env):
+    repo = env["repo"]
+    (repo / "REQUIREMENTS.md").write_text(REQS + "\n### 11zz -- later\n\nNext: ship the thing.\n", encoding="utf-8")
+    (repo / "PLAN.md").write_text("# Plan\n\n## 10au\n**Next agent starts at 10au SI0.**\n", encoding="utf-8")
+    C.connect(str(repo))
+    conn = C._db()
+    try:
+        assert C.next_line(conn, C.norm_root(repo)) == "[PLAN.md:4] **Next agent starts at 10au SI0.**"
+        (repo / "PLAN.md").write_text("# Plan\n", encoding="utf-8")
+        C.index_repo(conn, C.norm_root(repo))
+        line = C.next_line(conn, C.norm_root(repo))
+        assert line.startswith("[REQUIREMENTS.md:") and line.endswith("Next: ship the thing.")
+    finally:
+        conn.close()
 
 
 def test_stop_and_postcompact_store_but_add_nothing(env, tmp_path):

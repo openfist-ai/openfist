@@ -360,14 +360,20 @@ def git_line(root: str) -> str:
 
 
 def next_line(conn: sqlite3.Connection, root: str) -> str:
-    """The records' own "next" pointer, verbatim with its place (e.g. PLAN's "Next agent starts here")."""
-    rx = re.compile(r"next (?:agent|session) starts here|^\s*(?:\*\*)?next(?:\*\*)?:", re.I | re.M)
-    for file, start, body in conn.execute("SELECT file, start, body FROM sections WHERE root=? ORDER BY file DESC, start", (root,)):
-        m = rx.search(body)
-        if m:
-            k = body[:m.start()].count("\n")
-            line = body.splitlines()[k]
-            return f"[{file}:{start + k}] {line.strip()[:600]}"
+    """The records' own "next" pointer, verbatim with its place (e.g. PLAN's "Next agent starts at ..."): a plan file's
+    hand-over line first, then any record's "Next:" line."""
+    strong = re.compile(r"next (?:agent|session) starts (?:here|at)", re.I)
+    weak = re.compile(r"^[ \t]*(?:\*\*)?next(?:\*\*)?:", re.I | re.M)
+    rows = conn.execute("SELECT file, start, body FROM sections WHERE root=? ORDER BY file, start", (root,)).fetchall()
+    rows.sort(key=lambda r: (not r[0].upper().startswith("PLAN"), r[0], r[1]))
+    for rx in (strong, weak):
+        for file, start, body in rows:
+            m = rx.search(body)
+            if m:
+                k = body[:m.start()].count("\n")
+                line = body.splitlines()[k].strip()
+                if line:
+                    return f"[{file}:{start + k}] {line[:600]}"
     return ""
 
 
