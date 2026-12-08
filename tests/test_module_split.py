@@ -92,6 +92,7 @@ import distill  # noqa: E402
 import content_find  # noqa: E402
 import doc_memory  # noqa: E402
 import run_render  # noqa: E402
+import intent_alignment  # noqa: E402
 
 EXTRACTED = {
     "answer_formatting": [
@@ -166,6 +167,12 @@ EXTRACTED = {
     "content_find": [],
     "doc_memory": [],
     "run_render": ["compose_evidence_backed_response", "attach_trace_alignment_metadata"],
+    "intent_alignment": [
+        "MEMORY_STOP_WORDS", "tokenize_memory_text", "infer_goal_type", "extract_goal_entity_grounding",
+        "build_intent_hypotheses", "select_intent_hypothesis", "evaluate_intent_match",
+        "build_capability_preflight_matrix", "evaluate_plan_contract_alignment", "detect_action_context_leak",
+        "_BROWSER_OPEN_INTENT_RE", "goal_requests_browser_open",
+    ],
     "document_knowledge": [
         "LEARN_VERB_REGEX", "goal_asks_to_learn_folder", "parse_learn_request", "compile_learn_folder",
         "index_document", "search_documents", "documents_context_for", "ingest_matches", "render_learn_answer",
@@ -319,8 +326,9 @@ def test_openfist_main_is_smaller_than_it_was():
     total = len(io.open(SERVICE / "openfist_main.py", encoding="utf-8").read().splitlines())
     # Ratchet history: 24,108 -> 23,632 (11bh) -> 23,656 (11bl) -> 23,495 (11bn: two more seams,
     # cut the same day the failover code pushed the count over the previous mark) -> 23,438 (11et.5: the research
-    # lane's page reader moved to research_read.py).
-    assert total < 23_450, f"openfist_main.py is {total} lines; the split is meant to shrink it"
+    # lane's page reader moved to research_read.py) -> 22,933 (2026-12-08: the intent and plan-contract checks moved
+    # to intent_alignment.py; the mark is set ~65 lines above it so the Claude Code and self-improvement hooks fit).
+    assert total < 23_000, f"openfist_main.py is {total} lines; the split is meant to shrink it"
 
 
 def test_each_extracted_module_is_small_enough_to_read():
