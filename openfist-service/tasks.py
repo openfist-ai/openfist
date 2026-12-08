@@ -46,6 +46,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 import channel
+import claude_offer  # 11fs: a task made with his Claude words carries that yes
 import ledger
 import model_residency
 import night_presence
@@ -455,7 +456,7 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
                 goal = f"{goal}\n(What \"{title.split()[0].lower()}\" refers to -- the owner's previous request: {prior})"
         minutes = float(args.get("minutes") or 0.0)
         try:
-            t = create(db, goal, title=title, source="phone" if str(run_id or "").startswith("channel") else "chat", max_minutes=minutes)
+            t = create(db, goal, title=title, source="phone" if str(run_id or "").startswith("channel") else "chat", max_minutes=minutes, cloud=claude_offer.words_for(run_id))
         except ValueError as exc:
             return _out(False, {}, str(exc))
         queued = [x for x in all_tasks(db, 20) if x["status"] in LIVE and x["id"] != t["id"]]
@@ -528,7 +529,7 @@ async def _project_step(args: Dict[str, Any], *, run_id: str, ports: Any, db: st
         if any(v == "failed" for v in done.values()):
             bad = ", ".join(k for k, v in done.items() if v == "failed")
             return _out(False, {"files": done}, f"I couldn't write {bad} in {folder} (is the folder inside the places I may write?).")
-        t = create(db, f"Project {name} (folder {folder}): {goal}", title=f"{name}: {goal}", source=source)
+        t = create(db, f"Project {name} (folder {folder}): {goal}", title=f"{name}: {goal}", source=source, cloud=claude_offer.words_for(run_id))
         projects.set_task_project(db, t["id"], p["id"])
         made = ", ".join(f"{k} {v}" for k, v in done.items())
         return _out(True, {"task": public(t), "project": p, "files": done},
@@ -554,7 +555,7 @@ async def _project_step(args: Dict[str, Any], *, run_id: str, ports: Any, db: st
             await files.update(p["folder"], projects.REQ, lambda old: projects.add_requirement(old or projects.new_requirements(p["name"], extra), extra))
         goal = (f"Continue the project {p['name']} (folder {p['folder']}). Pick up from HANDOFF.md and the last STATUS entries; "
                 "the requirements decide." + (f" The owner asks: {extra}" if extra else ""))   # 11ex.7: his words LAST, nothing after them
-        t = create(db, goal, title=f"{p['name']}: continue" + (f" -- {extra}" if extra else ""), source=source)
+        t = create(db, goal, title=f"{p['name']}: continue" + (f" -- {extra}" if extra else ""), source=source, cloud=claude_offer.words_for(run_id))
         projects.set_task_project(db, t["id"], p["id"])
         return _out(True, {"task": public(t), "project": p}, started_reply(t))
     req = (await files.read(p["folder"], projects.REQ))[0] or ""

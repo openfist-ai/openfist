@@ -101,6 +101,7 @@ import channel_matrix
 import catalog_refresh
 import cloud_lane
 import claude_offer  # 11fs D2: OpenFist offers Claude when it would help, through the permission door
+import claude_code_lane  # 11fs D3: a code change on Claude goes to Claude Code, headless, in a worktree; never merged
 import community_discord   # 11fm: the community Discord -- docs-only answers, no tools, the host holds the token
 import deliverable   # 11fo: what the owner asked to get back decides the road (a text, a file, an act), not the nouns in his sentence
 import feeds
@@ -11784,7 +11785,7 @@ async def provider_chat(messages: List[Dict[str, str]], model: str, options_over
     """Route chat request to the active provider."""
     _cloud = claude_offer.lane(get_observability_context(), str(get_memory_db_path()))   # 11fs D2: his words, or an offer he allowed
     if _cloud:   # 11cx: this run asked for the cloud -- through the host's key, the one chokepoint, the ledger
-        return await cloud_lane.chat(owner_ports(), str(_cloud), messages, why=str(get_observability_context().get("cloud_why") or ""))
+        return await cloud_lane.chat(owner_ports(), str(_cloud), messages, why=str(get_observability_context().get("cloud_why") or ""), schema=(options_override or {}).get("_format"))
     provider = _get_active_provider()
     ptype = provider.get("provider_type", "ollama").lower()
     api_key = provider.get("api_key", "") or ""
@@ -11883,7 +11884,7 @@ async def runner_execute(command: str, timeout_seconds: int, cwd: Optional[str])
 
 
 _OWNER_ONLY_TOOLS = {"browser_owner_view", "browser_owner_input"}
-_OWNER_LANE_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete"} | set(community_discord.COMMUNITY_TOOLS)   # 11cx: the cloud key and the cloud call; 11fm: the community bot -- the owner's lane, never a planner's
+_OWNER_LANE_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete", "claude_code_status", "claude_code_install", "claude_code_run", "claude_code_result"} | set(community_discord.COMMUNITY_TOOLS)   # 11cx: the cloud key and the cloud call; 11fm: the community bot -- the owner's lane, never a planner's
 
 # 11z-B: while the owner is signing in FROM THE POP-UP, the run must stop scraping that same page.
 # Playwright is single-threaded per page, and the wait loop's 15s browser_wait held it so long that a
@@ -14117,6 +14118,7 @@ async def on_startup() -> None:
                                                                answer_pending=resolve_pending_input))
     _DISCORD["stop"] = asyncio.Event()   # 11fm: the community bot's loop; no host call at all until "connect discord"
     _DISCORD["task"] = asyncio.create_task(community_discord.run_forever(str(get_memory_db_path()), owner_ports, _DISCORD["stop"]))
+    _DISCORD["claude_code"] = asyncio.create_task(claude_code_lane.collect_pending(owner_ports(), str(get_memory_db_path())))   # 11fs D3: runs a restart left behind
     tasks.start(app, globals())   # 11dh: long work -- its tables, its routes, and the worker that yields to the owner's chat
     # Reaching this UI is equivalent to sitting at the keyboard: it launches apps, types, and reads
     # files. Published on anything but loopback with no login, that is handed to whoever finds it.
@@ -18399,7 +18401,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
     metrics_increment("agent_runs_total", 1)
     ensure_observability_context(prefix="agent", run_id=run_id, phase="agent_run", step=0)
     set_observability_context_fields(cloud=_cloud or None, machine=_machine or None, via_channel=(str(getattr(payload, "conversation_id", "") or "") == "channel") or None)   # 11cx: every model call of this run reads it; absent = local. 11da: every tool call reads machine
-    _cloud = _cloud or await claude_offer.at_start(str(get_memory_db_path()), run_id=run_id, goal=goal, ctx=get_observability_context(), channel=str(getattr(payload, "conversation_id", "") or "") == "channel", set_lane=set_observability_context_fields)   # 11fs D2: a code change, or past the local context
+    _cloud = await claude_offer.at_start(str(get_memory_db_path()), run_id=run_id, goal=goal, ctx=get_observability_context(), channel=str(getattr(payload, "conversation_id", "") or "") == "channel", set_lane=set_observability_context_fields, current=_cloud)   # 11fs D2: a code change, or past the local context
 
     model = get_model(payload.model)
     model_roles = get_agent_model_roles(model)
@@ -19207,6 +19209,15 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                 metadata={"response_preview": final_response[:100]},
             )
             return build_response()
+
+        # --- 11fs D3: a code change on Claude, in one of his projects: Claude Code in a worktree, never merged ---
+        if not resume_source_state and claude_code_lane.wanted(get_observability_context(), goal):
+            final_response = await claude_code_lane.answer(owner_ports(), str(get_memory_db_path()), run_id=run_id, goal=goal, ctx=get_observability_context())
+            if final_response:
+                trace.append({"step": 1, "action": "respond", "response": final_response, "reason": "claude_code"})
+                append_memory("agent_final_response", final_response)
+                emit_agent_event(run_id=run_id, event_type="run_complete", text="Handed to Claude Code (or offered its install).", metadata={})
+                return build_response()
 
         # --- 10at row C: a long pasted note is material, not orders (runs 566/567) ---
         if not resume_source_state and pasted_material(goal):

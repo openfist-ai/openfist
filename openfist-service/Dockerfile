@@ -49,6 +49,7 @@ COPY channel.py /app/channel.py
 COPY channel_matrix.py /app/channel_matrix.py
 COPY cloud_lane.py /app/cloud_lane.py
 COPY claude_offer.py /app/claude_offer.py
+COPY claude_code_lane.py /app/claude_code_lane.py
 COPY community_discord.py /app/community_discord.py
 COPY deliverable.py /app/deliverable.py
 COPY feeds.py /app/feeds.py

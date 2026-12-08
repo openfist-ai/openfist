@@ -32,6 +32,7 @@ async def act(ports: Any, t: Dict[str, Any], action: str, args: Dict[str, Any], 
         project = None
     ctx = dict(run_id=f"task-{t['id']}", phase="task", step=n, owner_request=owner_request_of(t), untrusted=list(st.get("untrusted") or []),
                task_owner_request=owner_request_of(t), task_untrusted=list(st.get("untrusted") or []), cloud=None, machine=None, owner_lane=None,
+               task_cloud=str((st.get("cloud") or {}).get("provider") or "") or None,   # 11fs: his Claude words for the task reach its sub-runs
                owner_scope=projects.scope_text(project) or None)   # 11ev: his project's folder and commands count as his words
     echo = injection_boundary.echoes_agent_text(args, st.get("agent_text") or [], owner_request_of(t)) \
         if action not in ("ask_owner", "finish", "project_status") else ""

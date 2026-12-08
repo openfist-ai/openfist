@@ -318,7 +318,7 @@ def test_the_lane_is_wired_at_the_chokepoint_and_never_a_planners():
     assert '"__cloud__": cloud_lane.run_step' in MAIN and '"secret": cloud_lane.accept_answer' in MAIN
     assert "cloud_lane.compile_cloud(_og, host_tools_set)" in MAIN
     # the owner-lane tools are refused at the one chokepoint unless the call came through cloud_lane's door
-    assert '_OWNER_LANE_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete"}' in MAIN
+    assert '_OWNER_LANE_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete",' in MAIN
     chk = MAIN[MAIN.index("async def runner_execute_tool("):MAIN.index("async def runner_execute_tool(") + 3000]
     assert 'if safe_tool in _OWNER_LANE_TOOLS and not get_observability_context().get("owner_lane"):' in chk and '"refused": "owner_lane"' in chk
     assert "credential_gate.scrub(dict(args or {}))" in chk                                         # a refusal never echoes a key

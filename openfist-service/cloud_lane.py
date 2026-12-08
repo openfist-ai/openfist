@@ -18,6 +18,7 @@ Phrases: "connect the cloud" / "add my anthropic key" / "add my openai key"; "fo
 this: <request>", "<request> (use the cloud)", "ask claude <question>", "ask gpt <question>".
 """
 import asyncio
+import json
 import os
 import re
 import sqlite3
@@ -39,6 +40,10 @@ _PROV = r"(?P<prov>anthropic|claude|openai|gpt|chatgpt)"
 _CONNECT_RE = re.compile(r"^(?:please )?(?:connect|set ?up|enable|turn on)(?: the| my)? (?:cloud(?: lane| ai)?|" + _PROV + r")(?: key| api key| lane)?[.!]?$", re.I)
 _ADD_KEY_RE = re.compile(r"^(?:please )?(?:add|store|save|use|enter|set) (?:my |an? |the )?" + _PROV + r" (?:api )?key[.!]?$", re.I)
 _FORGET_RE = re.compile(r"^(?:please )?(?:forget|remove|delete|drop|disconnect|turn off|disable)(?: the| my)? (?:cloud(?: lane| ai)?(?: key)?|" + _PROV + r"(?: (?:api )?key)?)[.!]?$", re.I)
+ACTIONS: Dict[str, Any] = {}   # action -> async (what, ports, db, run_id=) -> (ok, public, summary), registered by the module that owns it
+_CC_INSTALL_RE = re.compile(r"^(?:please )?(?:install|set up|setup|get)(?: the)? claude code(?: (?:on|for) (?:this pc|openfist))?[.!]?$", re.I)   # 11fs D3
+_CC_STATUS_RE = re.compile(r"^(?:is claude code (?:installed|set up|there|on this pc)|claude code (?:status|runs?)|"
+                           r"(?:what|how) (?:did|is) claude code (?:do|doing)(?: on it)?)\??$", re.I)
 _STATUS_RE = re.compile(r"^(?:is (?:the )?cloud (?:connected|on|set up)|cloud status|(?:which|what) cloud (?:is|am i) (?:connected|using)|is " + _PROV + r" connected)\??$", re.I)
 _MODEL_RE = re.compile(r"^(?:please )?(?:set|use) (?:the )?(?:" + _PROV + r" )?(?:cloud )?model (?:to )?(?P<model>[A-Za-z0-9][\w.\-:]{1,80})[.!]?$", re.I)
 
@@ -126,12 +131,14 @@ def spent_today_usd(db_path: Any) -> float:
         return 0.0
 
 
-def _count(db_path: Any, provider: str, bytes_out: int, bytes_in: int, error: str = "") -> None:
+def _count(db_path: Any, provider: str, bytes_out: int, bytes_in: int, error: str = "", usd: Optional[float] = None) -> None:
+    """One call counted: the day's spend (`usd` when the caller knows it -- Claude Code reports its own -- else the
+    estimate from bytes) and the provider's totals."""
     try:
         with _conn(db_path) as conn:
             conn.execute("INSERT INTO cloud_spend(day, usd, calls) VALUES(?,?,1) ON CONFLICT(day) DO UPDATE SET "
                          "usd=cloud_spend.usd+excluded.usd, calls=cloud_spend.calls+1",
-                         (time.strftime("%Y-%m-%d"), estimate_usd(int(bytes_out), int(bytes_in))))
+                         (time.strftime("%Y-%m-%d"), float(usd) if usd is not None else estimate_usd(int(bytes_out), int(bytes_in))))
             conn.execute("INSERT INTO cloud_state(provider, calls, bytes_out, bytes_in, last_used_at, last_error) VALUES(?,?,?,?,?,?) ON CONFLICT(provider) DO UPDATE SET "
                          "calls=cloud_state.calls+excluded.calls, bytes_out=cloud_state.bytes_out+excluded.bytes_out, bytes_in=cloud_state.bytes_in+excluded.bytes_in, "
                          "last_used_at=excluded.last_used_at, last_error=excluded.last_error",
@@ -156,6 +163,10 @@ def parse_request(goal: str) -> Optional[Dict[str, Any]]:
     m = _FORGET_RE.match(text)
     if m:
         return {"action": "disconnect", "provider": provider_name(m.groupdict().get("prov") or "") or ""}
+    if _CC_INSTALL_RE.match(text):
+        return {"action": "claude_code_install"}
+    if _CC_STATUS_RE.match(text):
+        return {"action": "claude_code_status"}
     if _STATUS_RE.match(text):
         return {"action": "status"}
     m = _MODEL_RE.match(text)
@@ -351,6 +362,9 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
         return _out(True, {"provider": p, "model": model_for(db, p)}, f"The {LABELS[p]} model is now {model_for(db, p)}.")
     if what == "status":
         return _out(True, {"connected": connected(db)}, status_line(db))
+    if what in ACTIONS:     # 11fs D3: Claude Code's install offer and its runs (claude_code_lane registers them)
+        ok, public, summary = await ACTIONS[what](what, ports, db, run_id=str(run_id))
+        return _out(ok, public, summary)
     return _out(False, {}, "I didn't understand that cloud request.")
 
 
@@ -362,12 +376,21 @@ def _ollama_shape(res: Dict[str, Any], provider: str) -> Dict[str, Any]:
             "_openfist_cloud": {"provider": provider, "bytes_out": int(res.get("bytes_out") or 0), "bytes_in": int(res.get("bytes_in") or 0)}}
 
 
-async def chat(ports: Any, provider: str, messages: List[Dict[str, Any]], max_tokens: int = 0, why: str = "") -> Dict[str, Any]:
+def with_schema(messages: List[Dict[str, Any]], schema: Any) -> List[Dict[str, Any]]:
+    """11fs: a step call that asks the local runtime for JSON in a schema asks Claude in words (the lane has no format)."""
+    if not isinstance(schema, dict) or not schema:
+        return list(messages or [])
+    rule = "Answer with exactly one JSON object that matches this JSON Schema, and nothing else:\n" + json.dumps(schema)[:6000]
+    return list(messages or []) + [{"role": "system", "content": rule}]
+
+
+async def chat(ports: Any, provider: str, messages: List[Dict[str, Any]], max_tokens: int = 0, why: str = "", schema: Any = None) -> Dict[str, Any]:
     """One completion through the host's `cloud_complete` (the one chokepoint: a ledger line, an egress entry). The
     reply has Ollama's shape so every caller of provider_chat is unchanged. A failure raises: the owner asked for the
     cloud, so the run says what went wrong instead of quietly answering locally."""
     db = getattr(ports, "db_path", "") or ""
     model = model_for(db, provider)
+    messages = with_schema(messages, schema)
     sent = sum(len(str((m or {}).get("content") or "")) for m in messages or [])
     try:
         res = _inner(await _owner_tool(ports)(tool="cloud_complete", args={"provider": provider, "model": model, "messages": list(messages or []),

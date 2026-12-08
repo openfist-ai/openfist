@@ -40,6 +40,7 @@ import uvicorn
 from platform_backends import get_platform_backend
 import ui_automation
 import cloud_keys  # 11cx: the cloud lane's hands -- the only code that holds a cloud API key or speaks to a cloud provider
+import claude_code  # 11fs D3: Claude Code, headless in a worktree, for a code change; the key reaches only its process
 import discord_bot  # 11fm: the community Discord's hands -- the only code that holds the bot token or speaks to Discord
 import fleet_beacon  # 11da: the fleet's eyes and voice on this machine (mDNS/DNS-SD, LAN only)
 import address_note  # 11ea: where this agent can be reached, written to the repo folder
@@ -179,6 +180,11 @@ RELEASED_HOST_CONTROL_TOOLS: set[str] = {
     "secret_forget",
     "secret_status",
     "cloud_complete",
+    # 11fs D3: Claude Code in a worktree (the key by name into that process only), and its install offer.
+    "claude_code_status",
+    "claude_code_install",
+    "claude_code_run",
+    "claude_code_result",
     # 11fm: the community Discord. Nothing until the owner types the bot token into the dialog; discord.com and its
     # gateway are the only hosts; members' questions are queued as text, answered by the service with no tools.
     "discord_connect",
@@ -289,6 +295,10 @@ TRUST_PROFILE_TOOLSETS: Dict[str, set[str]] = {
         "secret_forget",
         "secret_status",
         "cloud_complete",
+        "claude_code_status",   # 11fs D3
+        "claude_code_install",
+        "claude_code_run",
+        "claude_code_result",
         "discord_connect",   # 11fm
         "discord_disconnect",
         "discord_status",
@@ -4994,6 +5004,27 @@ def _record_pump_browser_pages() -> None:
     run_on_playwright_thread(_record_drain_browser_pages)
 
 
+def _claude_code_job_state(job_id: str) -> Dict[str, Any]:
+    """11fs D3: a Claude Code job as the result reader needs it -- running, exit, and its (masked) log."""
+    rec = host_jobs.get(JOBS_DIR, str(job_id or ""), boot=agent_log.BOOT_ID) if job_id else None
+    if rec is None:
+        return {"running": False, "exit_code": None, "log_text": ""}
+    try:
+        text = host_jobs.log_path(JOBS_DIR, str(job_id)).read_text(encoding="utf-8", errors="replace")[-200_000:]
+    except OSError:
+        text = ""
+    return {"running": bool(rec.get("running")), "exit_code": rec.get("exit_code"), "log_text": secret_vault.mask(text)}
+
+
+def handle_claude_code(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        if tool == "claude_code_run":       # 11fs: what leaves is masked first (the vault's, the cloud keys', the .env's secrets)
+            args = {**args, "prompt": secret_vault.mask(str(args.get("prompt") or ""))}
+        return claude_code.handle(tool, args, _claude_code_job_state)
+    except claude_code.ClaudeCodeError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+
+
 def handle_cloud(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
     """11cx: the cloud lane's four tools. A key arrives as `secret`, goes to the OS credential store, and is never
     echoed -- a CloudError's text is sanitised by the module before it becomes the HTTP reply."""
@@ -5184,7 +5215,12 @@ def _start_detached_job(script: str, language: str, cwd: str, args: Dict[str, An
     base.mkdir(parents=True, exist_ok=True)
     try:
         script, _secret_env, _secret_names = secret_vault.resolve(script, lang)   # 11fj.6 (S7)
+        if args.get("cloud_env"):     # 11fs D3: a key by NAME; its value joins this process's environment as it starts
+            _secret_env = {**(_secret_env or {}), **claude_code.key_env(str(args.get("cloud_env")))}
+            _secret_names = list(_secret_names or []) + [f"cloud-{args.get('cloud_env')}"]
     except job_tools.ToolError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+    except claude_code.ClaudeCodeError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from None
     # the key's own setting, or the one job_start recorded with the key (the pump has no caller): a caller can only add it
     low = bool(getattr(CURRENT_KEY.get(), "os_roots", False)) or bool(args.get("os_roots"))
@@ -5266,7 +5302,7 @@ def _job_start_from_spec(spec: Dict[str, Any], stamp: str, below_normal: bool) -
     return _start_detached_job(str(spec.get("script") or ""), str(spec.get("language") or "auto"), cwd,
                                {"label": spec.get("label") or "", "holds": spec.get("holds") or [], "key": spec.get("key") or "",
                                 "exit_rule": spec.get("exit_rule", True), "os_roots": bool(spec.get("os_roots")),
-                                "os_roots_env": spec.get("os_roots_env") or {}},
+                                "os_roots_env": spec.get("os_roots_env") or {}, "cloud_env": spec.get("cloud_env") or ""},
                                stamp=stamp, below_normal=below_normal, standard=spec.get("standard_user"))
 
 
@@ -5295,6 +5331,9 @@ def owner_presence_now() -> Dict[str, Any]:
                                 idle_limit=owner_presence.idle_threshold(cfg))
 
 
+claude_code.bind(lambda spec: _job_start_from_spec(spec, host_jobs.new_stamp(), False), JOBS_DIR,     # 11fs D3
+                 Path(os.getenv("OPENFIST_CLAUDE_WORKTREES", "") or (JOBS_DIR.parent / "claude-worktrees")),
+                 cloud_keys.read_secret, run_quiet=lambda argv, timeout: quiet_run(argv, capture_output=True, text=True, timeout=timeout))
 job_tools.bind(job_tools.Context(JOBS_DIR, agent_log.BOOT_ID, start_job=_job_start_from_spec, presence=owner_presence_now,
                                  prepare=_job_prepare,
                                  caller=lambda: "owner" if CURRENT_KEY.get().master else CURRENT_KEY.get().id))
@@ -5850,6 +5889,8 @@ def _dispatch_tool_unlocked(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return handle_record(tool, args)
     if tool in cloud_keys.TOOLS:
         return handle_cloud(tool, args)
+    if tool in claude_code.TOOLS:
+        return handle_claude_code(tool, args)
     if tool in discord_bot.TOOLS:
         return handle_discord(tool, args)
     if tool in fleet_beacon.TOOLS:

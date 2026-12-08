@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import injection_boundary
 import code_worker
 import ledger
-import forge_worker, projects, prompt_reuse  # noqa: E401 -- 11fj.2: prompt reuse measured; 11fj.20: forged tools (this file is at its line cap)
+import forge_worker, projects, prompt_reuse, claude_offer  # noqa: E401 -- 11fj.2: prompt reuse measured; 11fj.20: forged tools; 11fs: a task's Claude lane (this file is at its line cap)
 
 LOGGER = logging.getLogger("openfist.tasks")
 WORKFLOW = "tasks.manage"
@@ -121,7 +121,7 @@ def all_tasks(db_path: Any, limit: int = 30) -> List[Dict[str, Any]]:
     return [_row(r) for r in rows]
 
 
-def create(db_path: Any, goal: str, *, title: str = "", source: str = "chat", max_steps: int = 0, max_minutes: float = 0.0) -> Dict[str, Any]:
+def create(db_path: Any, goal: str, *, title: str = "", source: str = "chat", max_steps: int = 0, max_minutes: float = 0.0, cloud: str = "") -> Dict[str, Any]:
     goal = re.sub(r"\s+", " ", str(goal or "")).strip()[:2000]
     if not goal:
         raise ValueError("a task needs words: what should I work on?")
@@ -131,7 +131,7 @@ def create(db_path: Any, goal: str, *, title: str = "", source: str = "chat", ma
     with _conn(db_path) as conn:
         cur = conn.execute("INSERT INTO tasks(created_at, updated_at, goal, title, source, status, max_steps, max_minutes, state_json) "
                            "VALUES(?,?,?,?,?,?,?,?,?)", (_now(), _now(), goal, title, str(source or "chat")[:20], "queued", steps, minutes,
-                                                       json.dumps(new_state())))
+                                                       json.dumps({**new_state(), **({"cloud": {"provider": cloud, "since": _now()}} if cloud else {})})))   # 11fs: his Claude words carry
         task_id = int(cur.lastrowid)
     event(db_path, task_id, "created", f"Task {task_id} queued: {title}", {"max_steps": steps, "max_minutes": minutes})
     wake()
@@ -968,7 +968,7 @@ async def tick(ports: Any) -> str:
     _STATE["yield_noted"] = 0
     _STATE["current"] = t["id"]
     try:
-        with ports.scope(run_id=f"task-{t['id']}", phase="task", step=int(t.get("steps") or 0) + 1):   # every model call of a step is the task's
+        with ports.scope(run_id=f"task-{t['id']}", phase="task", step=int(t.get("steps") or 0) + 1, **(await claude_offer.task_lane(ports.db_path, t))):   # every model call of a step is the task's; 11fs: on Claude only by his yes
             return await step(ports, t)
     finally:
         _STATE["current"] = 0

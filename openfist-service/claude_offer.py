@@ -40,6 +40,8 @@ STEPS_PRICED = 6              # the model calls an offer is priced for (the rest
 REPLY_BYTES = 2000            # a guess at each answer's size, for the estimate
 _OFFERED: Dict[str, set] = {}     # run id -> reasons already offered in it
 _GRANTS: Dict[str, str] = {}      # run id -> "always" | "once": how the offer was allowed (the budget binds "always")
+_WORDS: Dict[str, str] = {}       # run id -> the provider his own words named in it (a task made in that run carries it)
+TASK_WORDS = "his words for the task"
 
 _CODE_RE = re.compile(
     r"\b(?:implement|refactor|(?:fix|debug)\s+(?:the|this|a|my)\s+(?:bug|crash|error|test|code|function|script)|"
@@ -187,9 +189,33 @@ async def _offer(db_path: Any, reason: str, what: str, chars: int, *, run_id: An
     return PROVIDER
 
 
+def words_for(run_id: Any) -> str:
+    """The provider his own words named in this run ('' when none): a task created in it carries that yes (11fs)."""
+    return _WORDS.get(str(run_id or ""), "")
+
+
+def carried_ok(db_path: Any) -> bool:
+    """A task's carried yes holds unless he said "never", and stops at the daily budget (then the offers ask again)."""
+    return permissions.cloud_decision(db_path, attended=False, own_words=True) != "never" and \
+        cloud_lane.spent_today_usd(db_path) < permissions.cloud_daily_budget_usd()
+
+
 async def at_start(db_path: Any, *, run_id: Any, goal: str, ctx: Dict[str, Any], channel: bool = False,
-                   set_lane: Callable[..., Any]) -> str:
-    """Before planning: a code change, or material past the local context. The provider when allowed, else ''."""
+                   set_lane: Callable[..., Any], current: str = "") -> str:
+    """Before planning: a code change, or material past the local context. The provider when allowed, else ''.
+    `current` is the lane his own words already chose (kept, and remembered for a task made in this run); a task's
+    sub-run carries the task's yes (`task_cloud`)."""
+    rid = str(run_id or "")
+    if current:
+        if not str((ctx or {}).get("cloud_why") or "").startswith("offer"):
+            _WORDS[rid] = current
+            while len(_WORDS) > 500:
+                _WORDS.pop(next(iter(_WORDS)))
+        return current
+    carried = str((ctx or {}).get("task_cloud") or "")
+    if carried and not channel and carried_ok(db_path):
+        set_lane(cloud=carried, cloud_why=TASK_WORDS)
+        return carried
     if code_change(goal):
         return await _offer(db_path, "this is a code change, and the local model is not a code worker", "the request",
                             len(goal) + 4000, run_id=run_id, ctx=ctx, channel=channel, set_lane=set_lane)
@@ -209,6 +235,34 @@ async def on_failures(db_path: Any, *, run_id: Any, goal: str, trace: List[Any],
     recent = json.dumps([t for t in (trace or [])[-8:] if isinstance(t, dict)], default=str)
     return await _offer(db_path, reason, "the request and its last steps", len(goal) + min(len(recent), 12000) + 4000,
                         run_id=run_id, ctx=ctx, channel=channel, set_lane=set_lane)
+
+
+async def task_lane(db_path: Any, t: Dict[str, Any]) -> Dict[str, Any]:
+    """11fs: the cloud fields for one step of a task's own model calls ({} = local). His words that made the task are
+    his yes for it; otherwise the offer fires when the task's steps failed twice in a row, and goes ahead only under
+    "always" (a task is unattended: anything else files the offer in the tray and the step stays local)."""
+    try:
+        return await _task_lane(db_path, t)
+    except Exception:  # noqa: BLE001 - a lane that cannot be worked out is local; the task's step must still run
+        return {}
+
+
+async def _task_lane(db_path: Any, t: Dict[str, Any]) -> Dict[str, Any]:
+    st = (t or {}).get("state") or {}
+    rid = f"task-{(t or {}).get('id')}"
+    carried = str((st.get("cloud") or {}).get("provider") or "")
+    if carried:
+        return {"cloud": carried, "cloud_why": TASK_WORDS} if carried_ok(db_path) else {}
+    if _GRANTS.get(rid):
+        return {"cloud": PROVIDER, "cloud_why": "offer: allowed earlier in this task"}    # lane() keeps "always" in budget
+    if max(int(st.get("fails") or 0), int(st.get("bad_steps") or 0)) < FAILURES:
+        return {}
+    goal = str((t or {}).get("goal") or "")
+    fields: Dict[str, Any] = {}
+    got = await _offer(db_path, "the local model failed twice in a row on this task", "the task's request and its recent steps",
+                       len(goal) + 12000, run_id=rid, ctx={"task_owner_request": goal, "unattended": True}, channel=False,
+                       set_lane=lambda **kw: fields.update(kw))
+    return fields if got else {}
 
 
 def forget_run(run_id: Any) -> None:
