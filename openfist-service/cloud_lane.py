@@ -45,11 +45,18 @@ _MODEL_RE = re.compile(r"^(?:please )?(?:set|use) (?:the )?(?:" + _PROV + r" )?(
 _USE_PREFIX_RE = re.compile(r"^(?:use|using|with) the cloud(?: (?:for|on) this(?: one)?)?[:,\-]?\s+(?P<rest>.+)$", re.I | re.S)
 _USE_SUFFIX_RE = re.compile(r"^(?P<rest>.+?)(?:[,;.]\s*|\s+)[\(\[]?(?:use|using) the cloud(?: (?:for|on) this(?: one)?)?[\)\]]?[.!]?$", re.I | re.S)
 _ASK_RE = re.compile(r"^ask " + _PROV + r"(?: (?:this|about this))?[:,\-]?\s+(?P<rest>.+)$", re.I | re.S)
+# 11fs / 10at row D (runs 564, 565, 568): "Using your connection to Claude via API ...", "Leveraging Claude, resume ...",
+# "Work on this by leveraging Claude: ..." -- his words naming Claude are the cloud lane, wherever they sit.
+_CLAUDE = r"(?:claude|anthropic|(?:your|the|my)\s+(?:connection\s+to\s+)?claude(?:\s+(?:via|through)\s+(?:the\s+)?api)?|(?:the\s+)?claude\s+api)"
+_CLAUDE_PREFIX_RE = re.compile(r"^(?:please\s+)?(?:by\s+)?(?:leveraging|using|use|with|via|through)\s+" + _CLAUDE + r"\b[,:\-]?\s+(?P<rest>.+)$", re.I | re.S)
+_CLAUDE_INFIX_RE = re.compile(r"^(?P<pre>.{2,80}?)\s+(?:by\s+)?(?:leveraging|using|with|via|through)\s+" + _CLAUDE + r"\s*[:,\-]\s*(?P<rest>.+)$", re.I | re.S)
+_CLAUDE_SUFFIX_RE = re.compile(r"^(?P<rest>.+?)(?:[,;.]\s*|\s+)[\(\[]?(?:by\s+)?(?:leveraging|using|with|via)\s+" + _CLAUDE + r"[\)\]]?[.!]?$", re.I | re.S)
 _ASK_CLOUD_RE = re.compile(r"^ask the cloud[:,\-]?\s+(?P<rest>.+)$", re.I | re.S)
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS cloud_state (provider TEXT PRIMARY KEY, connected_at TEXT, model TEXT, calls INTEGER DEFAULT 0, "
     "bytes_out INTEGER DEFAULT 0, bytes_in INTEGER DEFAULT 0, last_used_at TEXT, last_error TEXT)",
+    "CREATE TABLE IF NOT EXISTS cloud_spend (day TEXT PRIMARY KEY, usd REAL DEFAULT 0, calls INTEGER DEFAULT 0)",
 )
 
 
@@ -103,9 +110,28 @@ def clear_connected(db_path: Any, provider: str) -> None:
         conn.execute("DELETE FROM cloud_state WHERE provider=?", (provider,))
 
 
+USD_PER_MTOK_IN, USD_PER_MTOK_OUT = 3.0, 15.0     # an estimate for the daily budget (11fs), not a bill
+
+
+def estimate_usd(bytes_out: int, bytes_in: int) -> float:
+    return round(bytes_out / 4 / 1e6 * USD_PER_MTOK_IN + bytes_in / 4 / 1e6 * USD_PER_MTOK_OUT, 4)
+
+
+def spent_today_usd(db_path: Any) -> float:
+    try:
+        with _conn(db_path) as conn:
+            row = conn.execute("SELECT usd FROM cloud_spend WHERE day=?", (time.strftime("%Y-%m-%d"),)).fetchone()
+        return float(row[0]) if row else 0.0
+    except sqlite3.Error:
+        return 0.0
+
+
 def _count(db_path: Any, provider: str, bytes_out: int, bytes_in: int, error: str = "") -> None:
     try:
         with _conn(db_path) as conn:
+            conn.execute("INSERT INTO cloud_spend(day, usd, calls) VALUES(?,?,1) ON CONFLICT(day) DO UPDATE SET "
+                         "usd=cloud_spend.usd+excluded.usd, calls=cloud_spend.calls+1",
+                         (time.strftime("%Y-%m-%d"), estimate_usd(int(bytes_out), int(bytes_in))))
             conn.execute("INSERT INTO cloud_state(provider, calls, bytes_out, bytes_in, last_used_at, last_error) VALUES(?,?,?,?,?,?) ON CONFLICT(provider) DO UPDATE SET "
                          "calls=cloud_state.calls+excluded.calls, bytes_out=cloud_state.bytes_out+excluded.bytes_out, bytes_in=cloud_state.bytes_in+excluded.bytes_in, "
                          "last_used_at=excluded.last_used_at, last_error=excluded.last_error",
@@ -159,6 +185,15 @@ def split_request(goal: str) -> Tuple[str, str]:
     m = _USE_SUFFIX_RE.match(text)
     if m and m.group("rest").strip():
         return m.group("rest").strip(), "cloud"
+    m = _CLAUDE_PREFIX_RE.match(text)
+    if m and m.group("rest").strip():
+        return m.group("rest").strip(), "anthropic"
+    m = _CLAUDE_INFIX_RE.match(text)
+    if m and m.group("rest").strip():
+        return f"{m.group('pre').strip()}: {m.group('rest').strip()}", "anthropic"
+    m = _CLAUDE_SUFFIX_RE.match(text)
+    if m and m.group("rest").strip():
+        return m.group("rest").strip(), "anthropic"
     return text, ""
 
 

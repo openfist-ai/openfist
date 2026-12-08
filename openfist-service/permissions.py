@@ -27,6 +27,7 @@ Still locked, as REQUIREMENTS "What OpenFist is for" says: credentials, an act a
 Memory-only state is per request; decisions live in the owner's memory db. Stdlib + confirm_gate + ledger.
 """
 import asyncio
+import os
 import re
 import sqlite3
 import time
@@ -43,6 +44,7 @@ CATEGORIES: Dict[str, str] = {
     "system_files": "change Windows system files",
     "send": "send or post for you",
     "buy": "buy or pay",
+    "cloud": "use Claude for you",      # 11fs (10at row D): sending work to Claude is a permission, not a phrase
 }
 CHOICES = ("once", "always", "deny", "never")
 NEVER_CHOICES = ("once", "always", "never")          # a never asks whether to change it; "never" keeps it
@@ -300,7 +302,7 @@ def declined_reply(tool: str, category: str, what: str, stored_never: bool) -> D
 
 def _say(category: str) -> str:
     return {"delete": "deleting files", "admin": "admin changes", "outside_folders": "changing files outside your folders",
-            "system_files": "changing system files", "send": "sending", "buy": "buying"}[category]
+            "system_files": "changing system files", "send": "sending", "buy": "buying", "cloud": "using Claude"}[category]
 
 
 async def before(db_path: Any, tool: str, args: Any, owner_request: Any, run_id: Any) -> Optional[Dict[str, Any]]:
@@ -340,6 +342,7 @@ def forget_run(run_id: Any) -> None:
 
 # ============================================================================================ the owner's words
 _CAT_WORDS: Tuple[Tuple[str, Any], ...] = (
+    ("cloud", re.compile(r"\b(?:claude|anthropic|the\s+cloud(?:\s+lane)?|cloud\s+(?:ai|models?))\b", re.I)),
     ("system_files", re.compile(r"\b(?:system\s+files?|windows\s+files?|program\s+files|system\s+folders?)\b", re.I)),
     ("outside_folders", re.compile(r"\b(?:outside\s+(?:your|its|openfist'?s|the)\s+folders?|files?\s+outside|other\s+folders?|anywhere\s+on\s+(?:my|the)\s+(?:pc|computer|disk|drive))\b", re.I)),
     ("delete", re.compile(r"\b(?:delet\w*|remov\w*\s+files?|trash\w*|eras\w*)\b", re.I)),
@@ -444,3 +447,36 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
 def _say_short(category: Any) -> str:
     return {"delete": "delete files or folders", "admin": "make admin or system changes", "outside_folders": "change files outside its folders",
             "system_files": "change system files", "send": "send or post for you", "buy": "buy or pay"}.get(str(category), "act")
+
+
+# ------------------------------------------------------------------------------------------------ 11fs: the Claude door
+def cloud_daily_budget_usd() -> float:
+    try:
+        return max(0.0, float(os.getenv("OPENFIST_CLOUD_DAILY_BUDGET_USD", "10") or 10))
+    except ValueError:
+        return 10.0
+
+
+def cloud_decision(db_path: Any, *, attended: bool, spent_today_usd: float = 0.0, cost_usd: float = 0.0,
+                   own_words: bool = False) -> str:
+    """What may happen when OpenFist would use Claude (11fs). 'go' | 'ask' | 'wait' | 'never'.
+
+    His own words for this request ("leveraging Claude, ...") are his yes for it, unless he set "never" (then he is
+    warned and told how to change it). "always" goes on its own within the daily budget; past the budget it asks again.
+    Without "always", an attended run asks at the door (once / always / deny / never) and unattended work (a task, the
+    night loop) waits in the needs-you tray and the brief."""
+    stored = get(db_path, "cloud") or {}
+    decision = stored.get("decision", "")
+    if decision == "never":
+        return "never"
+    if own_words:
+        return "go"
+    if decision == "always" and spent_today_usd + cost_usd <= cloud_daily_budget_usd():
+        return "go"
+    return "ask" if attended else "wait"
+
+
+def cloud_never_reply() -> str:
+    stored_day = ""
+    return ("Using Claude is set to never, so I did not send this to Claude. Say \u201calways allow using Claude\u201d or "
+            "\u201cask me before using Claude\u201d to change it." + stored_day)

@@ -18888,6 +18888,8 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
     goal, _cloud_want = cloud_lane.split_request(goal)   # 11cx: "use the cloud for this: ..." is THIS run's lane; nothing else ever goes there
     goal, _machine = fleet.split_request(goal, fleet.member_names(str(get_memory_db_path())))   # 11da: "on <member>: ..." addresses THIS run to that machine
     _cloud = ""
+    if _cloud_want and permissions.cloud_decision(str(get_memory_db_path()), attended=True, own_words=True) == "never":
+        raise HTTPException(status_code=409, detail=permissions.cloud_never_reply())   # 11fs: his "never" holds, and says how to change it
     if _cloud_want:
         if str(getattr(payload, "conversation_id", "") or "") == "channel":
             raise HTTPException(status_code=403, detail=cloud_lane.NOT_FROM_PHONE)
