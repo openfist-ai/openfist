@@ -151,6 +151,12 @@ def _count(db_path: Any, provider: str, bytes_out: int, bytes_in: int, error: st
         pass
 
 
+def owner_model(db_path: Any, provider: str) -> str:
+    """The model he chose ("set the anthropic model to ..."), or '' -- then a tool with its own current default uses it."""
+    st = (state(db_path).get(provider) or {}) if db_path else {}
+    return str(st.get("model") or os.getenv(f"OPENFIST_CLOUD_MODEL_{provider.upper()}", "") or "")
+
+
 def model_for(db_path: Any, provider: str) -> str:
     st = (state(db_path).get(provider) or {}) if db_path else {}
     return str(st.get("model") or os.getenv(f"OPENFIST_CLOUD_MODEL_{provider.upper()}", "") or DEFAULT_MODELS[provider])

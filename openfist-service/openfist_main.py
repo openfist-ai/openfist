@@ -11715,7 +11715,7 @@ async def runner_execute(command: str, timeout_seconds: int, cwd: Optional[str])
 
 
 _OWNER_ONLY_TOOLS = {"browser_owner_view", "browser_owner_input"}
-_OWNER_LANE_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete", "claude_code_status", "claude_code_install", "claude_code_run", "claude_code_result"} | set(community_discord.COMMUNITY_TOOLS)   # 11cx: the cloud key and the cloud call; 11fm: the community bot -- the owner's lane, never a planner's
+_OWNER_LANE_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete", "claude_code_status", "claude_code_install", "claude_code_run", "claude_code_result", "claude_connect"} | set(community_discord.COMMUNITY_TOOLS)   # 11cx: the cloud key and the cloud call; 11fm: the community bot -- the owner's lane, never a planner's
 
 # 11z-B: while the owner is signing in FROM THE POP-UP, the run must stop scraping that same page.
 # Playwright is single-threaded per page, and the wait loop's 15s browser_wait held it so long that a

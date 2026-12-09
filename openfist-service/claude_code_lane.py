@@ -164,7 +164,9 @@ def _budget(db_path: Any, run_id: Any, ctx: Dict[str, Any]) -> float:
 
 
 async def answer(ports: Any, db_path: Any, *, run_id: Any, goal: str, ctx: Dict[str, Any]) -> str:
-    """The reply when Claude Code takes this code change; '' when it does not (no project named: the API lane answers)."""
+    """11fz: the model is his choice ("set the anthropic model to ..."), else Claude Code's own current default (a
+    fixed default here went stale: claude-sonnet-4-5 was retired on 2026-11-30).
+    The reply when Claude Code takes this code change; '' when it does not (no project named: the API lane answers)."""
     task_id = 0
     m = re.match(r"task-(\d+)$", str((ctx or {}).get("run_id") or ""))
     if m:
@@ -191,7 +193,7 @@ async def answer(ports: Any, db_path: Any, *, run_id: Any, goal: str, ctx: Dict[
     prompt = prompt_for(goal, project, test_command)
     try:
         res = await _call(ports, "claude_code_run", {"repo": str(project.get("folder")), "prompt": prompt, "test_command": test_command,
-                                                      "model": cloud_lane.model_for(db_path, PROVIDER), "budget_usd": budget,
+                                                      "model": cloud_lane.owner_model(db_path, PROVIDER), "budget_usd": budget,
                                                       "label": str(goal or "")[:90],
                                                       "quiet_only": not claude_offer.attended(ctx)}, timeout=90)   # 11fz NG2
     except Exception as exc:  # noqa: BLE001
