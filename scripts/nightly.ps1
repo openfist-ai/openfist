@@ -118,50 +118,19 @@ if ($genResults) {
 }
 
 # --- 6. self-improvement: one bounded cycle, kept only if it costs nothing that already worked --
-if (-not $SkipSelfImprove -and $fixedResults) {
+# 11fr: the cycle is scripts\selfimprove\loop.py's `cycle` -- the same code the service's night action starts (one
+# implementation): bench + held-out on the committed settings, propose, restart with --env-file .env --env-file
+# .env.selfimprove, bench + held-out again, the gate, and kept values written to the marked block in .env.
+if (-not $SkipSelfImprove) {
     Step "6/6 Self-improvement cycle"
-    $triageJson = Join-Path $evaluation "triage-$ts.json"
-    & python "scripts\bench\triage.py" $fixedResults.FullName --json --out $triageJson | Out-Null
-    $proposals = Join-Path $evaluation "self-improve-proposals.json"
-    $envOut = Join-Path $root ".env.selfimprove"
-    $proposeOut = & python "scripts\selfimprove\loop.py" "propose" "--triage" $triageJson "--proposals-out" $proposals "--env-out" $envOut
-    Write-Host ($proposeOut -join "`n")
-
-    $hasProposals = $false
-    if (Test-Path $proposals) {
-        try { $hasProposals = (((Get-Content $proposals -Raw | ConvertFrom-Json).proposals) | Measure-Object).Count -gt 0 } catch {}
-    }
-
-    if ($hasProposals) {
-        # The stack has to come back up with the candidate settings or the change means nothing.
-        Write-Host "restarting openfist with the candidate settings ..."
-        docker compose --env-file .env --env-file .env.selfimprove up -d --no-deps openfist | Out-Null
-        Start-Sleep -Seconds 20
-        $label = "nightly-candidate-$stamp"
-        Py @("scripts\bench\run_bench.py", "--repeats", "$Repeats", "--label", $label, "--agent-timeout", "$AgentTimeout") | Out-Null
-        $candidate = Get-ChildItem $resultsDir -Filter "*$label*.json" | Sort-Object LastWriteTime | Select-Object -Last 1
-        if ($candidate) {
-            $gateOut = & python "scripts\selfimprove\loop.py" "gate" "--before" $fixedResults.FullName "--after" $candidate.FullName "--proposals" $proposals "--env-out" $envOut
-            $kept = ($LASTEXITCODE -eq 0)
-            Write-Host ($gateOut -join "`n")
-            $sections += "## Self-improvement"
-            $sections += ""
-            $sections += '```'
-            $sections += ($proposeOut -join "`n")
-            $sections += ($gateOut -join "`n")
-            $sections += '```'
-            $sections += ""
-            if (-not $kept) {
-                Write-Host "reverting: restarting openfist on the committed settings" -ForegroundColor Yellow
-                docker compose --env-file .env up -d --no-deps openfist | Out-Null
-            }
-        }
-    } else {
-        $sections += "## Self-improvement"
-        $sections += ""
-        $sections += "No bounded change to try: nothing failed every repeat in a way a declared knob addresses."
-        $sections += ""
-    }
+    $cycleOut = & python "scripts\selfimprove\loop.py" "cycle"
+    Write-Host ($cycleOut -join "`n")
+    $sections += "## Self-improvement"
+    $sections += ""
+    $sections += '```'
+    $sections += ($cycleOut -join "`n")
+    $sections += '```'
+    $sections += ""
 }
 
 $sections -join "`n" | Set-Content -Path $report -Encoding UTF8

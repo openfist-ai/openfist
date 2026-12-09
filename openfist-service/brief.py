@@ -25,6 +25,7 @@ import learned_skills
 import ledger
 import reliability
 import scheduler
+import self_loop   # 11fr: the self-improvement scoreboard and nights
 import task_engine
 import semantic_index
 
@@ -103,8 +104,9 @@ def compose(db_path: Any, *, egress_entries: Optional[List[Dict[str, Any]]] = No
     fleet_line = fleet.brief_line(db_path)                                                       # 11da: only when there are members
     work = work_line(db_path, since)                                                             # E1 (11ff): what the night shift (any task) finished
     fixes = corrections_line(db_path)                                                            # T2 (11fj.16): the corrections that still go the old way
+    improve = self_loop.brief_line(db_path)                                                      # 11fr SI0/SI1: the scoreboard and last night's tuning
     return {"hours": hours, "since": since, "tray": tray, "acts": acts_summary, "acts_rows": acts[:10],
-            "campaigns": campaigns_view, "skills": skills, "semantic": semantic, "day": day, "cloud": cloud, "fleet": fleet_line, "work": work, "corrections": fixes,
+            "campaigns": campaigns_view, "skills": skills, "semantic": semantic, "day": day, "cloud": cloud, "fleet": fleet_line, "work": work, "corrections": fixes, "improve": improve,
             "bench_latest": bench_latest, "bench_trend": reliability.trend(bench_runs), "bench_recent": [r for r in bench_runs if str(r.get("finished_at") or "") >= since],
             "schedules": schedules, "ticker_alive": ticker, "sched_runs": len(sched_runs), "sched_failed": sched_failed,
             "queue_new": queue_new, "queue_added": queue_added, "applied_recent": applied_recent, "outcomes_recent": outcomes_recent,
@@ -260,7 +262,7 @@ def render(b: Dict[str, Any]) -> str:
         lines.append("Changed: nothing — no files, keys, clicks, scripts or restarts.")
     lines.append("")
     lines.append(reliability_line(b))
-    for extra in (campaigns_line(b), skills_line(b), str(b.get("semantic") or ""), str(b.get("day") or ""), str(b.get("cloud") or ""), str(b.get("fleet") or ""), str(b.get("work") or ""), str(b.get("corrections") or "")):   # 11co, 11cs, 11cx, 11da, 11ff, 11fj.16
+    for extra in (campaigns_line(b), skills_line(b), str(b.get("semantic") or ""), str(b.get("day") or ""), str(b.get("cloud") or ""), str(b.get("fleet") or ""), str(b.get("work") or ""), str(b.get("corrections") or ""), str(b.get("improve") or "")):   # 11co, 11cs, 11cx, 11da, 11ff, 11fj.16, 11fr
         if extra:
             lines.append(extra)
     lines.append("")

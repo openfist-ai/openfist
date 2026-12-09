@@ -289,7 +289,7 @@ def test_the_module_is_stdlib_only_and_reaches_the_host_only_to_notify():
         elif isinstance(node, ast.ImportFrom):
             imported.add((node.module or "").split(".")[0])
     # ledger 11cc, triggers 11cd: memory-only; reliability 11ce: the ticker collects a running bench from its log (file_fetch, read-only)
-    assert imported <= {"asyncio", "hashlib", "logging", "os", "re", "sqlite3", "datetime", "typing", "zoneinfo", "ledger", "triggers", "reliability", "semantic_index", "activity", "model_residency", "everyday", "night_presence"}   # 11dv: the embedding backfill waits while the card is lent; 11fj.1: Windows' Task Scheduler listed beside its own (read-only); 11fj.15: owner presence (read-only) starts a waiting night shift early
+    assert imported <= {"asyncio", "hashlib", "logging", "os", "re", "sqlite3", "datetime", "typing", "zoneinfo", "ledger", "triggers", "reliability", "semantic_index", "activity", "model_residency", "everyday", "night_presence", "self_loop"}   # 11fr: the self-improvement night (self_loop starts loop.py on the host through run_script, detached, and reads its log back; its own tests pin that); 11dv: the embedding backfill waits while the card is lent; 11fj.1: Windows' Task Scheduler listed beside its own (read-only); 11fj.15: owner presence (read-only) starts a waiting night shift early
     tools = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.endswith("_send")}
     assert tools == {"notification_send"}
     assert "compile_host_fast_path_workflow" not in src and "planner" not in src.lower().replace("the planner", "")
@@ -298,7 +298,7 @@ def test_the_module_is_stdlib_only_and_reaches_the_host_only_to_notify():
 def test_the_service_wires_the_scheduler_with_exactly_the_registered_actions():
     src = io.open(REPO / "openfist-service" / "openfist_main.py", encoding="utf-8").read()
     assert "\nimport scheduler" in src
-    assert 'SCHEDULED_ACTIONS = {"job.discover": job_discovery.discover_scheduled, "job.mail_sync": job_mail.sync_scheduled, "brief.daily": brief.brief_scheduled, "janitor.plan": janitor.plan_action, "notify": triggers.notify_action, "bench.nightly": reliability.bench_scheduled, "mod.watch": mod_watch.watch_scheduled, "feed.poll": feeds.poll_scheduled, "task.start": tasks.start_scheduled, "remind": scheduler.remind_scheduled, "perf.review": selfperf.review_scheduled}' in src
+    assert 'SCHEDULED_ACTIONS = {"job.discover": job_discovery.discover_scheduled, "job.mail_sync": job_mail.sync_scheduled, "brief.daily": brief.brief_scheduled, "janitor.plan": janitor.plan_action, "notify": triggers.notify_action, "bench.nightly": reliability.bench_scheduled, "mod.watch": mod_watch.watch_scheduled, "feed.poll": feeds.poll_scheduled, "task.start": tasks.start_scheduled, "remind": scheduler.remind_scheduled, "perf.review": selfperf.review_scheduled, "improve.nightly": self_loop.improve_scheduled}' in src
     assert "scheduler.run_forever(str(get_memory_db_path()), SCHEDULED_ACTIONS, owner_ports, _SCHEDULER[\"stop\"])" in src
     assert '_SCHEDULER["stop"].set()' in src
     # the Event is created at start-up, never at import: on Python 3.9 asyncio.Event() binds the current loop and

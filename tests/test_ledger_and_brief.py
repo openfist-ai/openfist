@@ -304,7 +304,7 @@ def test_the_brief_needs_no_model_and_no_network():
             elif isinstance(node, ast.ImportFrom):
                 imported.add((node.module or "").split(".")[0])
         # 11ce: reliability supplies the bench history/trend (reads of the memory DB); the brief still calls no host tool. 11fd: hashlib chains the ledger (S12)
-        assert imported <= {"json", "re", "sqlite3", "time", "typing", "hashlib", "task_engine", "credential_gate", "job_outcomes", "ledger", "scheduler", "reliability", "campaigns", "learned_skills", "semantic_index", "activity", "cloud_lane", "fleet", "corrections"}, name   # 11fj.16: the compile step only (no tool, no model)
+        assert imported <= {"json", "re", "sqlite3", "time", "typing", "hashlib", "task_engine", "credential_gate", "job_outcomes", "ledger", "scheduler", "reliability", "campaigns", "learned_skills", "semantic_index", "activity", "cloud_lane", "fleet", "corrections", "self_loop"}, name   # 11fj.16: the compile step only (no tool, no model); 11fr: self_loop.brief_line reads the DB only
         attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
         assert not attrs & {"execute_tool", "chat", "urlopen", "IMAP4_SSL", "search_docs"}, name
 

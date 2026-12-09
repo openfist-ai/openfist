@@ -129,3 +129,38 @@ def test_the_cli_refuses_to_train_below_the_gate(tmp_path, capsys):
     results.write_text(json.dumps({"results": [{"run_id": "r1", "passed": True, "task": "a"}, {"run_id": "r2", "passed": False}]}))
     assert cli.main(["import-bench", str(results), "--db", db]) == 0
     assert D.verified_runs(db) == {"r1": "bench"}
+
+
+# --------------------------------------------------------------------------- 11fr SI5: his words switch capture
+@pytest.mark.parametrize("words,on", [
+    ("turn off training capture", False), ("Turn training capture off.", False), ("stop capturing training data", False),
+    ("disable the training data capture", False), ("turn on training capture", True), ("start training capture", True),
+    ("resume training capture please", True), ("how many training pairs do you have?", None), ("turn off the lights", None),
+])
+def test_his_words_turn_training_capture_off_and_on(words, on):
+    assert D.parse_capture(words) is on
+    wf = D.compile_distill(words, set())
+    if on is None:
+        assert wf is None or "capture" not in wf["inputs"]
+    else:
+        assert wf["steps"][0] == {"tool": "__distill__", "args": {"capture": on}}
+
+
+def test_turning_capture_off_holds_now_and_after_a_restart(tmp_path, monkeypatch):
+    import asyncio
+    import types
+    import env_settings
+    env = tmp_path / ".env"
+    with open(env, "w", encoding="utf-8", newline="") as fh:
+        fh.write("A=1\r\n#OPENFIST_LLM_TRAINING_CAPTURE=true\r\n")
+    monkeypatch.setattr(env_settings, "ENV_FILE_PATH", env)
+    monkeypatch.setenv("OPENFIST_LLM_TRAINING_CAPTURE", "true")
+    out = asyncio.run(D.run_step({"args": {"capture": False}}, {}, run_id="1", ports=types.SimpleNamespace(db_path=str(tmp_path / "m.db"))))
+    assert out["public"] == {"capture": False, "saved": True} and "OFF" in out["summary"]
+    assert D.capture_on() is False, "the running service stops capturing at once"
+    with open(env, encoding="utf-8", newline="") as fh:
+        text = fh.read()
+    assert "OPENFIST_LLM_TRAINING_CAPTURE=false" in text and text.startswith("A=1\r\n")
+    src = (REPO / "openfist-service" / "openfist_main.py").read_text(encoding="utf-8")
+    body = src.split("def record_llm_transcript", 1)[1].split("\ndef ", 1)[0]
+    assert "distill.capture_on()" in body, "the capture write reads the live setting, not the start-time constant"

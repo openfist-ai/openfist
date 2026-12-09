@@ -304,6 +304,8 @@ def test_no_extracted_module_has_an_undefined_name():
                 local.add(node.target.id)
             elif isinstance(node, ast.ExceptHandler) and node.name:
                 local.add(node.name)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):   # 11fr: a lazy import inside a function binds its name there
+                local |= {(a.asname or a.name).split(".")[0] for a in node.names}
         used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
         missing = sorted(used - defined - local - set(dir(builtins)))
         assert not missing, f"{module_name} references names it does not own: {missing}"

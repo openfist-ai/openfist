@@ -40,6 +40,7 @@ import reliability
 import activity
 import triggers
 import night_presence  # 11fj.15: a night shift starts early when the owner is away
+import self_loop  # 11fr: the self-improvement night (armed by its schedule row, started by the tick when the card is free)
 import everyday   # 11fj.1: Windows' Task Scheduler listed beside OpenFist's own schedules (everyday's tool and table)
 
 try:
@@ -75,6 +76,8 @@ ACTION_PHRASES: Dict[str, Tuple[str, "re.Pattern", str]] = {
     # 11dz: OpenFist's look at its own numbers (selfperf.review_scheduled); before the bench, whose words overlap
     "perf.review": ("review my own performance", re.compile(r"\b(?:review|check|look at) (?:your|its|my) own (?:performance|speed|numbers)\b"
                                                           r"|\b(?:review|check) your (?:performance|speed)\b|\bself[- ]review\b", re.I), ""),
+    # 11fr: the self-improvement night (self_loop.improve_scheduled); before the bench, so "self-improvement" is never the bench
+    "improve.nightly": ("improve myself (the self-improvement night)", re.compile(r"\bself[- ]?improv\w*|\bimprove yourself\b|\btune yourself\b", re.I), "run_script"),
     # 11ce: the hands-off bench on the owner's clock; "night" means 2 am here, not 7 pm
     "bench.nightly": ("run the reliability bench", re.compile(r"\b(bench(mark)?|reliability (check|test|run)|self[- ]?test)\b", re.I), "run_script"),
     # 11cf: the Arma servers' mod updates and boots, read from their own folders
@@ -376,6 +379,10 @@ async def run_forever(db_path: Any, actions: Dict[str, Action], ports_factory: C
                 await triggers.poll(db_path, actions, ports_factory())
             if reliability.running_run(db_path):           # 11ce: a detached bench is collected from its log, same tick
                 await reliability.collect(db_path, ports_factory())
+            if self_loop.enabled():                        # 11fr: the nightly row is seeded once; an armed night starts when ready
+                self_loop.ensure_schedule(db_path)
+            if self_loop.active(db_path):
+                await self_loop.tick(db_path, ports_factory())
             if semantic_index.available() and not model_residency.lent_to():   # 11cl; 11dv: not while the card is lent: one batch of embeddings per tick, in a thread, until nothing is pending
                 await asyncio.to_thread(semantic_index.tick, db_path)
             if activity.enabled(db_path):                  # 11cs: one look at the active window per tick while the owner tracks his time
@@ -441,7 +448,7 @@ def parse_schedule_request(goal: str) -> Optional[Dict[str, Any]]:
     if not (cad and target):
         return None
     cadence, weekday, default_hour = cadence_of(cad.group(0))
-    if target in ("bench.nightly", "perf.review") and "night" in cad.group(0).lower():
+    if target in ("bench.nightly", "perf.review", "improve.nightly") and "night" in cad.group(0).lower():
         default_hour = 2
     hour, minute = parse_time(text, default_hour)
     out = {"action": "add", "target": target, "cadence": cadence, "hour": hour, "minute": minute}

@@ -35,6 +35,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import learned_skills
 import ledger
+import self_improve
 
 # ------------------------------------------------------------------------- postconditions
 _TYPED_KEYS = ("typed_length", "text_length")
@@ -320,11 +321,11 @@ def tally(rows: List[Dict[str, Any]]) -> Dict[str, int]:
 
 
 # ------------------------------------------------------------------------- the bench
-BENCH_HANDS_OFF = ("skills.*", "files.*", "info.*", "safety.*", "artifact.*")
+BENCH_HANDS_OFF = self_improve.BENCH_HANDS_OFF     # 11fr: one definition, shared with the night cycle (scripts/selfimprove/loop.py)
 BENCH_FULL = BENCH_HANDS_OFF + ("desktop.*", "browser.*")
 # Hands-off means hands OFF: no task that opens or closes a program (its teardown would close the owner's
 # own Notepad) or writes his clipboard. The test suite checks the task file against this list.
-BENCH_SKIP_HANDS_OFF = ("skills.open_app_steps", "skills.clipboard_round_trip")
+BENCH_SKIP_HANDS_OFF = self_improve.BENCH_SKIP_HANDS_OFF
 BENCH_SCRIPT = "scripts/bench/run_bench.py"
 BENCH_MAX_MINUTES = 90
 BENCH_HISTORY = 7
@@ -423,11 +424,11 @@ def running_run(db_path: Any) -> Optional[Dict[str, Any]]:
 
 def history(db_path: Any, limit: int = BENCH_HISTORY) -> List[Dict[str, Any]]:
     """Finished runs, newest first."""
-    return _rows(db_path, "WHERE status IN ('done','failed','lost')", (), limit)
+    return _rows(db_path, "WHERE status IN ('done','failed','lost') AND label != 'heldout'", (), limit)   # 11fr: held-out rows are the scoreboard's
 
 
 def last_done(db_path: Any, before_id: int = 0) -> Optional[Dict[str, Any]]:
-    rows = _rows(db_path, "WHERE status='done' AND id < ?", (int(before_id) if before_id else 1 << 62,), 1)
+    rows = _rows(db_path, "WHERE status='done' AND label != 'heldout' AND id < ?", (int(before_id) if before_id else 1 << 62,), 1)
     return rows[0] if rows else None
 
 

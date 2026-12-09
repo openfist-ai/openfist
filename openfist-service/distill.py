@@ -207,7 +207,39 @@ _WORDS_RE = re.compile(r"^\s*(?:how\s+many\s+(?:verified\s+)?training\s+pairs\s+
                        r"can\s+you\s+(?:train|distill)\s+(?:a\s+)?specialists?(?:\s+yet)?|specialists?\s+status)\s*[?.!]*\s*$", re.I)
 
 
+# 11fr SI5: capture is on by default (11fr.1); his words switch it, in .env and in the running service at once
+_CAPTURE_RE = re.compile(r"^\s*(?:please\s+)?(?P<verb>turn|switch|stop|start|resume|pause|disable|enable)\s+(?:(?P<pos>on|off)\s+)?"
+                         r"(?:the\s+)?(?:llm\s+)?(?:training\s+(?:data\s+)?capture|capturing\s+training\s+data|training\s+capture)"
+                         r"(?:\s+(?P<pos2>on|off))?\s*(?:please)?\s*[?.!]*\s*$", re.I)
+
+
+def parse_capture(goal: str) -> Optional[bool]:
+    """True = turn capture on, False = off, None = not this request."""
+    m = _CAPTURE_RE.match(str(goal or ""))
+    if not m:
+        return None
+    verb, pos = m.group("verb").lower(), (m.group("pos") or m.group("pos2") or "").lower()
+    if verb in ("turn", "switch"):
+        return None if not pos else pos == "on"
+    return verb in ("start", "resume", "enable")
+
+
+def set_capture(on: bool) -> Dict[str, Any]:
+    """Write the setting into .env (the settings editor's writer) and into this process, so it holds now and after a restart."""
+    import env_settings   # lazy: it brings the web framework, which the host-side scripts importing this module do not have
+    os.environ["OPENFIST_LLM_TRAINING_CAPTURE"] = "true" if on else "false"
+    try:
+        out = env_settings.write_env_changes({"OPENFIST_LLM_TRAINING_CAPTURE": "true" if on else "false"})
+        return {"ok": True, "saved": True, "applied": out.get("applied") or []}
+    except Exception as exc:  # noqa: BLE001 -- no .env visible: it still holds until the next restart
+        return {"ok": True, "saved": False, "error": str(getattr(exc, "detail", exc))[:200]}
+
+
 def compile_distill(goal: str, host_tools_set: set) -> Optional[Dict[str, Any]]:
+    on = parse_capture(goal)
+    if on is not None:
+        return {"workflow": "owner.distill", "evidence": "captured", "terminal": True, "inputs": {"capture": on},
+                "steps": [{"tool": "__distill__", "args": {"capture": on}}]}
     if not _WORDS_RE.match(str(goal or "")):
         return None
     return {"workflow": "owner.distill", "evidence": "captured", "terminal": True, "inputs": {}, "steps": [{"tool": "__distill__", "args": {}}]}
@@ -229,6 +261,17 @@ def render(st: Dict[str, Any]) -> str:
 
 
 async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id: str, ports: Any) -> Dict[str, Any]:
+    args = dict(raw_step.get("args") or {})
+    if isinstance(args.get("capture"), bool):
+        on = bool(args["capture"])
+        out = set_capture(on)
+        where = "saved in .env" if out.get("saved") else f"until the next restart (.env could not be written: {out.get('error')})"
+        text = (("Training capture is ON: prompt and answer pairs stay on this machine for distilling small local models; "
+                 "unverified ones are dropped after " + str(keep_days()) + " days. Say \"turn off training capture\" to stop.") if on else
+                "Training capture is OFF: no new prompt and answer pairs are kept. What is already kept stays until it ages out "
+                "(verified pairs stay). Say \"turn on training capture\" to start again.")
+        public = {"capture": on, "saved": bool(out.get("saved"))}
+        return {"key": "distill", "ok": True, "result": public, "public": public, "summary": f"{text} ({where})"}
     st = status(getattr(ports, "db_path", ""))
     public = {"capture": st["capture"], "verified_runs": st["verified_runs"],
               "ready": [n for n, g in st["specialists"].items() if g["ok"]]}

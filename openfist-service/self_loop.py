@@ -1,0 +1,565 @@
+"""self_loop.py -- 11fr (PLAN 10au SI0 + SI1): OpenFist shows whether it is improving, and tunes itself every night.
+
+The owner, 2026-12-06: "the ability for openfist to recursively optimize and self improve." The parts existed (Phase 8b's
+tuning cycle, the bench, the timing of every request) and the loop had never run: no ledger, no .env.selfimprove, and
+scripts/nightly.ps1 scheduled by nothing. This module closes it.
+
+SI0, the scoreboard. Per week: the bench's pass rate (the fixed hands-off set, and the held-out set the loop never tunes
+on), and per task class the steps, model calls and seconds of his real requests, the share answered with no model call,
+and the corrections he made. Read from the records the service already keeps (bench_runs, perf_runs, agent_run_state,
+corrections); nothing here asks a model. "how are you improving", the brief, and the Capabilities panel show it.
+
+SI1, the night. A schedule row `improve.nightly` (seeded once at 02:30 his time; "stop the self-improvement schedule"
+removes it for good) arms the night. Each scheduler tick then launches scripts/selfimprove/loop.py `cycle` on the host,
+detached and windowless, once: the card is not lent to his programs, no bench is running, and the host says he is away.
+Not ready by four hours after the arming: the night is skipped and the brief says why. The cycle's last log line is its
+result; the tick reads it back, stores it, puts the baseline bench into bench_runs (so the scoreboard and the brief's
+reliability line move), and a kept change opens a tray note. Before a new night, a change kept earlier is judged
+against his real runs since (self_improve.real_runs_verdict): worse, and that night rolls it back instead.
+"undo the last self change" undoes the newest kept change now.
+
+The judge (self_improve.gate_cycle, the bench, the held-out set) is not the model and is not editable by the loop:
+this file and scripts/selfimprove/ are in self_improve.PROTECTED_PATHS.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import sqlite3
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+import distill
+import ledger
+import model_residency
+import night_presence
+import reliability
+import self_improve
+
+ACTION = "improve.nightly"
+WORKFLOW = "self.improve"
+DEFAULT_AT = (2, 30)          # his clock; the hands-off bench's "night" is 2 (11ce)
+ARMED_HOURS = 4.0             # an armed night that never found the card free and him away is skipped after this
+RUN_MAX_MINUTES = 240
+ASK_EVERY_S = 300             # presence is asked at most this often while a night waits
+LOOP_SCRIPT = "scripts/selfimprove/loop.py"
+RESULT_MARK = "=== self-improve result: "
+PROBATION_DAYS = 7
+_STATE: Dict[str, Any] = {"asked": 0.0, "seeded": False}
+_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS self_improve_nights (id INTEGER PRIMARY KEY AUTOINCREMENT, armed_at TEXT, started_at TEXT,
+       finished_at TEXT, status TEXT, mode TEXT, pid INTEGER, log TEXT, kept INTEGER DEFAULT 0, summary TEXT, note TEXT,
+       result_json TEXT)""",
+)
+_COLS = ("id", "armed_at", "started_at", "finished_at", "status", "mode", "pid", "log", "kept", "summary", "note", "result_json")
+DONE_STATES = ("kept", "reverted", "nothing_to_try", "measured", "yielded", "failed", "lost", "skipped", "rolled_back", "undone",
+               "nothing_to_undo")
+
+
+def enabled() -> bool:
+    """On by default (11fr.1: autonomous by default); OPENFIST_SELF_IMPROVE=false turns the night off."""
+    return os.getenv("OPENFIST_SELF_IMPROVE", "true").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse(iso: Any) -> Optional[datetime]:
+    try:
+        dt = datetime.fromisoformat(str(iso or "").replace("Z", "+00:00").replace(" ", "T"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _conn(db: Any) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db), timeout=10)
+    for stmt in _SCHEMA:
+        conn.execute(stmt)
+    return conn
+
+
+def _table(conn: sqlite3.Connection, name: str) -> bool:
+    return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone())
+
+
+# ============================================================================================ SI0: the scoreboard
+def week_start(dt: datetime) -> datetime:
+    """Monday 00:00 UTC of dt's week."""
+    d = dt.astimezone(timezone.utc)
+    return datetime(d.year, d.month, d.day, tzinfo=timezone.utc) - timedelta(days=d.weekday())
+
+
+def _median(values: List[float]) -> float:
+    v = sorted(values)
+    if not v:
+        return 0.0
+    mid = len(v) // 2
+    return v[mid] if len(v) % 2 else (v[mid - 1] + v[mid]) / 2.0
+
+
+def _bench_week(conn: sqlite3.Connection, lo: str, hi: str, heldout: bool) -> Optional[Dict[str, Any]]:
+    if not _table(conn, "bench_runs"):
+        return None
+    op = "=" if heldout else "!="
+    row = conn.execute(f"SELECT passed, total, finished_at FROM bench_runs WHERE status='done' AND label {op} 'heldout' "
+                       "AND finished_at >= ? AND finished_at < ? ORDER BY id DESC LIMIT 1", (lo, hi)).fetchone()
+    return {"passed": int(row[0] or 0), "total": int(row[1] or 0), "at": str(row[2] or "")} if row and row[1] else None
+
+
+def _runs_week(conn: sqlite3.Connection, lo: str, hi: str) -> List[Dict[str, Any]]:
+    if not _table(conn, "perf_runs"):
+        return []
+    rows = conn.execute("SELECT run_id, route, ok, wall_ms, calls, steps FROM perf_runs WHERE at >= ? AND at < ?", (lo, hi)).fetchall()
+    classes: Dict[str, str] = {}
+    if rows and _table(conn, "agent_run_state"):
+        ids = [str(r[0]) for r in rows]
+        try:
+            for i in range(0, len(ids), 400):
+                chunk = ids[i:i + 400]
+                q = ("SELECT CAST(run_id AS TEXT), json_extract(payload, '$.task_class') FROM agent_run_state WHERE CAST(run_id AS TEXT) IN ("
+                     + ",".join("?" * len(chunk)) + ")")
+                for rid, cls in conn.execute(q, chunk).fetchall():
+                    if cls:
+                        classes[str(rid)] = str(cls)
+        except sqlite3.Error:      # no JSON1 in this SQLite: the route stands in for the class
+            classes = {}
+    return [{"run_id": str(r[0]), "class": classes.get(str(r[0])) or str(r[1] or "?"), "ok": int(r[2] or 0),
+             "seconds": float(r[3] or 0.0) / 1000.0, "calls": int(r[4] or 0), "steps": int(r[5] or 0)} for r in rows]
+
+
+def scoreboard(db: Any, weeks: int = 4, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    """Newest week first. Each: {"week", "bench", "heldout", "requests", "answered_well", "no_model_share", "corrections",
+    "by_class": {class: {"n", "steps", "calls", "seconds"}}}. Averages are per request; seconds is the median."""
+    now = now or _now()
+    out: List[Dict[str, Any]] = []
+    try:
+        conn = _conn(db)
+    except sqlite3.Error:
+        return out
+    with conn:
+        for k in range(max(1, int(weeks))):
+            start = week_start(now) - timedelta(days=7 * k)
+            lo, hi = _iso(start), _iso(start + timedelta(days=7))
+            runs = _runs_week(conn, lo, hi)
+            by: Dict[str, List[Dict[str, Any]]] = {}
+            for r in runs:
+                by.setdefault(r["class"], []).append(r)
+            corr = (conn.execute("SELECT COUNT(*) FROM corrections WHERE at >= ? AND at < ?", (lo, hi)).fetchone()[0]
+                    if _table(conn, "corrections") else 0)
+            out.append({
+                "week": start.strftime("%Y-%m-%d"),
+                "bench": _bench_week(conn, lo, hi, heldout=False),
+                "heldout": _bench_week(conn, lo, hi, heldout=True),
+                "requests": len(runs),
+                "answered_well": sum(r["ok"] for r in runs),
+                "no_model_share": round(sum(1 for r in runs if r["calls"] == 0) / len(runs), 3) if runs else None,
+                "corrections": int(corr or 0),
+                "by_class": {c: {"n": len(rs), "steps": round(sum(r["steps"] for r in rs) / len(rs), 1),
+                                 "calls": round(sum(r["calls"] for r in rs) / len(rs), 1),
+                                 "seconds": round(_median([r["seconds"] for r in rs]), 1)}
+                             for c, rs in sorted(by.items(), key=lambda kv: -len(kv[1]))},
+            })
+    return out
+
+
+def _rate(b: Optional[Dict[str, Any]]) -> str:
+    return f"{b['passed']}/{b['total']}" if b else "not run"
+
+
+def training_line(db: Any) -> str:
+    """11fr SI5: where distillation stands -- captured pairs, verified runs, and each specialist's gate."""
+    try:
+        st = distill.status(db)
+    except Exception:  # noqa: BLE001 -- no transcripts table yet
+        return ""
+    gates = st.get("specialists") or {}
+    tg = gates.get("task_step") or {}
+    ready = [n for n, g in gates.items() if g.get("ok")]
+    return (f"Training: capture {'on' if st.get('capture') else 'OFF'}; {st.get('transcripts', 0)} captured pair(s), "
+            f"{st.get('verified_runs', 0)} verified run(s); " + (f"ready to train: {', '.join(ready)}." if ready else
+            f"task_step {tg.get('pairs', 0)} of {tg.get('need', distill.min_pairs())} verified pairs (nothing trains below that)."))
+
+
+def render_scoreboard(rows: List[Dict[str, Any]], nights: Optional[List[Dict[str, Any]]] = None) -> str:
+    """The weekly numbers, oldest week last so the trend reads down the page as it happened."""
+    if not rows:
+        return "I have no records to score yet."
+    lines = ["How I'm improving, week by week (Monday to Sunday, UTC). If these numbers do not move, nothing improved."]
+    for w in rows:
+        share = "-" if w["no_model_share"] is None else f"{w['no_model_share']:.0%}"
+        lines.append(f"- Week of {w['week']}: bench {_rate(w['bench'])}, held-out {_rate(w['heldout'])}; {w['requests']} request(s), "
+                     f"{w['answered_well']} answered well, {share} with no model call; {w['corrections']} correction(s).")
+        for cls, v in list(w["by_class"].items())[:5]:
+            lines.append(f"    {cls}: {v['n']} request(s), {v['steps']:g} steps, {v['calls']:g} model calls, {v['seconds']:g} s (median)")
+    if nights:
+        lines += ["", "Self-tuning nights (newest first):"]
+        for n in nights[:5]:
+            when = str(n.get("finished_at") or n.get("armed_at") or "")[:16].replace("T", " ")
+            lines.append(f"- {when} UTC {n.get('status')}: {str(n.get('summary') or n.get('note') or '')[:220]}")
+    lines += ["", "Say \"undo the last self change\" to take back the newest change the loop kept."]
+    return "\n".join(lines)
+
+
+def brief_line(db: Any, now: Optional[datetime] = None) -> str:
+    """One line for the brief: this week against last, and the latest night."""
+    rows = scoreboard(db, weeks=2, now=now)
+    nights = history(db, limit=1)
+    if not rows or (not rows[0]["requests"] and not (len(rows) > 1 and rows[1]["requests"]) and not nights):
+        return ""
+    this, last = rows[0], rows[1] if len(rows) > 1 else None
+    parts = []
+    if this["no_model_share"] is not None:
+        prev = f" (last week {last['no_model_share']:.0%})" if last and last["no_model_share"] is not None else ""
+        parts.append(f"{this['no_model_share']:.0%} of this week's {this['requests']} request(s) needed no model call{prev}")
+    parts.append(f"{this['corrections']} correction(s) this week")
+    line = "Improving: " + "; ".join(parts)
+    if nights:
+        n = nights[0]
+        when = "last night" if (_parse(n.get("finished_at") or n.get("armed_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= (now or _now()) - timedelta(hours=20) else str(n.get("finished_at") or n.get("armed_at") or "")[:10]
+        line += f". Self-tuning {when}: {n.get('status')}" + (f" ({str(n.get('summary') or n.get('note') or '')[:160]})" if (n.get("summary") or n.get("note")) else "")
+    return line + ". (\"how are you improving\")"
+
+
+# ============================================================================================ SI1: the night
+def _rows(db: Any, where: str, params: tuple, limit: int) -> List[Dict[str, Any]]:
+    try:
+        with _conn(db) as conn:
+            rows = conn.execute(f"SELECT {', '.join(_COLS)} FROM self_improve_nights {where} ORDER BY id DESC LIMIT ?", params + (int(limit),)).fetchall()
+    except sqlite3.Error:
+        return []
+    return [dict(zip(_COLS, r)) for r in rows]
+
+
+def history(db: Any, limit: int = 7) -> List[Dict[str, Any]]:
+    return _rows(db, "WHERE status != 'armed' AND status != 'running'", (), limit)
+
+
+def current(db: Any) -> Optional[Dict[str, Any]]:
+    rows = _rows(db, "WHERE status IN ('armed','running')", (), 1)
+    return rows[0] if rows else None
+
+
+def active(db: Any) -> bool:
+    try:
+        return current(db) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def arm(db: Any, mode: str = "night", now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Arm one night (or an asked-for run). An armed or running one already there is returned instead."""
+    row = current(db)
+    if row:
+        return row
+    with _conn(db) as conn:
+        cur = conn.execute("INSERT INTO self_improve_nights(armed_at, status, mode) VALUES(?, 'armed', ?)", (_iso(now or _now()), mode))
+        rid = int(cur.lastrowid)
+    return _rows(db, "WHERE id=?", (rid,), 1)[0]
+
+
+def _set(db: Any, rid: int, **fields: Any) -> None:
+    if not fields:
+        return
+    with _conn(db) as conn:
+        conn.execute(f"UPDATE self_improve_nights SET {', '.join(k + '=?' for k in fields)} WHERE id=?", tuple(fields.values()) + (int(rid),))
+
+
+def ensure_schedule(db: Any) -> bool:
+    """Seed the nightly row once per database. A row that exists, even one he turned off, is never touched again."""
+    if _STATE["seeded"] or not enabled():
+        return False
+    _STATE["seeded"] = True
+    import scheduler   # lazy: scheduler imports this module
+    try:
+        with sqlite3.connect(str(db), timeout=10) as conn:
+            if _table(conn, "schedules") and conn.execute("SELECT 1 FROM schedules WHERE action=?", (ACTION,)).fetchone():
+                return False
+        scheduler.add_schedule(db, ACTION, "daily", DEFAULT_AT[0], DEFAULT_AT[1], scheduler.configured_timezone()[1])
+        return True
+    except Exception:  # noqa: BLE001 -- a seed that fails is tried again at the next start
+        _STATE["seeded"] = False
+        return False
+
+
+def _inner(res: Any) -> Dict[str, Any]:
+    return reliability._inner(res)
+
+
+def probation(db: Any, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+    """The newest kept change still in effect, judged against his real runs before and since (self_improve's rule)."""
+    latest = _rows(db, "WHERE status IN ('kept','rolled_back','undone')", (), 1)
+    if not latest or latest[0]["status"] != "kept":
+        return None
+    kept_at = _parse(latest[0]["finished_at"])
+    if kept_at is None:
+        return None
+    now = now or _now()
+    try:
+        with sqlite3.connect(str(db), timeout=10) as conn:
+            if not _table(conn, "perf_runs"):
+                return None
+            before = [{"ok": r[0]} for r in conn.execute("SELECT ok FROM perf_runs WHERE at >= ? AND at < ?",
+                                                         (_iso(kept_at - timedelta(days=PROBATION_DAYS)), _iso(kept_at))).fetchall()]
+            after = [{"ok": r[0]} for r in conn.execute("SELECT ok FROM perf_runs WHERE at >= ? AND at < ?", (_iso(kept_at), _iso(now))).fetchall()]
+    except sqlite3.Error:
+        return None
+    verdict = self_improve.real_runs_verdict(before, after)
+    verdict["night"] = latest[0]["id"]
+    return verdict
+
+
+def _safe_reason(text: str) -> str:
+    """A reason on a command line: letters, digits, spaces and a little punctuation, never a quote or a path."""
+    return re.sub(r"[^A-Za-z0-9 .,:%()-]", "", str(text or ""))[:160].strip()
+
+
+def loop_command(mode: str, rollback_reason: str = "", dry_run: bool = False) -> str:
+    """One line that is the same in PowerShell and bash (reliability.bench_command's rule)."""
+    cmd = f"python {LOOP_SCRIPT} " + ("undo" if mode == "undo" else "cycle")
+    if mode == "undo":
+        cmd += " --reason 'the owner asked'"
+    elif rollback_reason:
+        cmd += f" --rollback-reason '{_safe_reason(rollback_reason)}'"
+    if mode in ("asked", "dry"):          # started on request, never by the night: he asked for it, so it does not yield
+        cmd += " --no-yield"
+    if dry_run:
+        cmd += " --dry-run"
+    return cmd
+
+
+async def _not_ready(db: Any, ports: Any, mode: str, now: datetime) -> str:
+    """'' when the night may start; else why not, in his words."""
+    lent = model_residency.lent_to()
+    if lent:
+        return f"the card is lent to {lent}"
+    if reliability.running_run(db):
+        return "a bench is running"
+    if mode != "night":
+        return ""
+    if now.timestamp() - float(_STATE["asked"]) < ASK_EVERY_S:
+        return "waiting to ask whether you are away"
+    _STATE["asked"] = now.timestamp()
+    try:
+        presence = await ports.execute_tool(tool="owner_presence", args={}, timeout_seconds=20)
+    except Exception:  # noqa: BLE001
+        return "the host could not say whether you are away"
+    if not night_presence.is_away(presence):
+        return "you are at the PC (or playing)"
+    return ""
+
+
+async def launch(db: Any, ports: Any, row: Dict[str, Any], *, rollback_reason: str = "", dry_run: bool = False,
+                 now: Optional[datetime] = None) -> Dict[str, Any]:
+    mode = str(row.get("mode") or "night")
+    cmd = loop_command(mode, rollback_reason, dry_run)
+    try:
+        res = await ports.execute_tool(tool="run_script", args={"script": cmd, "language": "auto", "detached": True, "timeout": 300},
+                                       timeout_seconds=60)
+    except Exception as exc:  # noqa: BLE001
+        res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
+    r = _inner(res)
+    if not bool(r.get("ok", False)) or not r.get("detached"):
+        err = str(r.get("error") or r.get("detail") or "the host did not start it")[:200]
+        _set(db, row["id"], status="failed", finished_at=_iso(now or _now()), summary=f"could not start: {err}")
+        ledger.record(db, source="self", action="self.cycle", target=mode, ok=False, summary=f"could not start: {err}")
+        return {"ok": False, "state": "failed", "summary": f"Could not start the self-improvement cycle: {err}"}
+    _set(db, row["id"], status="running", started_at=_iso(now or _now()), pid=int(reliability._int(r.get("pid")) or 0),
+         log=str(r.get("log") or ""), note=("rolling back: " + rollback_reason[:200]) if rollback_reason else "")
+    ledger.record(db, source="self", action="self.cycle", target=mode, ok=True, summary=f"started: {cmd}", detail={"log": r.get("log")})
+    return {"ok": True, "state": "running", "summary": "Started the self-improvement cycle on the host (windowless)."}
+
+
+def parse_result(text: str) -> Optional[Dict[str, Any]]:
+    for line in reversed(str(text or "").splitlines()):
+        if line.startswith(RESULT_MARK):
+            try:
+                return json.loads(line[len(RESULT_MARK):])
+            except ValueError:
+                return None
+    return None
+
+
+def _store_bench(db: Any, label: str, summary: Optional[Dict[str, Any]], at: str) -> None:
+    if not summary or not summary.get("total"):
+        return
+    with reliability._conn(db) as conn:
+        conn.execute("INSERT INTO bench_runs(started_at, finished_at, status, label, full, pid, log, passed, total, per_class_json, failed_json, "
+                     "wall_s, note) VALUES(?,?,'done',?,0,0,'',?,?,?,?,?,?)",
+                     (at, at, label, int(summary.get("passed") or 0), int(summary.get("total") or 0), json.dumps(summary.get("per_class") or {}),
+                      json.dumps(summary.get("failed") or []), float(summary.get("wall_s") or 0.0), "self-improvement night"))
+
+
+async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any]:
+    now = now or _now()
+    text = ""
+    if row.get("log"):
+        try:
+            res = await ports.execute_tool(tool="file_fetch", args={"path": row["log"]}, timeout_seconds=30)
+            b64 = _inner(res).get("content_base64")
+            text = base64.b64decode(b64).decode("utf-8", "replace") if b64 else ""
+        except Exception:  # noqa: BLE001 -- unreadable is "still running" until the deadline
+            text = ""
+    result = parse_result(text)
+    started = _parse(row.get("started_at")) or now
+    if result is None:
+        if (now - started).total_seconds() / 60.0 <= RUN_MAX_MINUTES:
+            return {"ok": True, "state": "running"}
+        note = f"no result after {int((now - started).total_seconds() // 60)} min"
+        _set(db, row["id"], status="lost", finished_at=_iso(now), summary=note)
+        ledger.tray_open(db, "check_failed", "The self-improvement night never reported back", detail=note, say="how are you improving", source="self")
+        return {"ok": False, "state": "lost"}
+    state = str(result.get("state") or "failed")
+    state = state if state in DONE_STATES else "failed"
+    summary = str(result.get("summary") or "")[:400]
+    _set(db, row["id"], status=state, finished_at=_iso(now), kept=1 if state == "kept" else 0, summary=summary,
+         result_json=json.dumps(result)[:20000])
+    base = result.get("baseline") or {}
+    _store_bench(db, "nightly", base.get("fixed"), _iso(now))
+    _store_bench(db, "heldout", base.get("heldout"), _iso(now))
+    for v in (result.get("verified") or [])[:200]:   # 11fr SI5: a bench run whose code checks passed is a verified run
+        if isinstance(v, dict) and v.get("run_id"):
+            distill.mark_verified(db, str(v["run_id"]), "bench", f"night bench: {str(v.get('task') or '')[:120]}")
+    ledger.record(db, source="self", action="self.cycle", target=str(row.get("mode") or "night"), ok=state != "failed",
+                  summary=f"{state}: {summary}"[:300], detail={"cycle": result.get("cycle")})
+    if state == "kept":
+        ledger.tray_open(db, "note", "I tuned myself last night and kept the change", detail=summary, say="how are you improving", source="self")
+    elif state in ("rolled_back", "undone"):
+        ledger.tray_open(db, "note", "I took back a self change", detail=summary, say="how are you improving", source="self")
+    elif state == "failed":
+        ledger.tray_open(db, "check_failed", "The self-improvement night failed", detail=summary, say="how are you improving", source="self")
+    return {"ok": state != "failed", "state": state, "summary": summary}
+
+
+async def tick(db: Any, ports: Any, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+    """One scheduler tick: launch an armed night when it may start, or read back a running one."""
+    row = current(db)
+    if not row:
+        return None
+    now = now or _now()
+    if row["status"] == "running":
+        return await collect(db, ports, row, now)
+    armed = _parse(row.get("armed_at")) or now
+    mode = str(row.get("mode") or "night")
+    if (now - armed).total_seconds() > ARMED_HOURS * 3600:
+        _set(db, row["id"], status="skipped", finished_at=_iso(now), summary=f"never started: {row.get('note') or 'not ready'}")
+        return {"ok": True, "state": "skipped"}
+    why = await _not_ready(db, ports, mode, now)
+    if why:
+        if why != str(row.get("note") or "") and not why.startswith("waiting to ask"):
+            _set(db, row["id"], note=why)
+        return {"ok": True, "state": "waiting", "why": why}
+    rollback = ""
+    if mode == "night":
+        p = probation(db, now)
+        if p and p.get("verdict") == "roll_back":
+            rollback = str(p.get("reason") or "real runs got worse")
+    return await launch(db, ports, row, rollback_reason=rollback, dry_run=(mode == "dry"), now=now)
+
+
+async def improve_scheduled(ports: Any, event: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """The registered action: arm tonight's cycle. The ticker starts it once the card is free and he is away."""
+    db = getattr(ports, "db_path", "") or ""
+    if not db:
+        return {"ok": False, "summary": "No memory database is configured."}
+    if not enabled():
+        return {"ok": True, "summary": "Self-improvement is off (OPENFIST_SELF_IMPROVE=false)."}
+    row = arm(db)
+    out = await tick(db, ports) or {}
+    if out.get("state") == "running" or row.get("status") == "running":
+        return {"ok": True, "summary": "Self-improvement night started."}
+    return {"ok": True, "summary": "Self-improvement night armed; it starts when the card is free and you are away"
+                                   + (f" (now: {out.get('why')})" if out.get("why") else "") + "."}
+
+
+# ============================================================================================ asking
+_REPORT_RE = re.compile(r"\bhow are you improving\b|\bare you (?:getting better|improving)\b|\b(?:self[- ]?improvement|improvement) "
+                        r"(?:scoreboard|report|numbers|status|ledger)\b|\bwhat have you (?:tuned|changed about yourself)\b|"
+                        r"\b(?:your|the) scoreboard\b|\bself[- ]tuning (?:report|status|ledger)\b", re.I)
+_UNDO_RE = re.compile(r"\b(?:undo|roll ?back|revert|take back) (?:the |your )?(?:last|latest|newest) self[- ](?:change|improvement|tuning change)\b", re.I)
+_RUN_RE = re.compile(r"\b(?:run|start|do|kick off) (?:a |the |your )?self[- ]?improvement (?:cycle|night|loop|run)\b|\b(?:improve|tune) yourself now\b", re.I)
+_OFF_RE = re.compile(r"\b(?:turn off|stop|disable|pause) (?:the )?(?:nightly )?self[- ]?improvement\b|\bstop improving yourself\b", re.I)
+
+
+def parse_request(goal: str) -> Optional[Dict[str, Any]]:
+    text = re.sub(r"\s+", " ", str(goal or "")).strip().rstrip("?!.")
+    if not text or len(text) > 200:
+        return None
+    if _UNDO_RE.search(text):
+        return {"action": "undo"}
+    if _OFF_RE.search(text) and not re.search(r"\b(every|each|nightly at|at \d)\b", text, re.I):
+        return {"action": "off"}
+    if _RUN_RE.search(text):
+        return {"action": "run", "dry": bool(re.search(r"\bdry[- ]?run\b|\bchange nothing\b|\bwithout changing\b", text, re.I))}
+    if _REPORT_RE.search(text):
+        return {"action": "report"}
+    return None
+
+
+def compile_self_loop(goal: str, host_tools_set: set) -> Optional[Dict[str, Any]]:
+    parsed = parse_request(goal)
+    if not parsed:
+        return None
+    if parsed["action"] in ("undo", "run") and "run_script" not in {str(t).lower() for t in (host_tools_set or set())}:
+        parsed = {"action": "unavailable", "wanted": parsed["action"]}
+    return {"workflow": WORKFLOW, "evidence": "captured", "terminal": True, "inputs": parsed, "steps": [{"tool": "__self_loop__", "args": parsed}]}
+
+
+def _out(ok: bool, result: Dict[str, Any], summary: str) -> Dict[str, Any]:
+    return {"key": "self_loop", "ok": ok, "result": result, "public": result, "summary": summary}
+
+
+async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id: str, ports: Any) -> Dict[str, Any]:
+    args = dict(raw_step.get("args") or (workflow.get("inputs") or {}))
+    db = getattr(ports, "db_path", "") or ""
+    what = str(args.get("action") or "report")
+    if not db:
+        return _out(False, {}, "No memory database is configured.")
+    if what == "unavailable":
+        return _out(False, {"unavailable": "run_script"}, "I can't do that on this host: the 'run_script' tool isn't enabled for the service.")
+    if what == "off":
+        import scheduler   # lazy: scheduler imports this module
+        removed = scheduler.remove_schedule(db, ACTION)
+        return _out(True, {"removed": removed}, ("OK, no more self-improvement nights. " if removed else "No self-improvement night was scheduled. ")
+                    + "Say \"improve yourself every night at 2:30\" to bring it back.")
+    if what in ("undo", "run"):
+        if current(db):
+            return _out(False, {"busy": True}, "A self-improvement run is already going; ask \"how are you improving\" for its result.")
+        row = arm(db, mode="undo" if what == "undo" else ("dry" if args.get("dry") else "asked"))
+        why = await _not_ready(db, ports, str(row["mode"]), _now())
+        if why:
+            _set(db, row["id"], status="skipped", finished_at=_iso(_now()), summary=f"not started: {why}")
+            return _out(False, {"started": False, "why": why}, f"Not now: {why}. Ask again once the card is free.")
+        out = await launch(db, ports, row, dry_run=bool(args.get("dry")))
+        tail = (" It changes nothing (a dry run)." if args.get("dry") else
+                " It undoes the newest change the loop kept and restarts the service on what is left." if what == "undo" else
+                " The service restarts while it tries a change; the result lands in the brief.")
+        return _out(bool(out.get("ok")), {"started": bool(out.get("ok"))}, str(out.get("summary") or "") + (tail if out.get("ok") else ""))
+    text = render_scoreboard(scoreboard(db), history(db, limit=5))
+    training = training_line(db)
+    return _out(True, {"weeks": 4}, text + ("\n\n" + training if training else ""))
+
+
+# ============================================================================================ the Capabilities panel
+_DB_FN: Any = None
+
+
+async def api_improvement() -> Dict[str, Any]:
+    db = _DB_FN() if _DB_FN else ""
+    return {"enabled": enabled(), "weeks": scoreboard(db) if db else [], "nights": history(db, limit=7) if db else [],
+            "current": current(db) if db else None, "training": training_line(db) if db else ""}
+
+
+def register_routes(app: Any, db_fn: Any) -> None:
+    """One call from the service: GET /api/improvement (behind the login, as every /api route)."""
+    global _DB_FN
+    _DB_FN = db_fn
+    app.add_api_route("/api/improvement", api_improvement, methods=["GET"])

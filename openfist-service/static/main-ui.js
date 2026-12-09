@@ -3525,8 +3525,30 @@ async function capLoadSkillPacks() {
   } catch (err) { capFail(el, err); }
 }
 
+/* 11fr SI0: the improvement scoreboard -- if these numbers do not move, nothing improved. */
+async function capLoadImprovement() {
+  const el = document.getElementById('capImprovement');
+  try {
+    const res = await fetch('/api/improvement');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || res.status);
+    const rate = (b) => (b ? (b.passed + '/' + b.total) : 'not run');
+    const rows = (data.weeks || []).map((w) => {
+      const share = (w.no_model_share === null || w.no_model_share === undefined) ? '-' : (Math.round(w.no_model_share * 100) + '%');
+      const meta = 'bench ' + rate(w.bench) + ' · held-out ' + rate(w.heldout) + ' · ' + w.requests + ' request(s), '
+        + w.answered_well + ' well · ' + share + ' no model call · ' + w.corrections + ' correction(s)';
+      return capRow('Week of ' + w.week, meta);
+    });
+    (data.nights || []).slice(0, 3).forEach((n) => {
+      rows.push(capRow('Night ' + String(n.finished_at || n.armed_at || '').slice(0, 10) + ': ' + n.status,
+        String(n.summary || n.note || '').slice(0, 160)));
+    });
+    capRender(el, rows, data.enabled === false ? 'Self-improvement is off (OPENFIST_SELF_IMPROVE=false).' : 'No records to score yet.');
+  } catch (err) { capFail(el, err); }
+}
+
 async function loadCapabilities() {
-  await Promise.all([capLoadSkillDrafts(), capLoadSkillPacks(), capLoadSkills(), capLoadRoutes(), capLoadTools(), capLoadAgents()]);
+  await Promise.all([capLoadImprovement(), capLoadSkillDrafts(), capLoadSkillPacks(), capLoadSkills(), capLoadRoutes(), capLoadTools(), capLoadAgents()]);
 }
 
 function openCapabilities() {

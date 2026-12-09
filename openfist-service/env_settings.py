@@ -90,7 +90,8 @@ def write_env_changes(changes: Dict[str, str]) -> Dict[str, Any]:
             f"No .env is visible to this service at {ENV_FILE_PATH}. The compose file must "
             f"bind-mount it (- ./.env:/app/.env) for settings to be editable here."))
 
-    text = ENV_FILE_PATH.read_text(encoding="utf-8", errors="replace")
+    with open(ENV_FILE_PATH, "r", encoding="utf-8", errors="replace", newline="") as handle:   # 11fr: as on disk, so a CRLF file stays CRLF
+        text = handle.read()
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.split(newline)
     remaining = dict(changes)
