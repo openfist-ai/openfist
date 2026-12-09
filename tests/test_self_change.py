@@ -126,7 +126,8 @@ def test_only_always_failing_findings_no_setting_answered_become_requests():
 def test_the_night_reports_what_no_setting_answered():
     src = (REPO / "scripts" / "selfimprove" / "loop.py").read_text(encoding="utf-8")
     body = src.split("def cmd_cycle", 1)[1].split("\ndef ", 1)[0]
-    assert 'state["unanswered"] = si.unanswered(findings, proposals)' in body
+    # 11fr SI5: against the settings' own proposals, so a model night (whose one change is the model) reports the same
+    assert 'tuned = si.propose(' in body and 'state["unanswered"] = si.unanswered(findings, tuned)' in body
     assert body.index('state["unanswered"]') < body.index("if not proposals:"), "nothing_to_try nights must report them too"
 
 

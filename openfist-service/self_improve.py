@@ -85,10 +85,13 @@ def is_protected(path: str) -> bool:
 
 
 # --------------------------------------------------------------------------- the surface
+_MODEL_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]*(:[a-z0-9][a-z0-9._-]*)?$", re.I)
+
+
 @dataclass(frozen=True)
 class Knob:
     name: str                       # the environment variable the service already reads
-    kind: str                       # "int" | "float" | "bool"
+    kind: str                       # "int" | "float" | "bool" | "model" (11fr SI5: a model tag, never nudged)
     default: Any
     low: Optional[float] = None
     high: Optional[float] = None
@@ -101,6 +104,8 @@ class Knob:
     categorical: bool = False
 
     def coerce(self, value: Any) -> Any:
+        if self.kind == "model":
+            return str(value).strip()
         if self.kind == "bool":
             return str(value).strip().lower() in {"1", "true", "yes", "on"}
         number = float(value)
@@ -111,6 +116,8 @@ class Knob:
         return int(round(number)) if self.kind == "int" else round(number, 4)
 
     def nudge(self, value: Any) -> Any:
+        if self.kind == "model":
+            return self.coerce(value)     # a model is chosen from the catalog (model_trial.py), never stepped
         if self.kind == "bool":
             return self.direction == "on"
         current = float(value)
@@ -118,6 +125,8 @@ class Knob:
         return self.coerce(moved)
 
     def in_bounds(self, value: Any) -> bool:
+        if self.kind == "model":
+            return bool(_MODEL_TAG_RE.match(str(value or "").strip()))
         if self.kind == "bool":
             return isinstance(value, bool) or str(value).lower() in {"true", "false", "1", "0", "yes", "no", "on", "off"}
         try:
@@ -180,7 +189,12 @@ TUNING_SURFACE: Tuple[Knob, ...] = (
          rationale="regex fast paths bypass the model; turning them off exercises the real loop",
          fixes=("no_action_taken",)),
 )
-KNOBS_BY_NAME: Dict[str, Knob] = {k.name: k for k in TUNING_SURFACE}
+# 11fr SI5: the main model is on the trial surface (a night may try it, keep it in the .env block, undo it) but never on
+# the proposer's: no failure category moves it. model_trial.py picks a newer model from the catalog; gate_model judges.
+MODEL_KNOB = Knob("OLLAMA_MODEL", "model", "gemma4",
+                  rationale="a newer open model in the catalog, already on this PC, benched against the main model")
+TRIAL_SURFACE: Tuple[Knob, ...] = TUNING_SURFACE + (MODEL_KNOB,)
+KNOBS_BY_NAME: Dict[str, Knob] = {k.name: k for k in TRIAL_SURFACE}
 MAX_CHANGES_PER_CYCLE = 2  # more than two at once and you cannot attribute the result
 TRIED_DAYS = 14            # 11fr SI3: a change reverted (or rolled back) this recently is not proposed again
 
@@ -344,6 +358,46 @@ def gate_cycle(before_fixed: Dict[str, Any], after_fixed: Dict[str, Any],
     return out
 
 
+MODEL_MAX_SLOWDOWN = 1.25  # 11fr SI5: a new main model may take at most this much of the old one's bench time
+MODEL_MIN_SPEEDUP = 0.85   # ... and with no task newly passing, it must be at least this much faster to be worth a swap
+
+
+def _wall(report: Optional[Dict[str, Any]]) -> float:
+    return sum(float(r.get("wall_s") or 0.0) for r in (report or {}).get("results", []) or [])
+
+
+def gate_model(before_fixed: Dict[str, Any], after_fixed: Dict[str, Any],
+               before_heldout: Optional[Dict[str, Any]] = None, after_heldout: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """11fr SI5: the main model is replaced only when the bench says the new one is better on this card.
+
+    The ratchet first (nothing that passed now fails, on the fixed set or the held-out set). Then time, since one card
+    is the budget: the whole bench (both sets) may not take more than MODEL_MAX_SLOWDOWN of the old model's time, and
+    the swap has to buy something -- a task newly passing, or the bench at least 15 % faster. Equal and no faster is
+    reverted: an unexplained swap of the brain is risk with no evidence behind it."""
+    out = gate_cycle(before_fixed, after_fixed, before_heldout, after_heldout)
+    before_s = _wall(before_fixed) + _wall(before_heldout)
+    after_s = _wall(after_fixed) + _wall(after_heldout)
+    ratio = (after_s / before_s) if before_s > 0 else None
+    out["seconds"] = {"before": round(before_s, 1), "after": round(after_s, 1), "ratio": round(ratio, 3) if ratio is not None else None}
+    held = out["heldout"].get("regressions") or []
+    if out["regressions"]:
+        out["keep"] = False                          # gate()'s own reason names the tasks
+    elif held:
+        out.update(keep=False, reason=f"reverted: {len(held)} held-out task(s) that used to pass now fail ({', '.join(held[:3])})")
+    elif ratio is None:
+        out.update(keep=False, reason="reverted: the bench recorded no time, so the new model's speed is unknown")
+    elif ratio > MODEL_MAX_SLOWDOWN:
+        out.update(keep=False, reason=f"reverted: nothing broke, but the bench took {ratio:.2f}x as long ({after_s:.0f} s against {before_s:.0f} s)")
+    elif out["fixed"]:
+        out.update(keep=True, reason=f"kept: {len(out['fixed'])} task(s) newly passing ({', '.join(out['fixed'][:3])}), no regressions, "
+                                     f"{ratio:.2f}x the bench time")
+    elif ratio <= MODEL_MIN_SPEEDUP:
+        out.update(keep=True, reason=f"kept: the same tasks pass and the bench took {ratio:.2f}x the time ({after_s:.0f} s against {before_s:.0f} s)")
+    else:
+        out.update(keep=False, reason=f"reverted: the same tasks pass at {ratio:.2f}x the time -- not better enough to swap the main model")
+    return out
+
+
 REAL_RUNS_MIN = 8          # fewer real runs than this on either side of a kept change: not enough evidence to judge
 REAL_RUNS_MAX_DROP = 0.15  # the share of real runs answered well may fall at most this much after a kept change
 
@@ -463,7 +517,7 @@ def render_env(settings: Dict[str, Any]) -> str:
     """The kept surface as a .env fragment the stack can be restarted with."""
     lines = ["# Written by self_improve.py — every value is on the declared tuning surface.",
              "# Revert by deleting this file and restarting; the ledger explains each change."]
-    for knob in TUNING_SURFACE:
+    for knob in TRIAL_SURFACE:
         if knob.name not in settings:
             continue
         value = settings[knob.name]

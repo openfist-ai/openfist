@@ -103,6 +103,7 @@ COPY skill_packs.py /app/skill_packs.py
 COPY skill_gate.py /app/skill_gate.py
 COPY prompt_versions.py /app/prompt_versions.py
 COPY self_change.py /app/self_change.py
+COPY model_trial.py /app/model_trial.py
 COPY fast_path_stage.py /app/fast_path_stage.py
 COPY intent_alignment.py /app/intent_alignment.py
 COPY auth_security.py /app/auth_security.py

@@ -40,6 +40,7 @@ import busy_guard
 import distill
 import ledger
 import model_residency
+import model_trial
 import night_presence
 import reliability
 import self_change
@@ -498,15 +499,38 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
             distill.mark_verified(db, str(v["run_id"]), "bench", f"night bench: {str(v.get('task') or '')[:120]}")
     ledger.record(db, source="self", action="self.cycle", target=str(row.get("mode") or "night"), ok=state != "failed",
                   summary=f"{state}: {summary}"[:300], detail={"cycle": result.get("cycle")})
+    if mode == "night":
+        model_note(db, result.get("model"))   # 11fr SI5: a newer model the night could not bench without his download
+    switched = bool((result.get("model") or {}).get("try"))
     if mode == "ship":
         pass                              # after_ship opened its own note, in its own words
     elif state == "kept":
-        ledger.tray_open(db, "note", "I tuned myself last night and kept the change", detail=summary, say="how are you improving", source="self")
+        ledger.tray_open(db, "note", "I switched my main model after a bench night" if switched else "I tuned myself last night and kept the change",
+                         detail=summary, say="how are you improving", source="self")
     elif state in ("rolled_back", "undone"):
         ledger.tray_open(db, "note", "I took back a self change", detail=summary, say="how are you improving", source="self")
     elif state == "failed":
         ledger.tray_open(db, "check_failed", "The self-improvement night failed", detail=summary, say="how are you improving", source="self")
     return {"ok": state != "failed", "state": state, "summary": summary}
+
+
+def model_note(db: Any, plan: Any) -> bool:
+    """11fr SI5: once per model, a tray note that a newer model in the catalog waits for his download (the night never
+    pulls one). The ledger line `self.model` is the once."""
+    said = model_trial.tray_text(plan) if isinstance(plan, dict) else None
+    if not said:
+        return False
+    tag, title, detail = said
+    try:
+        with _conn(db) as c:
+            seen = _table(c, "ledger") and c.execute("SELECT 1 FROM ledger WHERE action='self.model' AND target=? LIMIT 1", (tag,)).fetchone()
+    except sqlite3.Error:
+        seen = False
+    if seen:
+        return False
+    ledger.record(db, source="self", action="self.model", target=tag, ok=True, summary=detail[:300])
+    ledger.tray_open(db, "note", title, detail=detail, source="self")
+    return True
 
 
 async def tick(db: Any, ports: Any, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:

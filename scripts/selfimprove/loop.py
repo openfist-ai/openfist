@@ -51,6 +51,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "bench"))
 sys.path.insert(0, str(ROOT / "host-control-agent"))
 
 import busy_guard  # noqa: E402  -- 11fz NG1: other sessions' jobs come first
+import model_trial  # noqa: E402  -- 11fr SI5: a newer model in the catalog gets a bench night first
 import self_change  # noqa: E402  -- 11fr SI4: where a self change may write (diff_refusal), one definition
 import self_improve as si  # noqa: E402
 from quiet_spawn import quiet_popen, quiet_run  # noqa: E402  -- 11r: nothing OpenFist runs flashes a window
@@ -198,7 +199,7 @@ def compose_defaults(compose_text: str, service: str = "openfist") -> Dict[str, 
 
 def _surface(values: Dict[str, str], defaults: Dict[str, str]) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
-    for knob in si.TUNING_SURFACE:
+    for knob in si.TRIAL_SURFACE:   # 11fr SI5: the main model too (it can be tried and kept; it is never proposed from a failure)
         raw = values.get(knob.name, defaults.get(knob.name))
         out[knob.name] = knob.coerce(raw) if raw not in (None, "") else knob.default
     return out
@@ -223,7 +224,7 @@ def _render(knob: si.Knob, value: Any) -> str:
 def block_values(effective: Dict[str, Any], baseline: Dict[str, Any]) -> Dict[str, str]:
     """The kept values that differ from the owner's own: only those go in the block."""
     out: Dict[str, str] = {}
-    for knob in si.TUNING_SURFACE:
+    for knob in si.TRIAL_SURFACE:
         if knob.name in effective and knob.coerce(effective[knob.name]) != knob.coerce(baseline.get(knob.name, knob.default)):
             out[knob.name] = _render(knob, knob.coerce(effective[knob.name]))
     return out
@@ -546,6 +547,68 @@ def _release_lock() -> None:
         pass
 
 
+# --------------------------------------------------------------------------- 11fr SI5: the newer-model bench night
+def _ollama_url() -> str:
+    url = (_dotenv_value("OPENFIST_OLLAMA_URL") or os.getenv("OPENFIST_OLLAMA_URL") or "http://127.0.0.1:11434").rstrip("/")
+    return url.replace("host.docker.internal", "127.0.0.1").replace("//llm:", "//127.0.0.1:")   # this runs on the host
+
+
+def _ollama(path: str, body: Optional[Dict[str, Any]] = None, timeout: float = 15.0) -> Any:
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(_ollama_url() + path, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8") or "{}")
+
+
+def installed_models() -> Optional[Dict[str, int]]:
+    """{model: size} from the model runtime, or None when it cannot be asked (then nothing is tried)."""
+    try:
+        return model_trial.installed_from_tags(_ollama("/api/tags"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def model_plan(ledger: si.Ledger, settings: Dict[str, Any]) -> Dict[str, Any]:
+    """What tonight does about the main model (model_trial.plan). The runtime is asked only when the catalog has a
+    newer model at all, so a night with nothing newer makes no extra call."""
+    main = str(settings.get(model_trial.KNOB) or "")
+    if not model_trial.enabled(_dotenv_value("OPENFIST_MODEL_TRIALS") or os.getenv("OPENFIST_MODEL_TRIALS")):
+        return {"main": model_trial.norm(main), "try": None, "waiting": [], "candidates": [],
+                "why": "model trials are off (OPENFIST_MODEL_TRIALS=false)"}
+    by_hand = [k for k in ("OPENFIST_AGENT_PLANNING_MODEL", "OPENFIST_AGENT_FINAL_MODEL") if _dotenv_value(k).strip()]
+    if by_hand:   # those calls would stay on his model: a trial would measure a mix, so the main model is not tried
+        return {"main": model_trial.norm(main), "try": None, "waiting": [], "candidates": [],
+                "why": f"{' and '.join(by_hand)} set by hand, so a main-model night would measure a mix; nothing is tried"}
+    catalog = model_trial.read_catalog(_read(ROOT / "model-catalog.json"))
+    disabled = (_dotenv_value("OPENFIST_MODELS_DISABLED") or "").split(",")
+    tried = model_trial.tried(ledger.entries)
+    first = model_trial.plan(catalog, main, {}, disabled=disabled, tried_models=tried)
+    if not first["candidates"]:
+        return first
+    return model_trial.plan(catalog, main, installed_models(), disabled=disabled, tried_models=tried)
+
+
+def swap_loaded(unload: str, load: str, log: Callable[[str], None]) -> None:
+    """Before a model night's bench: the old main out of the card, the candidate in, so its load time and a crowded card
+    are not what the bench measures. Best effort: Ollama loads on the first call anyway."""
+    for model, keep in ((unload, 0), (load, "30m")):
+        if not model:
+            continue
+        try:
+            _ollama("/api/generate", {"model": model, "keep_alive": keep}, timeout=600)
+            log(("unloaded " if keep == 0 else "loaded ") + model)
+        except Exception as exc:  # noqa: BLE001
+            log(f"could not {'unload' if keep == 0 else 'load'} {model}: {str(exc)[:120]}")
+
+
+def cmd_models(args: argparse.Namespace) -> int:
+    """11fr SI5: what the next night would do about the main model. Reads only (the catalog, the runtime's list, the ledger)."""
+    ledger = si.Ledger.load(Path(args.ledger))
+    plan = model_plan(ledger, live_settings(_read(ROOT / ".env"), _read(ROOT / "docker-compose.yml")))
+    print(json.dumps(plan, indent=1))
+    return 0
+
+
 def cmd_cycle(args: argparse.Namespace) -> int:
     def log(msg: str) -> None:
         print(f"[{_now()}] {msg}", flush=True)
@@ -585,16 +648,20 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         import triage  # scripts/bench, a protected path
         findings = triage.triage(base_fixed).get("findings") or []
         settings = live_settings(_read(ROOT / ".env"), _read(ROOT / "docker-compose.yml"))
-        proposals = si.propose(findings, settings, max_changes=args.max_changes, tried=ledger.recently_tried())   # 11fr SI3: a reverted guess waits; the next idea gets its turn
+        tuned = si.propose(findings, settings, max_changes=args.max_changes, tried=ledger.recently_tried())   # 11fr SI3: a reverted guess waits; the next idea gets its turn
+        state["unanswered"] = si.unanswered(findings, tuned)   # 11fr SI4: what no setting answers may become a change request
+        model = model_plan(ledger, settings)                    # 11fr SI5: a newer model on this PC gets the night to itself
+        state["model"] = model
+        proposals = [model_trial.proposal(model)] if model.get("try") else tuned   # one variable a night: the model alone
         state["proposals"] = proposals
-        state["unanswered"] = si.unanswered(findings, proposals)   # 11fr SI4: what no setting answers may become a change request
         b = state["baseline"]
         measured = (f"bench {b['fixed']['passed']}/{b['fixed']['total']}, held-out {b['heldout']['passed']}/{b['heldout']['total']}")
+        said = f"; model: {model['why']}" if args.dry_run and model.get("why") else ""
         if not proposals:
-            state.update(state="nothing_to_try", summary=f"{measured}; nothing failed every repeat in a way a setting on the surface addresses")
+            state.update(state="nothing_to_try", summary=f"{measured}; nothing failed every repeat in a way a setting on the surface addresses{said}")
             return _finish(state)
         if args.dry_run:
-            state.update(state="measured", summary=f"{measured}; dry run: would try " + ", ".join(f"{p['knob']} {p['from']}->{p['to']}" for p in proposals))
+            state.update(state="measured", summary=f"{measured}; dry run: would try " + ", ".join(f"{p['knob']} {p['from']}->{p['to']}" for p in proposals) + said)
             return _finish(state)
         candidate, refused = si.apply_proposals(settings, proposals)
         wait_for_quiet(log, give_up_s=QUIET_GIVE_UP_S)   # 11fz NG1: yields here, before anything changes, if other work runs
@@ -603,19 +670,26 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         state["phase"] = "candidate"
         _write_state(state)
         restart(True, log)
+        if model.get("try"):
+            swap_loaded(model["main"], model["try"], log)
         cand_fixed = run_bench("si-cand", args.repeats, None, watch, log)
         cand_held = run_bench("si-cand-heldout", args.repeats, held, watch, log)
         state["candidate"] = {"fixed": bench_summary(cand_fixed), "heldout": bench_summary(cand_held)}
-        verdict = si.gate_cycle(base_fixed, cand_fixed, base_held, cand_held)
+        judge = si.gate_model if model.get("try") else si.gate_cycle   # 11fr SI5: a model also answers for its time
+        verdict = judge(base_fixed, cand_fixed, base_held, cand_held)
         entry = ledger.record(proposals, verdict, settings, candidate, refused, label=f"night {_now()[:10]}")
-        entry["kind"] = "settings"
+        entry["kind"] = "settings"                    # the .env block keeps it and undoes it, a model as any setting
         entry["evidence"] = {"baseline": state["baseline"], "candidate": state["candidate"]}
+        if model.get("try"):
+            entry["model"] = {"from": model["main"], "to": model["try"], "seconds": verdict.get("seconds")}
         ledger.save()
-        state["verdict"] = {k: verdict.get(k) for k in ("keep", "reason", "fixed", "regressions", "heldout")}
+        state["verdict"] = {k: verdict.get(k) for k in ("keep", "reason", "fixed", "regressions", "heldout", "seconds")}
         state["cycle"] = entry["cycle"]
         state["kept_values"] = _commit_block(ledger, log)
         trial = False
         restart(False, log)                           # proves the kept state is what a plain restart gives
+        if model.get("try") and not verdict["keep"]:
+            swap_loaded(model["try"], "", log)        # the candidate out of the card; the main loads on its next call
         knobs = ", ".join(f"{p['knob']} {p['from']}->{p['to']}" for p in proposals)
         state.update(state="kept" if verdict["keep"] else "reverted", summary=f"{knobs}: {verdict['reason']}"[:400])
         return _finish(state)
@@ -1012,6 +1086,10 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     sc.add_argument("--dry-run", action="store_true", help="every check and the plan; no git write, no restart, no bench")
     sc.add_argument("--no-yield", action="store_true", help="do not stop when the owner comes back (asked for by the owner)")
     sc.set_defaults(func=cmd_ship_change)
+
+    m = sub.add_parser("models", help="11fr SI5: what the next night would do about the main model (reads only)")
+    m.add_argument("--ledger", default=str(DEFAULT_LEDGER))
+    m.set_defaults(func=cmd_models)
 
     s = sub.add_parser("status", help="what the loop has changed so far, and why")
     s.add_argument("--ledger", default=str(DEFAULT_LEDGER))
