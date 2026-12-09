@@ -415,33 +415,7 @@ def parse_app_launch_goal(goal: str) -> Optional[Dict[str, Any]]:
     return {"workflow": "desktop.launch_and_verify", "app": alias}
 
 
-def parse_host_file_crud_goal(goal: str) -> Optional[Dict[str, Any]]:
-    lowered = str(goal or "").strip().lower()
-    if "file" not in lowered:
-        return None
-    operation_tokens = [token for token in ["create", "update", "read", "delete"] if token in lowered]
-    if not operation_tokens:
-        return None
-    if "/workspace" in lowered:
-        return None
-    explicit_host_cues = any(token in lowered for token in {"host", "desktop", "on my pc", "on my computer", "local file"})
-    if len(operation_tokens) < 2 and not explicit_host_cues:
-        return None
-    name_match = re.search(r"(?:named|called)\s+([A-Za-z0-9._/-]+)", goal, flags=re.IGNORECASE)
-    if not name_match:
-        name_match = re.search(r"file\s+([A-Za-z0-9._/-]+)", goal, flags=re.IGNORECASE)
-    relative_path = str(name_match.group(1) or "workflow-note.txt").strip() if name_match else "workflow-note.txt"
-    content = extract_quoted_text(goal) or "Open Fist host file CRUD artifact"
-    steps: List[Dict[str, Any]] = []
-    if "create" in lowered:
-        steps.append({"tool": "file_create", "args": {"path": relative_path, "content": content, "overwrite": True}, "capture": {"created_path": relative_path}})
-    if "update" in lowered:
-        updated_content = f"{content}\nupdated_by_openfist=true"
-        steps.append({"tool": "file_update", "args": {"path": relative_path, "content": updated_content, "mode": "replace"}})
-    if "read" in lowered:
-        steps.append({"tool": "file_read", "args": {"path": relative_path}, "capture": {"read_back_key": "file_content"}})
-    if "delete" in lowered:
-        steps.append({"tool": "file_delete", "args": {"path": relative_path}})
-    if not steps:
-        return None
-    return {"workflow": "filesystem.create_update_read_delete", "path": relative_path, "steps": steps, "initial_content": content}
+
+
+# HO1 (2026-12-09): parse_host_file_crud_goal lives in file_requests.py. The unused copy that stood here wrote a
+# made-up default line into his file when he gave no text; it was removed so no import can revive it.

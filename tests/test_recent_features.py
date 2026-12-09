@@ -335,7 +335,7 @@ class ParseHostFileCrudGoalTests(unittest.TestCase):
 
     def test_crud_all_operations(self):
         result = self._fn(
-            'create update read delete file named crud_test.txt on host desktop "data"'
+            'create update read delete file named crud_test.txt on host desktop "data" then "data v2"'
         )
         self.assertIsNotNone(result)
         tool_names = [s["tool"] for s in result["steps"]]
@@ -343,6 +343,11 @@ class ParseHostFileCrudGoalTests(unittest.TestCase):
         self.assertIn("file_update", tool_names)
         self.assertIn("file_read", tool_names)
         self.assertIn("file_delete", tool_names)
+        self.assertEqual(result["steps"][1]["args"]["content"], "data v2")   # HO1: the update is his text
+
+    def test_update_with_no_new_text_is_not_a_fast_path(self):
+        # HO1: the old rule wrote "<text>\nupdated_by_openfist=true" -- words he never gave.
+        self.assertIsNone(self._fn('create update read delete file named crud_test.txt on host desktop "data"'))
 
     def test_returns_none_for_non_file_goal(self):
         result = self._fn("open notepad")
@@ -362,10 +367,14 @@ class ParseHostFileCrudGoalTests(unittest.TestCase):
 
     def test_absolute_path_extraction(self):
         result = self._fn(
-            "create file C:\\Users\\test\\data.txt on host"
+            "create file C:\\Users\\test\\data.txt on host containing: alpha"
         )
         self.assertIsNotNone(result)
         self.assertIn("C:\\Users\\test\\data.txt", result["path"])
+
+    def test_create_with_no_text_is_not_a_fast_path(self):
+        # HO1: it wrote "Open Fist host file CRUD artifact" into the file; the planner takes it now (and can ask).
+        self.assertIsNone(self._fn("create file C:\\Users\\test\\data.txt on host"))
 
 
 # ============================================================================

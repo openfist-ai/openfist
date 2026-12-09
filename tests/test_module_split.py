@@ -182,9 +182,13 @@ EXTRACTED = {
         "render_workflow_template", "extract_quoted_text", "unwrap_runner_tool_payload", "context_path_is_empty",
     ],
     "local_files": [
-        "LOCAL_PLACE_REGEX", "goal_names_a_local_place", "goal_asks_to_find_a_file", "answer_has_placeholder_path",
+        "LOCAL_PLACE_REGEX", "goal_names_a_local_place", "goal_asks_to_find_a_file", "names_a_file_on_this_pc", "answer_has_placeholder_path",
         "parse_file_search_request", "compile_local_file_search", "compile_folder_with_files", "deliver_host_file", "render_file_search_answer",
         "workspace_write_base64_port", "delivery_summary", "lookup_evidence_gate",
+    ],
+    "file_requests": [
+        "_TEXT_QUALIFIER_RE", "_FILE_CONTENT_RE", "infer_file_content_from_goal", "strip_text_qualifiers",
+        "parse_host_file_crud_goal",
     ],
     "conversation_context": [
         "_CONVERSATIONAL_PATTERNS", "_ACTION_WORDS", "_INTERROGATIVES", "_SMALL_TALK_MAX_WORDS",

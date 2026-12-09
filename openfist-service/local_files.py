@@ -113,6 +113,17 @@ _WRITE_VERB_REGEX = re.compile(
 _DESKTOP_TYPING_REGEX = re.compile(r"\b(?:open|launch|start)\s+\S+.*\band\s+(?:type|paste|write|enter|put)\b|\btype\s+exactly\s*:", re.IGNORECASE)
 
 
+# HO1 (2026-12-09): "Open <file> and report the reference code written in it" was answered from the model's memory
+# with a Python function (runs 613, 614). A file on this PC, named by its path, is read; a model cannot know what is
+# in it. A URL is not a file on this PC ("https://x/a.py": the slash after the colon is not a local root).
+_FILE_ON_THIS_PC_REGEX = re.compile(
+    r"(?<![\w:/])(?:[A-Za-z]:\\|~[\\/]|/(?:home|Users|tmp|mnt|share|var|opt)/)[^\s\"'<>|,;]*\.[A-Za-z0-9]{1,5}\b")
+
+
+def names_a_file_on_this_pc(goal: str) -> bool:
+    return bool(_FILE_ON_THIS_PC_REGEX.search(str(goal or "")))
+
+
 def goal_asks_to_find_a_file(goal: str) -> bool:
     text = str(goal or "").strip()
     if not text or "?" in text and not _FIND_VERB_REGEX.search(text):

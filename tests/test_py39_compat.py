@@ -35,6 +35,8 @@ def test_nothing_the_hosts_python_39_loads_uses_a_310_only_keyword():
         for path in sorted((REPO / top).rglob("*.py")):
             if "__pycache__" in path.parts or "node_modules" in path.parts:
                 continue
+            if "host-files" in path.parts:   # the agent's file sandbox (git-ignored): bench output, his files, not code it loads
+                continue
             for line, what in newer_than_39(path.read_text(encoding="utf-8-sig", errors="replace")):
                 hits.append(f"{path.relative_to(REPO)}:{line} {what}")
     assert not hits, "Python 3.10+ only, and the host runs 3.9 (use open(path, 'w', newline='') instead): " + "; ".join(hits)

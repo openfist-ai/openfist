@@ -88,6 +88,7 @@ COPY kill_switch.py /app/kill_switch.py
 COPY corrections.py /app/corrections.py
 COPY run_render.py /app/run_render.py
 COPY goal_parser.py /app/goal_parser.py
+COPY file_requests.py /app/file_requests.py
 COPY llm_client.py /app/llm_client.py
 COPY tool_dispatch.py /app/tool_dispatch.py
 COPY memory_manager.py /app/memory_manager.py

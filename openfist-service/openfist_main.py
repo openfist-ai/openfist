@@ -52,7 +52,6 @@ from goal_parser import (  # noqa: F401
     infer_desktop_target_query as _gp_infer_desktop_target_query,
     parse_app_launch_goal as _gp_parse_app_launch_goal,
     parse_desktop_open_and_type_goal as _gp_parse_desktop_open_and_type_goal,
-    parse_host_file_crud_goal as _gp_parse_host_file_crud_goal,
     resolve_app_alias as _gp_resolve_app_alias,
 )
 from llm_client import (  # noqa: F401
@@ -5824,34 +5823,9 @@ def decompose_goal(goal: str) -> List[SubGoal]:
     return sub_goals
 
 
-_TEXT_QUALIFIER_RE = re.compile(  # 11dm.3: a colon ends the qualifiers -- "type exactly: this must land" keeps "this"
-    r"^(?:(?:exactly|precisely|verbatim|literally|the text|the words?|the following|these words?|the phrase|the sentence)\s*[,-]?\s+)*"
-    r"(?:(?:exactly|precisely|verbatim|literally|the text|the words?|the following|this|these words?|the phrase|the sentence)\s*:\s*)?", re.IGNORECASE)
-
-
-_FILE_CONTENT_RE = re.compile(
-    r"\b(?:containing|contains|that\s+says|saying|with\s+(?:the\s+)?(?:content|contents|text|line|body))\b\s*:?\s*"
-    r"(?:the\s+(?:single\s+|following\s+)?(?:line|text|words?|content|sentence)\s*:?\s*)?(.+)$",
-    re.IGNORECASE | re.DOTALL,
+from file_requests import (  # noqa: E402,F401  HO1: moved, one copy; never writes words he did not give
+    _TEXT_QUALIFIER_RE, _FILE_CONTENT_RE, infer_file_content_from_goal, strip_text_qualifiers, parse_host_file_crud_goal,
 )
-
-
-def infer_file_content_from_goal(goal: str) -> str:
-    """'Create a file X containing the single line: hello' -> 'hello' (unquoted content after a cue)."""
-    match = _FILE_CONTENT_RE.search(str(goal or ""))
-    if not match:
-        return ""
-    return strip_text_qualifiers(match.group(1)).strip().strip("\"'")
-
-
-def strip_text_qualifiers(candidate: str) -> str:
-    """'exactly: hello' / 'the words hello' / 'the following: hello' -> 'hello'. The old code typed the
-    qualifier into the app (integration test caught 'exactly: delta check' landing in Notepad)."""
-    value = str(candidate or "").strip()
-    stripped = _TEXT_QUALIFIER_RE.sub("", value).strip()
-    if stripped and stripped != value and (stripped.startswith('"') or stripped.startswith("'")):
-        stripped = stripped.strip("\"'")
-    return stripped or value
 
 
 def infer_builtin_desktop_text(goal: str) -> str:
@@ -6039,153 +6013,7 @@ def parse_app_launch_goal(goal: str) -> Optional[Dict[str, Any]]:
     return {"workflow": "desktop.launch_and_verify", "app": alias}
 
 
-def parse_host_file_crud_goal(goal: str) -> Optional[Dict[str, Any]]:
-    lowered = str(goal or "").strip().lower()
-
-    # ---- Pattern 1: "Write/Create a <type> script/file at: <path> that <description>" ----
-    script_match = re.search(
-        r"\b(?:write|create|generate|make)\s+(?:a\s+)?"
-        r"(?:(?P<ext>ps1|powershell|python|py|bash|sh|bat|cmd)\s+)?"
-        r"(?:script|file)\s+"
-        r"(?:at|to|in|under|at:)\s*"
-        r"(?P<path>[A-Za-z]:\\[^\s]+|/[^\s]+|[A-Za-z0-9._/-]+)",
-        goal,
-        flags=re.IGNORECASE,
-    )
-    if script_match:
-        raw_path = script_match.group("path").strip().rstrip(".")
-        ext_hint = (script_match.group("ext") or "").strip().lower()
-        ext_map = {"ps1": ".ps1", "powershell": ".ps1", "python": ".py", "py": ".py",
-                   "bash": ".sh", "sh": ".sh", "bat": ".bat", "cmd": ".cmd"}
-        # Platform-aware default: .ps1 on Windows, .sh on macOS/Linux
-        _default_script_ext = ".ps1" if platform.system() == "Windows" else ".sh"
-        target_ext = ext_map.get(ext_hint, _default_script_ext)
-        # If the path already has an extension, infer language from it
-        path_ext_match = re.search(r"(\.[a-zA-Z0-9]{1,6})$", raw_path)
-        if path_ext_match and not ext_hint:
-            _path_ext = path_ext_match.group(1).lower()
-            _ext_reverse = {".ps1": ".ps1", ".py": ".py", ".sh": ".sh", ".bat": ".bat", ".cmd": ".cmd"}
-            target_ext = _ext_reverse.get(_path_ext, target_ext)
-        # If the path has no file extension, treat it as a directory and derive a filename
-        if not re.search(r"\.[a-zA-Z0-9]{1,6}$", raw_path):
-            # Generate a filename from the content description
-            content_desc_match = re.search(r"\bthat\s+(.+)$", goal, flags=re.IGNORECASE)
-            if content_desc_match:
-                slug = re.sub(r"[^a-zA-Z0-9]+", "_", content_desc_match.group(1).strip().rstrip("."))
-                slug = slug.strip("_").lower()[:40]
-            else:
-                slug = "script"
-            raw_path = os.path.join(raw_path.rstrip("\\/"), slug + target_ext)
-        # Extract content description from "that <description>" clause
-        content_desc_match = re.search(r"\bthat\s+(.+)$", goal, flags=re.IGNORECASE)
-        content_desc = content_desc_match.group(1).strip().rstrip(".") if content_desc_match else ""
-        # Build an explicit script-generation prompt so the LLM knows exactly
-        # what kind of code to produce instead of echoing the description.
-        _ext_to_lang = {
-            ".ps1": "PowerShell", ".py": "Python", ".sh": "Bash",
-            ".bat": "Windows Batch", ".cmd": "Windows Batch",
-            ".zsh": "Zsh", ".rb": "Ruby",
-        }
-        _path_ext = os.path.splitext(raw_path)[1].lower()
-        _script_lang = _ext_to_lang.get(_path_ext, "script")
-        _file_name = os.path.basename(raw_path)
-        if content_desc:
-            _content_prompt = (
-                f"Write a complete, working {_script_lang} script for the file "
-                f"{_file_name} that {content_desc}. "
-                f"Output ONLY the raw script code with no markdown fences, "
-                f"no explanations, and no commentary."
-            )
-        else:
-            _content_prompt = (
-                f"Generate a complete, working {_script_lang} script for the file "
-                f"{_file_name}. Goal: {goal}. "
-                f"Output ONLY the raw script code with no markdown fences, "
-                f"no explanations, and no commentary."
-            )
-        return {
-            "workflow": "filesystem.write_script",
-            "path": raw_path,
-            "steps": [
-                {
-                    "tool": "file_create",
-                    "args": {"path": raw_path, "content": "", "overwrite": True},
-                    "capture": {"created_path": raw_path},
-                },
-            ],
-            "initial_content": "",
-            "needs_llm_content_generation": True,
-            "content_prompt": _content_prompt,
-        }
-
-    # ---- Pattern 1b: "Append the line 'X' to <absolute path>" -> file_update(mode=append) ----
-    append_match = re.search(
-        r"^\s*(?:please\s+)?(?:append|add)\s+(?:the\s+)?(?:line|text|string|row)?\s*(.+?)\s+(?:to|onto|at the end of)\s+"
-        r"(?:the\s+)?(?:file\s+)?([A-Za-z]:\\[^\s,;]+|/(?:home|tmp|var|usr|opt|mnt|share)[^\s,;]+)",
-        goal,
-        flags=re.IGNORECASE,
-    )
-    if append_match:
-        appended = strip_text_qualifiers(append_match.group(1)).strip().strip("\"'")
-        target = append_match.group(2).strip()
-        if appended and target:
-            return {
-                "workflow": "filesystem.create_update_read_delete",
-                "path": target,
-                "steps": [
-                    {"tool": "file_update", "args": {"path": target, "content": appended + "\n", "mode": "append"}},
-                    {"tool": "file_read", "args": {"path": target}, "capture": {"read_back_key": "file_content"}},
-                ],
-                "initial_content": appended,
-                "append": True,
-            }
-
-    # ---- Pattern 2: Original file CRUD patterns ----
-    operation_tokens = [
-        token for token in ["create", "update", "read", "delete", "write", "generate"]
-        if token in lowered
-    ]
-    has_file_keyword = any(kw in lowered for kw in ("file", "script"))
-    if not has_file_keyword:
-        return None
-    if not operation_tokens:
-        return None
-    # "create a folder X with two files inside" needs folder_create + several file_create steps with
-    # distinct contents; the single-file template below would write one file named after the folder.
-    if re.search(r"\b(?:folder|directory)\b", lowered) or re.search(r"\b(?:two|three|\d+)\s+files\b", lowered):
-        return None
-    if "/workspace" in lowered:
-        return None
-    explicit_host_cues = any(token in lowered for token in {"host", "desktop", "on my pc", "on my computer", "local file"})
-    # Absolute path is also a strong host cue
-    has_absolute_path = bool(re.search(r"[A-Za-z]:\\|^/[a-z]", lowered))
-    if len(operation_tokens) < 2 and not explicit_host_cues and not has_absolute_path:
-        return None
-    # Try to extract an absolute path first
-    abs_path_match = re.search(r"([A-Za-z]:\\[^\s,;]+|/(?:home|tmp|var|usr|opt|mnt|share)[^\s,;]+)", goal, flags=re.IGNORECASE)
-    name_match = re.search(r"(?:named|called)\s+([A-Za-z0-9._/-]+)", goal, flags=re.IGNORECASE)
-    if not name_match:
-        name_match = re.search(r"file\s+([A-Za-z0-9._/-]+)", goal, flags=re.IGNORECASE)
-    if abs_path_match:
-        relative_path = abs_path_match.group(1).strip()
-    elif name_match:
-        relative_path = str(name_match.group(1) or "workflow-note.txt").strip()
-    else:
-        relative_path = "workflow-note.txt"
-    content = extract_quoted_text(goal) or infer_file_content_from_goal(goal) or "Open Fist host file CRUD artifact"
-    steps: List[Dict[str, Any]] = []
-    if any(tok in lowered for tok in ("create", "write", "generate")):
-        steps.append({"tool": "__workspace_write__", "args": {"path": relative_path, "content": content}, "capture": {"created_path": relative_path}})
-    if "update" in lowered:
-        updated_content = f"{content}\nupdated_by_openfist=true"
-        steps.append({"tool": "file_update", "args": {"path": relative_path, "content": updated_content, "mode": "replace"}})
-    if "read" in lowered:
-        steps.append({"tool": "file_read", "args": {"path": relative_path}, "capture": {"read_back_key": "file_content"}})
-    if "delete" in lowered:
-        steps.append({"tool": "file_delete", "args": {"path": relative_path}})
-    if not steps:
-        return None
-    return {"workflow": "filesystem.create_update_read_delete", "path": relative_path, "steps": steps, "initial_content": content}
+# HO1 (2026-12-09): the file-request parser lives in file_requests.py (one exit, his words only).
 
 
 # 11bf: the budget, stated once for both knowledge prompts (recall and document-backed). Asking for a
@@ -7792,6 +7620,8 @@ def summarize_fast_path_result(workflow_result: Dict[str, Any]) -> str:
             return f"Deleted `{location}`."          # 11ci: a delete said "Created file" -- the sentence follows the act
         if "file_update" in _fs_tools and "file_create" not in _fs_tools:
             return f"Updated `{location}`. File now reads: {read_back or '(read-back unavailable)'}"
+        if _fs_tools and set(_fs_tools) <= {"file_read"}:   # HO1: a read said "Created file" -- the sentence follows the act
+            return f"Read `{location}`:\n\n{preview_text(str(file_payload.get('content') or ''), 1500) or '(the file is empty)'}"
         return f"Created file at `{location}`. Read-back: {read_back or 'no read-back requested.'}"
     if workflow_name == "filesystem.write_script":
         path = str(context.get("created_path") or workflow.get("inputs", {}).get("path") or "").strip()
@@ -12773,6 +12603,7 @@ from local_files import (  # noqa: F401
     LOCAL_PLACE_REGEX,
     goal_names_a_local_place,
     goal_asks_to_find_a_file,
+    names_a_file_on_this_pc,
     answer_has_placeholder_path,
     parse_file_search_request,
     compile_local_file_search,
@@ -13023,7 +12854,7 @@ def is_llm_answerable_knowledge_question(goal: str) -> bool:
     3. Knowledge question patterns → LLM can answer
     """
     stripped = goal.strip()
-    if not stripped:
+    if not stripped or names_a_file_on_this_pc(stripped):   # HO1: what is in his file is read, never recalled
         return False
     # 11br: code to look at is knowledge, whatever verb introduces it ("show me X in python").
     if is_code_example_request(stripped):
