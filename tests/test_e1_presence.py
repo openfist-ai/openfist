@@ -69,6 +69,27 @@ def test_away_after_the_earliest_hour_starts_the_shift_now(tmp_path):
     assert [r["id"] for r in SC.due(db, now)] == [sid], "the scheduler's own due() picks it up on this tick"
 
 
+def _runner(answer):
+    """What ports.execute_tool really returns: the runner's envelope around the host's around the presence answer."""
+    return {"ok": True, "tool": "owner_presence", "args": {}, "duration_seconds": 0.1, "host_control_url": "http://h",
+            "result": {"ok": True, "tool": "owner_presence", "result": answer, "agent_boot": {"id": "b"}}}
+
+
+@pytest.mark.parametrize("wrap", [lambda a: a, lambda a: {"result": a}, _runner])
+def test_away_is_seen_through_any_envelope_the_answer_arrives_in(wrap):
+    # 2026-12-09: is_away unwrapped one level, the runner sends three, so the night never saw "away" in production
+    assert NP.is_away(wrap(AWAY))
+    assert not NP.is_away(wrap({"ok": True, "level": "present", "playing": False, "idle_seconds": 30.0}))
+    assert not NP.is_away(wrap({"ok": True, "level": "away", "playing": True, "idle_seconds": 4000.0}))
+
+
+def test_the_runner_envelope_moves_a_waiting_shift(tmp_path):
+    db = str(tmp_path / "m.db")
+    sid = _night_shift(db)["id"]
+    now = datetime(2026, 11, 30, 21, 30, tzinfo=UTC)
+    assert run(NP.maybe_start_early(db, Presence(_runner(AWAY)), UTC, now)) == [int(sid)]
+
+
 def test_before_the_earliest_hour_presence_is_not_even_asked(tmp_path):
     db = str(tmp_path / "m.db")
     sid = _night_shift(db)["id"]

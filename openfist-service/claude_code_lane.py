@@ -401,8 +401,25 @@ BURN_LABELS = {"start": "the fixed start (system prompt, tool list, environment)
 
 
 def burn_lines(burn: Dict[str, Any]) -> List[str]:
-    """10bb TB3: where the tokens went (the baseline), what changed after connecting, and what the start trim saves."""
+    """10bb TB3: where the tokens went (the baseline), what changed after connecting, and what the start trim saves.
+    TB4: first, the net -- what OpenFist adds to every call against what it takes out, on the baseline's own calls."""
     lines: List[str] = []
+    n = burn.get("net") or {}
+    if n.get("calls"):
+        adds = [p for p in n.get("parts") or [] if p.get("side") == "adds" and int(p.get("tokens_per_call") or 0)]
+        saves = [p for p in n.get("parts") or [] if p.get("side") == "saves" and int(p.get("tokens_per_call") or 0)]
+        verdict = "saving" if n.get("positive") else "NOT saving"
+        lines.append(f"Net: OpenFist is {verdict} Claude Code here. On the baseline's {n['calls']} calls it adds {int(n.get('adds_per_call') or 0):,} "
+                     f"tokens per call and takes out {int(n.get('saves_per_call') or 0):,}: net {int(n.get('net_per_call') or 0):+,} tokens per call "
+                     f"(cost-weighted {int(n.get('net_weighted') or 0):+,} over those calls).")
+        if adds or saves:
+            lines.append("Adds: " + ("; ".join(f"{p['part']} {int(p['tokens_per_call']):,}" for p in adds) or "nothing")
+                         + ". Takes out: " + ("; ".join(f"{p['part']} {int(p['tokens_per_call']):,}" for p in saves) or "nothing yet") + " (tokens per call).")
+        mcp = n.get("mcp") or {}
+        if mcp:
+            lines.append(f"OpenFist's {mcp.get('tools', 0)} MCP tools are " + (f"behind Claude Code's tool search: {int(mcp.get('names') or 0):,} tokens of names per call instead of "
+                         f"{int(mcp.get('definitions') or 0):,} for the definitions." if mcp.get("deferred") else
+                         f"loaded on every call ({int(mcp.get('definitions') or 0):,} tokens); reconnect to put them behind tool search."))
     for name, label in (("before", "Baseline"), ("after", "After connecting")):
         g = burn.get(name) or {}
         if not g.get("calls"):

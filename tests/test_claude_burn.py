@@ -154,3 +154,99 @@ def test_tb3_the_reply_names_the_baseline_the_change_and_the_trim():
     assert "Baseline: 1 session(s), 5 calls" in text and "After connecting:" in text and "Per call, after against the baseline" in text
     assert "Trimmed: the Artifact tool is off in this repo" in text and "9,250 tokens fewer on every call" in text
     assert "Never used here and still in every call: Workflow (1,400 tokens)" in text and SECRET_TEXT not in text
+
+
+# --------------------------------------------------------------------------- TB4: what OpenFist adds, net
+def _prompted(prompts):
+    """A session of len(prompts) calls, each prompt before its call (the hook's add is in context from that call on)."""
+    rows = [{"type": "api-request-shape", "shape": {"system": [{"text": "s" * 400}], "tools": [{"name": "ToolSearch", "description": "t" * 400}]}}]
+    for i, p in enumerate(prompts):
+        rows += [{"type": "user", "message": {"content": p}}]
+        rows += _call(f"m{i}", 5, 1000, 20000, 10)
+    return rows
+
+
+def test_tb4_the_net_prices_what_openfist_adds_the_same_way_as_what_it_saves():
+    sizes = {"about the records": 4000, "ok": 0, "more about the records": 2000}
+    s = B.burn_session(_prompted(["about the records", "ok", "more about the records", "fine"]), hook=lambda t: sizes.get(t, 0))
+    assert s["hook_adds"] == [[0, None, 1000], [2, None, 500]]       # numbers only: first call it is in, tokens
+    hooks = B.addon_cost([s])
+    assert hooks == {"adds": 2, "raw_tokens": 1000 * 4 + 500 * 2, "weighted_tokens": round(1000 * (1.25 + 0.3) + 500 * (1.25 + 0.1))}
+    n = B.net([s], fixed={"names": 113, "instructions": 80, "brief": 300}, saves={"the Artifact tool off": 9346})
+    assert n["calls"] == 4 and n["adds_per_call"] == 113 + 80 + 300 + round(5000 / 4) and n["saves_per_call"] == 9346
+    assert n["net_per_call"] == n["saves_per_call"] - n["adds_per_call"] and n["positive"]
+    assert n["net_weighted"] == n["saves_weighted"] - n["adds_weighted"] > 0
+    # the same session with every OpenFist definition loaded up front instead of names, and no trim: not saving
+    worse = B.net([s], fixed={"definitions": 2844}, saves={})
+    assert not worse["positive"] and worse["net_per_call"] < 0
+    # a compaction drops an add: it is paid only until then
+    rows = _prompted(["about the records", "x1 y1 z1 w1 q1", "x2 y2 z2 w2 q2"])
+    rows.insert(4, {"type": "system", "subtype": "compact_boundary"})
+    c = B.burn_session(rows, hook=lambda t: 4000 if t == "about the records" else 0)
+    assert c["hook_adds"] == [[0, 1, 1000]] and B.addon_cost([c])["raw_tokens"] == 1000
+    assert "hook_adds" not in B.burn_session(_prompted(["a"])), "no replay asked, no replay field"
+
+
+def test_tb4_the_replay_is_the_live_hook(env):
+    repo = env["repo"]
+    C.connect(str(repo))
+    prompt = "how should the context manager cap the per-prompt add for claude code?"
+    live = C.claude_context_hook(C.HookArgs(event="UserPromptSubmit", session_id="live-1", cwd=str(repo), prompt=prompt))
+    assert live["added"] > 0
+    conn = C._db()
+    try:
+        hook = C.replay_hook(conn, str(repo))
+        assert hook(prompt) == live["added"] and hook(prompt) == 0 and hook("ok") == 0   # the same section twice is sent once
+        assert conn.execute("SELECT COUNT(*) FROM sent WHERE session=''").fetchone()[0] == 0, "a replay writes nothing"
+    finally:
+        conn.close()
+
+
+def test_tb4_openfist_tools_stay_behind_tool_search_and_measure_reports_the_net(env):
+    repo, home = env["repo"], env["home"]
+    folder = home / ".claude" / "projects" / __import__("re").sub(r"[^A-Za-z0-9]", "-", str(repo.resolve()))
+    folder.mkdir(parents=True)
+    rows = _session()
+    rows[0]["shape"]["tools"].append({"name": "ToolSearch", "description": "find deferred tools"})
+    (folder / "s.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    C.connect(str(repo))
+    entry = json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["openfist"]
+    assert entry["alwaysLoad"] is False, "connect keeps OpenFist's definitions off every call"
+    n = C.measure(str(repo))["burn"]["net"]
+    mcp = n["mcp"]
+    import tool_specs
+    assert mcp["deferred"] and mcp["tool_search"] and mcp["tools"] == len(tool_specs.listing(C.KEY_TOOLS)) > 0
+    assert mcp["per_call"] == mcp["names"] + mcp["instructions"] < mcp["definitions"]
+    parts = {p["part"]: p for p in n["parts"]}
+    assert parts["the Artifact tool off"]["side"] == "saves" and parts["the start brief"]["tokens_per_call"] > 0
+    assert n["positive"] and n["net_per_call"] > 0
+    # he set alwaysLoad himself: the definitions are on every call and the net says so
+    data = json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))
+    data["mcpServers"]["openfist"]["alwaysLoad"] = True
+    (repo / ".mcp.json").write_text(json.dumps(data), encoding="utf-8")
+    up = C.measure(str(repo))["burn"]["net"]
+    assert not up["mcp"]["deferred"] and up["adds_per_call"] > n["adds_per_call"]
+
+
+def test_tb4_the_server_instructions_name_only_this_keys_tools():
+    import mcp_face
+    mine = mcp_face.instructions_for(C.KEY_TOOLS)
+    assert "log_digest" in mine and "job_wait" in mine
+    for absent in ("job_start", "patch_apply", "file_put", "image_fetch"):
+        assert absent not in mine
+    full = mcp_face.instructions_for(C.KEY_TOOLS + ["job_start", "patch_apply", "image_fetch"])
+    assert "job_start" in full and "patch_apply" in full and "image_fetch" in full
+    face = mcp_face.McpFace(lambda: [{"name": n} for n in C.KEY_TOOLS], lambda n, a: (True, {}))
+    assert face.discover()["instructions"] == mine
+
+
+def test_tb4_the_reply_leads_with_the_net():
+    import claude_code_lane as L
+    s = B.burn_session(_prompted(["about the records", "ok"]), hook=lambda t: 4000 if t == "about the records" else 0)
+    n = B.net([s], fixed={"OpenFist's MCP tools (names only: deferred)": 113, "the start brief": 300}, saves={"the Artifact tool off": 9346})
+    n["mcp"] = {"tools": 15, "names": 113, "definitions": 2844, "deferred": True}
+    text = "\n".join(L.burn_lines({"net": n}))
+    assert text.startswith("Net: OpenFist is saving Claude Code here.") and "tokens per call" in text
+    assert "behind Claude Code's tool search: 113 tokens of names per call instead of 2,844" in text
+    bad = B.net([s], fixed={"OpenFist's MCP tool definitions": 2844}, saves={})
+    assert "\n".join(L.burn_lines({"net": bad})).startswith("Net: OpenFist is NOT saving Claude Code here.")

@@ -103,15 +103,18 @@ def test_a_fake_session_gets_the_brief_the_right_section_nothing_for_ok_and_a_ch
     assert "OpenFist brief" in brief and "branch master" in brief
     assert "[PLAN.md:4] **Part 2.** Next agent starts here, at CC1." in brief         # the records' own pointer, with its place
     assert "pytest suite" in brief                                                     # a job running in this repo
-    # a prompt about X gets X's section, verbatim with its file and lines; not the unrelated ones
+    # a prompt about X gets a pointer to X's section (file, lines, heading); not the unrelated ones. TB4: a word match
+    # alone costs a pointer, not the section (verbatim for every match cost more than it saved on his real sessions)
     out = hook("UserPromptSubmit", repo, prompt="how should the context manager cap the per-prompt add for claude code?")
     add = ctx_text(out)
     assert "[REQUIREMENTS.md:" in add and "### 11fq -- OpenFist as Claude Code's context manager" in add
-    assert "Discord channels" not in add and "card is free" not in add
-    assert "«secret»" in add and "REALLOOKING" not in add                      # masked before it leaves
-    # a section named by its id comes even without shared words
+    assert "Discord channels" not in add and "card is free" not in add and "about 2,000 tokens" not in add
+    # a section named by its id comes verbatim, even without shared words -- and the one only pointed at before too
     named = ctx_text(hook("UserPromptSubmit", repo, prompt="start on PLAN 10au please"))
-    assert "## 10au -- self improvement" in named
+    assert "## 10au -- self improvement" in named and "SI0 the scoreboard." in named
+    full = ctx_text(hook("UserPromptSubmit", repo, prompt="do 11fq"))          # short, but it names a section
+    assert "The per-prompt add is capped at about 2,000 tokens." in full
+    assert "«secret»" in full and "REALLOOKING" not in full                    # masked before it leaves
     # nothing for a follow-up, nothing for a section already added in this session
     assert hook("UserPromptSubmit", repo, prompt="ok")["text"] == ""
     assert hook("UserPromptSubmit", repo, prompt="go on")["text"] == ""
@@ -134,7 +137,7 @@ def test_a_fake_session_gets_the_brief_the_right_section_nothing_for_ok_and_a_ch
     assert hook("UserPromptSubmit", repo, prompt="how should the context manager cap the per-prompt add for claude code?")["text"]
     # one egress line per add, with bytes and sources; none for the adds that were nothing
     lines = egress_lines(env)
-    assert [x["event"] for x in lines] == ["SessionStart", "UserPromptSubmit", "UserPromptSubmit", "PreCompact", "SessionStart", "UserPromptSubmit"]
+    assert [x["event"] for x in lines] == ["SessionStart", "UserPromptSubmit", "UserPromptSubmit", "UserPromptSubmit", "PreCompact", "SessionStart", "UserPromptSubmit"]
     assert all(x["bytes"] > 0 and x["sources"] and x["session"] == "s1" for x in lines)
 
 

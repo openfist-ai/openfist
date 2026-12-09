@@ -67,9 +67,24 @@ def waiting(db_path: Any, now: datetime, tz: Any = timezone.utc) -> List[Dict[st
     return out
 
 
+def presence_reply(presence: Any) -> Dict[str, Any]:
+    """The host's owner_presence answer out of whatever envelope carried it. Through the runner it arrives three deep
+    (runner {result: host {result: presence}}); asked straight it is one or two deep. Unwrapping only one level made
+    every runner-carried answer look "not away", so the self-improvement night and early night shifts never started
+    (found 2026-12-09: the first real night sat armed while the host said away for hours)."""
+    node = presence
+    for _ in range(4):
+        if not isinstance(node, dict):
+            return {}
+        if "level" in node or "idle_seconds" in node:
+            return node
+        node = node.get("result")
+    return {}
+
+
 def is_away(presence: Dict[str, Any]) -> bool:
-    p = presence.get("result", presence) if isinstance(presence, dict) else {}
-    if not isinstance(p, dict) or p.get("playing") or str(p.get("level") or "") != "away":
+    p = presence_reply(presence)
+    if not p or p.get("playing") or str(p.get("level") or "") != "away":
         return False
     try:
         return p.get("idle_seconds") is not None and float(p["idle_seconds"]) >= away_minutes() * 60

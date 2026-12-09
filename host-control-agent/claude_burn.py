@@ -27,7 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 CATEGORIES = ("start", "records", "logs_tests", "polling", "reread", "repeated", "tools", "prompts", "injected", "assistant", "summary")
 LABELS = {"start": "start-of-session context", "records": "reading REQUIREMENTS/PLAN", "logs_tests": "logs and test output",
@@ -92,8 +92,12 @@ def _usage(row: Dict[str, Any]) -> Optional[Dict[str, int]]:
     return {k: int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")}
 
 
-def burn_session(rows: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
-    """One transcript's rows -> numbers: calls, real token totals, and the per-category attribution (raw and weighted)."""
+def burn_session(rows: Iterable[Dict[str, Any]], hook: Optional[Callable[[str], int]] = None) -> Dict[str, Any]:
+    """One transcript's rows -> numbers: calls, real token totals, and the per-category attribution (raw and weighted).
+
+    TB4: `hook(prompt_text) -> characters` replays what OpenFist's prompt hook would add to each of his prompts. Each add
+    is kept as numbers only, [call it arrives before, call a compaction dropped it or None, tokens], so the net can
+    price it the same way as everything else (`addon_cost`)."""
     burn = {c: 0.0 for c in CATEGORIES}
     weighted = {c: 0.0 for c in CATEGORIES}
     added = {c: 0 for c in CATEGORIES}
@@ -107,6 +111,7 @@ def burn_session(rows: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
     seen_ids: set = set()
     tool_sizes: Dict[str, int] = {}     # the start's parts, from Claude Code's own record of the request shape
     system_tokens, used = 0, set()
+    hook_adds: List[List[Any]] = []     # TB4: [first call it is in, call it left with a compaction or None, tokens]
 
     def add(cat: str, chars: int) -> None:
         e = _est(chars)
@@ -132,6 +137,9 @@ def burn_session(rows: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
             counts["compactions"] += 1
             epoch += 1
             live = []
+            for h in hook_adds:
+                if h[1] is None:
+                    h[1] = counts["calls"]
             continue
         if row.get("isSidechain"):
             if t == "assistant" and _usage(row):
@@ -192,6 +200,13 @@ def burn_session(rows: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
                 else:
                     counts["prompts"] += 1
                     add("prompts", len(text))
+                    if hook is not None:
+                        try:
+                            extra = int(hook(text.strip()) or 0)
+                        except Exception:  # noqa: BLE001 - a replay that fails adds nothing to the projection
+                            extra = 0
+                        if extra > 0:
+                            hook_adds.append([counts["calls"], None, _est(extra)])
                 continue
             for b in content if isinstance(content, list) else []:
                 if not isinstance(b, dict) or b.get("type") != "tool_result":
@@ -227,7 +242,8 @@ def burn_session(rows: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
             "cost_usd": cost, "weighted_tokens": round(sum(weighted.values())),
             "start_parts": {"system": system_tokens, "tools": sum(tool_sizes.values()), "rest": max(0, start_tokens - system_tokens - sum(tool_sizes.values()))},
             "tool_tokens": tool_sizes, "tools_used": sorted(used),
-            "burn": {c: round(v) for c, v in burn.items()}, "burn_weighted": {c: round(v) for c, v in weighted.items()}, "added": added}
+            "burn": {c: round(v) for c, v in burn.items()}, "burn_weighted": {c: round(v) for c, v in weighted.items()}, "added": added,
+            **({"hook_adds": hook_adds} if hook is not None else {})}
 
 
 def summarize(sessions: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -298,3 +314,50 @@ def projected_saving(sessions: List[Dict[str, Any]], tokens_per_call: int) -> Di
     raw = tokens_per_call * calls
     weighted = round(tokens_per_call * (firsts * WRITE_X + (calls - firsts) * READ_X))
     return {"calls": calls, "raw_tokens": raw, "weighted_tokens": weighted}
+
+
+# ------------------------------------------------------------------------------- TB4: what OpenFist adds, net
+def addon_cost(sessions: List[Dict[str, Any]]) -> Dict[str, int]:
+    """The prompt hook's replayed adds priced like everything else: an add of t tokens in context for n calls is t*n
+    input tokens, a cache write once and cache reads after (t*(1.25 + 0.1*(n-1)) cost-weighted)."""
+    raw, weighted, adds = 0, 0.0, 0
+    for s in sessions:
+        calls = int(s.get("calls") or 0)
+        for first, last, tokens in s.get("hook_adds") or []:
+            n = max(0, int(calls if last is None else last) - int(first))
+            if n <= 0:
+                continue
+            adds += 1
+            raw += int(tokens) * n
+            weighted += int(tokens) * (WRITE_X + READ_X * (n - 1))
+    return {"adds": adds, "raw_tokens": raw, "weighted_tokens": round(weighted)}
+
+
+def net(sessions: List[Dict[str, Any]], *, fixed: Dict[str, int], saves: Dict[str, int]) -> Dict[str, Any]:
+    """TB4: on the baseline's own calls, what connecting OpenFist ADDS against what it SAVES, in the same units.
+
+    `fixed` -- tokens OpenFist puts in EVERY call, by part (its MCP tools as Claude Code sends them, the server's
+    instructions, the start brief); `saves` -- tokens it takes out of every call, by part (TB2's trims). The prompt
+    hook's adds come from each session's replay (`hook_adds`). Every part is priced by the method the baseline uses:
+    raw input tokens, and cost-weighted (first call a cache write, the rest cache reads)."""
+    calls = sum(int(s.get("calls") or 0) for s in sessions)
+    hooks = addon_cost(sessions)
+    parts: List[Dict[str, Any]] = []
+    for name, tok in fixed.items():
+        pr = projected_saving(sessions, int(tok))
+        parts.append({"part": name, "side": "adds", "tokens_per_call": int(tok), "raw_tokens": pr["raw_tokens"], "weighted_tokens": pr["weighted_tokens"]})
+    parts.append({"part": "prompt hook (records)", "side": "adds", "tokens_per_call": round(hooks["raw_tokens"] / calls) if calls else 0,
+                  "raw_tokens": hooks["raw_tokens"], "weighted_tokens": hooks["weighted_tokens"], "adds": hooks["adds"],
+                  "replayed": any("hook_adds" in s for s in sessions)})
+    for name, tok in saves.items():
+        pr = projected_saving(sessions, int(tok))
+        parts.append({"part": name, "side": "saves", "tokens_per_call": int(tok), "raw_tokens": pr["raw_tokens"], "weighted_tokens": pr["weighted_tokens"]})
+    add_raw = sum(p["raw_tokens"] for p in parts if p["side"] == "adds")
+    add_w = sum(p["weighted_tokens"] for p in parts if p["side"] == "adds")
+    save_raw = sum(p["raw_tokens"] for p in parts if p["side"] == "saves")
+    save_w = sum(p["weighted_tokens"] for p in parts if p["side"] == "saves")
+    per = (lambda v: round(v / calls) if calls else 0)
+    return {"calls": calls, "sessions": len(sessions), "parts": parts,
+            "adds_per_call": per(add_raw), "saves_per_call": per(save_raw), "net_per_call": per(save_raw - add_raw),
+            "adds_weighted": add_w, "saves_weighted": save_w, "net_weighted": save_w - add_w,
+            "net_weighted_per_call": per(save_w - add_w), "positive": calls > 0 and save_w - add_w > 0 and save_raw - add_raw > 0}

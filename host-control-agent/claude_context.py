@@ -206,6 +206,8 @@ def terms_of(text: str) -> List[str]:
 
 def is_follow_up(prompt: str) -> bool:
     p = str(prompt or "").strip()
+    if p and not FOLLOW_UP.match(p) and _IDENT.search(p):
+        return False                                   # "do SI2" is short and names a section: not a follow-up
     return not p or bool(FOLLOW_UP.match(p)) or (len(p) < 25 and len(terms_of(p)) < 2)
 
 
@@ -435,21 +437,64 @@ def on_session_start(conn: sqlite3.Connection, root: str, a: Any) -> Tuple[str, 
     return _json_out("SessionStart", text), sources
 
 
+def sent_key(sec: Dict[str, Any]) -> str:
+    """What `sent` remembers: the section verbatim ("file:start") or only its pointer ("ptr:file:start")."""
+    return ("" if sec.get("verbatim") else "ptr:") + f"{sec['file']}:{sec['start']}"
+
+
+def prompt_addition(conn: sqlite3.Connection, root: str, prompt: str, already: Callable[[str], bool]) -> Tuple[str, List[Dict[str, Any]]]:
+    """What the prompt hook adds for one prompt, and the sections it used: the one implementation behind the live hook
+    and TB4's replay of his old sessions (which passes its own `already`).
+
+    TB4 (measured 2026-12-09): replayed on his real sessions, verbatim sections for every word match cost ~2,000 tokens
+    on 8 of 13 prompts -- about 3,300 tokens per call, more than reading the records by hand ever cost -- and none of
+    those prompts named a section. So a section the prompt NAMES ("11fq", "PLAN 10au") comes verbatim; one that only
+    shares its words comes as a pointer (file, lines, heading) that Claude reads with read_range if it matters."""
+    if is_follow_up(prompt):
+        return "", []
+    budget = settings()["chars"]
+    named = {m.lower() for m in _IDENT.findall(str(prompt or ""))}
+    secs = []
+    for s in relevant_sections(conn, root, prompt, settings()["sections"]):
+        s = dict(s, verbatim=bool(s.get("ident")) and s["ident"] in named)
+        if already(f"{s['file']}:{s['start']}") or (not s["verbatim"] and already(sent_key(s))):
+            continue
+        secs.append(s)
+    if not secs:
+        return "", []
+    full = [s for s in secs if s["verbatim"]]
+    parts = []
+    if full:
+        share = max(600, budget // len(full))
+        parts.append("OpenFist: this repo's records the prompt names (verbatim, with file and lines):\n\n" + "\n\n".join(clip_section(s, share) for s in full))
+    pointers = [s for s in secs if not s["verbatim"]]
+    if pointers:
+        parts.append("OpenFist: records that may bear on the prompt (read the lines if they matter):\n"
+                     + "\n".join(f"- [{s['file']}:{s['start']}-{s['end']}] {s['heading'][:160]}" for s in pointers))
+    return "\n\n".join(parts)[:budget], secs
+
+
 def on_prompt(conn: sqlite3.Connection, root: str, a: Any) -> Tuple[str, List[str]]:
     if is_follow_up(a.prompt):
         return "", []
     index_repo(conn, root)
-    budget = settings()["chars"]
-    secs = [s for s in relevant_sections(conn, root, a.prompt, settings()["sections"])
-            if not was_sent(conn, a.session_id, f"{s['file']}:{s['start']}")]
+    text, secs = prompt_addition(conn, root, a.prompt, lambda item: was_sent(conn, a.session_id, item))
     if not secs:
         return "", []
-    share = max(600, budget // len(secs))
-    blocks = [clip_section(s, share) for s in secs]
-    text = "OpenFist: this repo's records that bear on the prompt (verbatim, with file and lines):\n\n" + "\n\n".join(blocks)
-    text = text[:budget]
-    mark_sent(conn, a.session_id, [f"{s['file']}:{s['start']}" for s in secs])
+    mark_sent(conn, a.session_id, [sent_key(s) for s in secs])
     return _json_out("UserPromptSubmit", text), [f"{s['file']}:{s['start']}-{s['end']}" for s in secs]
+
+
+def replay_hook(conn: sqlite3.Connection, root: str) -> Callable[[str], int]:
+    """TB4: a fresh session's prompt hook, for replaying an old transcript: the characters it would add to each prompt
+    (with what this session was already given held in memory, never written)."""
+    sent: set = set()
+
+    def hook(prompt: str) -> int:
+        text, secs = prompt_addition(conn, root, prompt, lambda item: item in sent)
+        sent.update(sent_key(s) for s in secs)
+        return len(mask(_json_out("UserPromptSubmit", text))) if text else 0   # what the live hook sends: masked
+    return hook
 
 
 def on_pre_compact(conn: sqlite3.Connection, root: str, a: Any) -> Tuple[str, List[str]]:
@@ -637,7 +682,27 @@ def merge_hooks(settings_obj: Dict[str, Any], add: bool) -> Dict[str, Any]:
 
 
 def mcp_entry(root: str) -> Dict[str, Any]:
-    return {"type": "http", "url": f"{_CTX['agent_url']}/mcp", "headersHelper": client_command("claude-headers", root)}
+    # TB4: "alwaysLoad": false keeps every OpenFist tool behind Claude Code's tool search (documented per server,
+    # Claude Code 2.1.287+): only the names and the server's instructions are in each call, the definitions load when
+    # Claude searches for one. The hooks call the server directly, so they are unaffected.
+    return {"type": "http", "url": f"{_CTX['agent_url']}/mcp", "headersHelper": client_command("claude-headers", root), "alwaysLoad": False}
+
+
+def mcp_cost(sessions: List[Dict[str, Any]], entry: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """TB4: what OpenFist's MCP server puts in every Claude Code call, by the same estimate as the baseline's tool sizes
+    (the tool as the API receives it, characters / 4). Deferred (tool search on and the entry not `alwaysLoad: true`):
+    the names and the instructions; otherwise every definition too."""
+    import mcp_face   # noqa: WPS433 - json/typing only; imported here so a test can load this module alone
+    listed = tool_specs.listing(KEY_TOOLS)
+    api_form = [{"name": f"mcp__{SERVER}__{t['name']}", "description": t.get("description", ""), "input_schema": t.get("input_schema") or {}} for t in listed]
+    definitions = sum(claude_burn._est(len(json.dumps(t))) for t in api_form)
+    names = sum(claude_burn._est(len(t["name"])) + 1 for t in api_form)
+    instructions = claude_burn._est(len(mcp_face.instructions_for([t["name"] for t in listed])))
+    seen = [s for s in sessions if s.get("tool_tokens")]
+    tool_search = (not seen) or "ToolSearch" in (seen[-1].get("tool_tokens") or {})   # Claude Code's default is on
+    deferred = tool_search and (entry or {}).get("alwaysLoad") is not True
+    return {"tools": len(listed), "definitions": definitions, "names": names, "instructions": instructions, "tool_search": tool_search,
+            "deferred": deferred, "per_call": instructions + (names if deferred else definitions)}
 
 
 def _exclude(root: str, names: List[str]) -> None:
@@ -760,7 +825,7 @@ def disconnect(root: str) -> Dict[str, Any]:
 _RECORD_RX = re.compile(r"(?:REQUIREMENTS|PLAN|NOTES|DECISIONS)[^\\/]*\.md\b|\.log(?:\.\d+)?\b|\.(?:out|err)\.txt\b", re.I)
 
 
-def measure_session(path: Path) -> Dict[str, Any]:
+def measure_session(path: Path, hook: Optional[Callable[[str], int]] = None) -> Dict[str, Any]:
     """One Claude Code transcript: tokens at the start, tokens spent reading logs and records, compactions."""
     rows = transcript_rows(str(path), tail_bytes=1 << 40)
     start_tokens, compactions, read_chars, first_at, total_out = 0, 0, 0, "", 0
@@ -786,9 +851,12 @@ def measure_session(path: Path) -> Dict[str, Any]:
             elif b.get("type") == "tool_result" and pending.get(str(b.get("tool_use_id"))):
                 c = b.get("content")
                 read_chars += len(c) if isinstance(c, str) else len(json.dumps(c))
-    burn = claude_burn.burn_session(rows)              # 10bb TB1: the per-category breakdown (numbers only)
+    burn = claude_burn.burn_session(rows, hook=hook)   # 10bb TB1: the per-category breakdown (numbers only); TB4: + the hook replay
     return {**burn, "session": path.stem, "started": first_at, "tokens_at_start": start_tokens, "record_and_log_read_tokens": read_chars // 4,
             "compactions": compactions}
+
+
+MEASURE_VERSION = 2   # TB4: bump when the method (or the prompt hook it replays) changes, so kept numbers are redone
 
 
 def _sessions_for(conn: sqlite3.Connection, root: str, limit: int = 200) -> List[Dict[str, Any]]:
@@ -801,14 +869,25 @@ def _sessions_for(conn: sqlite3.Connection, root: str, limit: int = 200) -> List
     kept = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT session, mtime, numbers FROM burn_sessions WHERE root=?", (root,))}
     for f in files:
         mt = f.stat().st_mtime
-        if f.stem in kept and abs(float(kept[f.stem][0] or 0) - mt) < 1:
-            continue
-        numbers = dict(measure_session(f), mtime=mt)
+        if f.stem in kept and abs(float(kept[f.stem][0] or 0) - mt) < 1 and f'"measure_v": {MEASURE_VERSION}' in str(kept[f.stem][1] or ""):
+            continue                                   # numbers from an older method are measured again while the transcript lasts
+        numbers = dict(measure_session(f, hook=replay_hook(conn, root)), mtime=mt, measure_v=MEASURE_VERSION)
         conn.execute("INSERT OR REPLACE INTO burn_sessions (session, root, mtime, numbers) VALUES (?,?,?,?)", (f.stem, root, mt, json.dumps(numbers)))
         kept[f.stem] = (mt, json.dumps(numbers))
     conn.commit()
     return sorted((json.loads(v[1]) for v in kept.values()), key=lambda r: float(r.get("mtime") or 0))[-limit:]
 
+
+
+def _mcp_entry_now(root: str, where: str) -> Dict[str, Any]:
+    """The openfist entry as Claude Code will read it: the repo's .mcp.json, or his local scope in ~/.claude.json."""
+    try:
+        if where and Path(where).name == ".mcp.json":
+            return dict((_read_json(Path(where)).get("mcpServers") or {}).get(SERVER) or {})
+        data = _read_json(_user_config())
+        return dict((((data.get("projects") or {}).get(_project_key(root)) or {}).get("mcpServers") or {}).get(SERVER) or {})
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def measure(root: str, limit: int = 40) -> Dict[str, Any]:
@@ -820,8 +899,10 @@ def measure(root: str, limit: int = 40) -> Dict[str, Any]:
     folders = [p for p in base.glob("*") if p.is_dir() and p.name.lower() == folder_name.lower()] if base.is_dir() else []
     conn = _db()
     try:
-        row = conn.execute("SELECT connected_at, trimmed FROM repos WHERE root=?", (root,)).fetchone()
+        row = conn.execute("SELECT connected_at, trimmed, mcp FROM repos WHERE root=?", (root,)).fetchone()
+        index_repo(conn, root)                         # TB4: the replay reads the records' sections
         measured = _sessions_for(conn, root, limit)
+        brief_text = brief(conn, root, "", "startup")[0] if row else ""
     finally:
         conn.close()
     since = float(row[0]) if row else 0.0
@@ -836,7 +917,15 @@ def measure(root: str, limit: int = 40) -> Dict[str, Any]:
     before = claude_burn.summarize(groups["before"])
     after = claude_burn.summarize(groups["after"])
     trimmed = json.loads(row[1]) if row and row[1] else []
-    burn = {"before": before, "after": after, "compare": claude_burn.compare(before, after),
+    entry = _mcp_entry_now(root, str(row[2] or "") if row else "")
+    mcp = mcp_cost(sessions, entry)
+    fixed = {("OpenFist's MCP tools (names only: deferred)" if mcp["deferred"] else "OpenFist's MCP tool definitions"): mcp["names"] if mcp["deferred"] else mcp["definitions"],
+             "the MCP server's instructions": mcp["instructions"],
+             "the start brief": claude_burn._est(len(_json_out("SessionStart", brief_text))) if brief_text else 0}
+    saves = {f"the {t['tool']} tool off": int(t.get("tokens_per_call") or 0) for t in trimmed}
+    tb4 = claude_burn.net(groups["before"], fixed=fixed, saves=saves)
+    tb4.update({"mcp": mcp, "connected": bool(row), "records_note": "reading REQUIREMENTS/PLAN by hand is not counted as saved until connected sessions show it"})
+    burn = {"before": before, "after": after, "compare": claude_burn.compare(before, after), "net": tb4,
             "unused_tools": [{"tool": n, "tokens_per_call": t} for n, t in claude_burn.unused_tools(sessions)[:8]],
             "trimmed": [dict(t, projected=claude_burn.projected_saving(groups["before"], int(t.get("tokens_per_call") or 0))) for t in trimmed]}
     slim = [{k: v for k, v in s.items() if k not in ("tool_tokens", "tools_used", "added")} for s in sessions[-10:]]

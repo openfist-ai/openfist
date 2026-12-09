@@ -291,7 +291,10 @@ class Ports:
     def __init__(self, db, presence=None, log_text=""):
         self.db_path = str(db)
         self.calls = []
-        self.presence = presence if presence is not None else {"result": {"level": "away", "idle_seconds": 7200, "playing": False}}
+        # the runner's real envelope, three deep (runner -> host -> presence): a one-deep fake hid that is_away never saw
+        # "away" in production (2026-12-09)
+        self.presence = presence if presence is not None else {"ok": True, "tool": "owner_presence", "duration_seconds": 0.1, "result": {
+            "ok": True, "tool": "owner_presence", "result": {"ok": True, "level": "away", "idle_seconds": 7200, "playing": False}}}
         self.log_text = log_text
 
     async def execute_tool(self, tool, args, timeout_seconds=None):

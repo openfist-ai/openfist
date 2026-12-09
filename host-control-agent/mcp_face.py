@@ -72,6 +72,26 @@ def content_for(tool: str, result: Any) -> Dict[str, Any]:
     return out
 
 
+def instructions_for(names: List[str]) -> str:
+    """The server's instructions, naming only tools this key has (10bb TB4). A client that defers tool definitions
+    (Claude Code's tool search) loads these words on every call and searches by them, so they say what the key's tools
+    are for -- and never point at a tool the key cannot call."""
+    have = set(names or [])
+    parts = ["The hands of one Windows/Mac/Linux PC."]
+    if have & {"log_digest", "file_digest"}:
+        parts.append("Big logs and files: log_digest / file_digest return the numbered lines that matter, so you need not read them whole.")
+    if "job_start" in have:
+        parts.append("Long work is a job: job_start, then job_wait (it returns when the job ends or its log matches).")
+    elif "job_wait" in have:
+        parts.append("A long job: job_wait returns when it ends or its log matches -- one call instead of polling.")
+    if have & {"patch_apply", "file_put"}:
+        parts.append("Change files with patch_apply or file_put, which refuse to overwrite a file that changed since you read it.")
+    if "image_fetch" in have:
+        parts.append("Pictures: image_fetch.")
+    parts.append("Tools you are not given are outside this key's scope.")
+    return " ".join(parts)
+
+
 class McpFace:
     def __init__(self, list_tools: Callable[[], List[Dict[str, Any]]],
                  call: Callable[[str, Dict[str, Any]], Tuple[bool, Any]], server_name: str = "openfist-host-agent",
@@ -80,12 +100,13 @@ class McpFace:
         self.list_tools, self.call, self.server_name, self.version = list_tools, call, server_name, version
 
     def discover(self) -> Dict[str, Any]:
+        try:
+            names = [str(t.get("name") or "") for t in self.list_tools()]
+        except Exception:  # noqa: BLE001 - instructions never fail the handshake
+            names = []
         return {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": self.server_name, "version": self.version or "dev"},
-                "instructions": ("The hands of one Windows/Mac/Linux PC. Long work is a job: job_start, then job_wait "
-                                 "(it returns when the job ends or its log matches). Change files with patch_apply or "
-                                 "file_put, which refuse to overwrite a file that changed since you read it. Pictures: "
-                                 "image_fetch. Tools you are not given are outside this key's scope.")}
+                "instructions": instructions_for(names)}
 
     def handle(self, message: Any) -> Optional[Dict[str, Any]]:
         if not isinstance(message, dict):
