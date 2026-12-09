@@ -143,7 +143,7 @@ def test_connect_opens_the_secret_dialog_hands_the_key_to_the_host_and_keeps_it_
     blob = json.dumps(CL.state(ports.db_path)) + out["summary"] + json.dumps(ports.egress)
     assert "sk-ant" not in blob
     st = _run(ports, "is the cloud connected")
-    assert st["ok"] and st["summary"].startswith("Cloud: Anthropic connected (claude-sonnet-4-5)") and "only when a request says so" in st["summary"]
+    assert st["ok"] and st["summary"].startswith("Cloud: Anthropic connected (claude-sonnet-5-5)") and "only when a request says so" in st["summary"]
     assert CL.resolve_provider(ports.db_path, "cloud") == ("anthropic", "")
     assert CL.resolve_provider(ports.db_path, "openai")[0] == "" and "add my openai key" in CL.resolve_provider(ports.db_path, "openai")[1]
 
@@ -173,7 +173,7 @@ def test_forget_removes_the_key_on_the_host_and_the_model_is_the_owners_choice(t
     ports = _Ports(tmp_path / "m.db", answers={"secret_forget": {"ok": True, "name": "cloud:anthropic", "forgotten": True}})
     CL.accept_answer("7", {}, {"secret": "sk-ant-" + "z" * 40})
     _run(ports, "add my anthropic key")
-    assert CL.model_for(ports.db_path, "anthropic") == "claude-sonnet-4-5"
+    assert CL.model_for(ports.db_path, "anthropic") == "claude-sonnet-5-5"          # 10ba RF3: the retired claude-sonnet-4-5 is no default
     monkeypatch.setenv("OPENFIST_CLOUD_MODEL_ANTHROPIC", "claude-opus-4-1")
     assert CL.model_for(ports.db_path, "anthropic") == "claude-opus-4-1"
     out = _run(ports, "set the cloud model to claude-sonnet-4-5-20250929")
@@ -187,7 +187,7 @@ def test_forget_removes_the_key_on_the_host_and_the_model_is_the_owners_choice(t
 
 # ----------------------------------------------------------------------------- the call: one chokepoint, one ledger line
 def test_a_cloud_call_goes_through_the_owner_lane_and_is_counted(tmp_path):
-    ports = _Ports(tmp_path / "m.db", answers={"cloud_complete": {"ok": True, "text": "Paris.", "model": "claude-sonnet-4-5", "input_tokens": 12, "output_tokens": 3,
+    ports = _Ports(tmp_path / "m.db", answers={"cloud_complete": {"ok": True, "text": "Paris.", "model": "claude-sonnet-5-5", "input_tokens": 12, "output_tokens": 3,
                                                                   "bytes_out": 1234, "bytes_in": 321, "provider": "anthropic", "stop": "end_turn"}})
     CL.set_connected(ports.db_path, "anthropic")
     msgs = [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "Capital of France?"}]
@@ -195,20 +195,21 @@ def test_a_cloud_call_goes_through_the_owner_lane_and_is_counted(tmp_path):
     assert res["message"] == {"role": "assistant", "content": "Paris."} and res["done"] and res["prompt_eval_count"] == 12 and res["eval_count"] == 3
     assert res["_openfist_provider"] == "cloud:anthropic" and res["_openfist_cloud"] == {"provider": "anthropic", "bytes_out": 1234, "bytes_in": 321}
     tool, args = ports.calls[-1]
-    assert tool == "cloud_complete" and args["provider"] == "anthropic" and args["model"] == "claude-sonnet-4-5" and args["messages"] == msgs and args["max_tokens"] == 0
+    assert tool == "cloud_complete" and args["provider"] == "anthropic" and args["model"] == "claude-sonnet-5-5" and args["messages"] == msgs and args["max_tokens"] == 0
     e = ports.egress[-1]
     assert e["server"] == "api.anthropic.com" and e["allowed"] and e["bytes"] == 1234 and e["received"] == 321 and e["opt_in"] == "cloud:anthropic" and "owner asked" in e["reason"]
     st = CL.state(ports.db_path)["anthropic"]
     assert st["calls"] == 1 and st["bytes_out"] == 1234 and st["bytes_in"] == 321 and st["last_used_at"]
     assert "1 call(s), 1,234 B out, 321 B in" in CL.status_line(ports.db_path)
     assert CL.brief_line(ports.db_path) == "Cloud: Anthropic connected; 1 call(s) so far, 1,234 B sent -- only when you asked."
-    # a failure is said, never answered locally in silence
+    # a failure is said, never answered locally in silence -- in words that name the cause and what to say (10ba RF3)
     ports.answers["cloud_complete"] = {"ok": False, "detail": "Anthropic said: overloaded"}
-    with pytest.raises(RuntimeError, match="the cloud lane failed: Anthropic said: overloaded"):
+    with pytest.raises(CL.CloudLaneError, match="I couldn't use Anthropic for this: Anthropic is overloaded") as exc:
         asyncio.run(CL.chat(ports, "anthropic", msgs))
+    assert exc.value.kind == "overloaded" and isinstance(exc.value, RuntimeError)
     assert not ports.egress[-1]["allowed"] and "last problem: Anthropic said: overloaded" in CL.status_line(ports.db_path)
-    ports.fail = "host down"
-    with pytest.raises(RuntimeError, match="host down"):
+    ports.fail = "host down: ConnectError"
+    with pytest.raises(CL.CloudLaneError, match="could not reach api.anthropic.com"):
         asyncio.run(CL.chat(ports, "anthropic", msgs))
     assert CL.brief_line(tmp_path / "none.db") == ""
 

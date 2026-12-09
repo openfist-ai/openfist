@@ -368,7 +368,9 @@ async def context_manage(what: str, ports: Any, db_path: Any, *, run_id: str, ar
     if action == "connect":
         lines = [f"Claude Code is connected to {r['repo']}: hooks in .claude\\settings.local.json, the openfist MCP server in "
                  f"{r['written'][1]}, and a key for that repo only in this PC's credential store (never a file)."
-                 + (f" Its records: {', '.join(r.get('records') or [])}." if r.get("records") else "") for r in rows]
+                 + (f" Its records: {', '.join(r.get('records') or [])}." if r.get("records") else "")
+                 + "".join(f" The {t['tool']} tool is off there ({t['key']}: false): it was never used in that repo and cost "
+                           f"{int(t.get('tokens_per_call') or 0):,} tokens on every call." for t in r.get("trimmed") or []) for r in rows]
         lines.append("Start Claude Code in that folder: it gets a brief at the start and after a compaction, the requirement "
                      "and plan sections that bear on each prompt, and the log_digest / file_digest tools. Every add is logged "
                      "with its size and sources (\"is openfist saving claude code\" shows them and the before/after numbers). "
@@ -388,7 +390,37 @@ async def context_manage(what: str, ports: Any, db_path: Any, *, run_id: str, ar
         out.append(f"{r['repo']}: before connecting, {b.get('sessions', 0)} sessions, about {b.get('tokens_at_start')} tokens at the "
                    f"start, {b.get('record_and_log_read_tokens')} spent reading logs and records, {b.get('compactions')} compactions each; "
                    f"after, {a.get('sessions', 0)} sessions, {a.get('tokens_at_start')}, {a.get('record_and_log_read_tokens')}, {a.get('compactions')}.")
+        out.extend(burn_lines(r.get("burn") or {}))
     return True, {"repos": [r.get("repo") for r in rows]}, "\n".join(out)
+
+
+BURN_LABELS = {"start": "the fixed start (system prompt, tool list, environment)", "records": "reading REQUIREMENTS/PLAN", "logs_tests": "logs and test output",
+               "polling": "polling long jobs", "reread": "re-reading after a compaction", "repeated": "the same tool output twice",
+               "tools": "other tool output", "prompts": "your prompts (screenshots count here)", "injected": "hook and system additions",
+               "assistant": "Claude's own words", "summary": "compaction summaries"}
+
+
+def burn_lines(burn: Dict[str, Any]) -> List[str]:
+    """10bb TB3: where the tokens went (the baseline), what changed after connecting, and what the start trim saves."""
+    lines: List[str] = []
+    for name, label in (("before", "Baseline"), ("after", "After connecting")):
+        g = burn.get(name) or {}
+        if not g.get("calls"):
+            continue
+        top = sorted((g.get("share_weighted") or {}).items(), key=lambda kv: -kv[1])[:4]
+        lines.append(f"{label}: {g['sessions']} session(s), {g['calls']} calls, {g['input_tokens']:,} input tokens (cost-weighted {g['weighted_tokens']:,}). "
+                     "Where the cost went: " + "; ".join(f"{BURN_LABELS.get(k, k)} {v}%" for k, v in top if v) + ".")
+    if burn.get("compare"):
+        lines.append("Per call, after against the baseline: " + "; ".join(burn["compare"][:6]) + ".")
+    for t in burn.get("trimmed") or []:
+        pr = t.get("projected") or {}
+        lines.append(f"Trimmed: the {t['tool']} tool is off in this repo ({t['key']}: false in .claude/settings.local.json; never used here). "
+                     f"That is {int(t.get('tokens_per_call') or 0):,} tokens fewer on every call: on the baseline's {pr.get('calls', 0)} calls, "
+                     f"{int(pr.get('raw_tokens') or 0):,} input tokens (cost-weighted {int(pr.get('weighted_tokens') or 0):,}). \"disconnect claude code\" turns it back on.")
+    unused = [u for u in burn.get("unused_tools") or [] if u.get("tool") not in {t.get("tool") for t in burn.get("trimmed") or []}][:3]
+    if unused:
+        lines.append("Never used here and still in every call: " + ", ".join(f"{u['tool']} ({int(u['tokens_per_call']):,} tokens)" for u in unused) + ".")
+    return lines
 
 
 cloud_lane.ACTIONS.update({"claude_code_install": manage, "claude_code_status": manage})   # his phrases, parsed by the cloud lane

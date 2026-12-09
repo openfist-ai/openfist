@@ -6031,7 +6031,7 @@ def compile_owner_workflow(goal: str, host_tools_set: set) -> Optional[Dict[str,
     """11bu-11cr: the owner-facing seams, in order, each compiling only when its tools exist. 11cr.1: also the reason a
     short phrase is never small talk -- live, "brief me" (two words, no action word) answered "Hello! I'm ready to help"."""
     _og = _mm_expand_aliases(goal)[0]   # 11ck: the owner's names for things ("restart kitchen") become the real names, for these compilers only
-    return credential_gate.compile_remote_restart(_og, host_tools_set) or kill_switch.compile_kill_switch(_og, host_tools_set) or permissions.compile_permissions(_og, host_tools_set) or corrections.compile_corrections(_og, host_tools_set) or prompt_reuse.compile_reuse(_og, host_tools_set) or model_pins.compile_pins(_og, host_tools_set) or lessons.compile_lessons(_og, host_tools_set) or screen_reading.compile_screen(_og, host_tools_set) or watching.compile_watch(_og, host_tools_set) or forge_worker.compile_forge(_og, host_tools_set) or distill.compile_distill(_og, host_tools_set) or tasks.compile_tasks(_og, host_tools_set) or scheduler.compile_schedule(_og, host_tools_set) or recorder.compile_recorder(_og, host_tools_set) or gpu_courtesy.compile_gpu(_og, host_tools_set) or gpu_fit.compile_fit(_og, host_tools_set) or self_loop.compile_self_loop(_og, host_tools_set) or selfperf.compile_selfperf(_og, host_tools_set) or flightlog.compile_flightlog(_og, host_tools_set) or netdiag.compile_netdiag(_og, host_tools_set) or semantic_index.compile_semantic(_og, host_tools_set) or community_discord.compile_discord(_og, host_tools_set) or channel.compile_channel(_og, host_tools_set) or cloud_lane.compile_cloud(_og, host_tools_set) or activity.compile_activity(_og, host_tools_set) or mod_watch.compile_mod_watch(_og, host_tools_set) or feeds.compile_feeds(_og, host_tools_set) or fleet.compile_fleet(_og, host_tools_set) or catalog_refresh.compile_catalog_refresh(_og, host_tools_set) or janitor.compile_janitor(_og, host_tools_set) or triggers.compile_triggers(_og, host_tools_set) or job_mail.compile_job_mail(_og, host_tools_set) or job_assist.compile_job_assist(_og, host_tools_set) or job_apply.compile_job_apply(_og, host_tools_set) or job_discovery.compile_job_queue(_og, host_tools_set) or job_outcomes.compile_job_outcomes(_og, host_tools_set) or ledger.compile_ledger(_og, host_tools_set) or brief.compile_brief(_og, host_tools_set) or reliability.compile_reliability(_og, host_tools_set) or doc_memory.compile_doc_memory(_og, host_tools_set) or everyday.compile_everyday(_og, host_tools_set)
+    return credential_gate.compile_remote_restart(_og, host_tools_set) or kill_switch.compile_kill_switch(_og, host_tools_set, bool(get_observability_context().get("via_channel"))) or permissions.compile_permissions(_og, host_tools_set) or corrections.compile_corrections(_og, host_tools_set) or prompt_reuse.compile_reuse(_og, host_tools_set) or model_pins.compile_pins(_og, host_tools_set) or lessons.compile_lessons(_og, host_tools_set) or screen_reading.compile_screen(_og, host_tools_set) or watching.compile_watch(_og, host_tools_set) or forge_worker.compile_forge(_og, host_tools_set) or distill.compile_distill(_og, host_tools_set) or tasks.compile_tasks(_og, host_tools_set) or scheduler.compile_schedule(_og, host_tools_set) or recorder.compile_recorder(_og, host_tools_set) or gpu_courtesy.compile_gpu(_og, host_tools_set) or gpu_fit.compile_fit(_og, host_tools_set) or self_loop.compile_self_loop(_og, host_tools_set) or selfperf.compile_selfperf(_og, host_tools_set) or flightlog.compile_flightlog(_og, host_tools_set) or netdiag.compile_netdiag(_og, host_tools_set) or semantic_index.compile_semantic(_og, host_tools_set) or community_discord.compile_discord(_og, host_tools_set) or channel.compile_channel(_og, host_tools_set) or cloud_lane.compile_cloud(_og, host_tools_set) or activity.compile_activity(_og, host_tools_set) or mod_watch.compile_mod_watch(_og, host_tools_set) or feeds.compile_feeds(_og, host_tools_set) or fleet.compile_fleet(_og, host_tools_set) or catalog_refresh.compile_catalog_refresh(_og, host_tools_set) or janitor.compile_janitor(_og, host_tools_set) or triggers.compile_triggers(_og, host_tools_set) or job_mail.compile_job_mail(_og, host_tools_set) or job_assist.compile_job_assist(_og, host_tools_set) or job_apply.compile_job_apply(_og, host_tools_set) or job_discovery.compile_job_queue(_og, host_tools_set) or job_outcomes.compile_job_outcomes(_og, host_tools_set) or ledger.compile_ledger(_og, host_tools_set) or brief.compile_brief(_og, host_tools_set) or reliability.compile_reliability(_og, host_tools_set) or doc_memory.compile_doc_memory(_og, host_tools_set) or everyday.compile_everyday(_og, host_tools_set)
 
 
 def compile_host_fast_path_workflow(
@@ -11616,7 +11616,7 @@ async def provider_chat(messages: List[Dict[str, str]], model: str, options_over
     """Route chat request to the active provider."""
     _cloud = claude_offer.lane(get_observability_context(), str(get_memory_db_path()))   # 11fs D2: his words, or an offer he allowed
     if _cloud:   # 11cx: this run asked for the cloud -- through the host's key, the one chokepoint, the ledger
-        return await cloud_lane.chat(owner_ports(), str(_cloud), messages, why=str(get_observability_context().get("cloud_why") or ""), schema=(options_override or {}).get("_format"))
+        return await cloud_lane.chat(owner_ports(), str(_cloud), messages, why=str(get_observability_context().get("cloud_why") or ""), schema=(options_override or {}).get("_format"), run_id=get_observability_context().get("run_id") or "")
     provider = _get_active_provider()
     ptype = provider.get("provider_type", "ollama").lower()
     api_key = provider.get("api_key", "") or ""
@@ -11648,7 +11648,7 @@ async def provider_generate(prompt: str, model: str, options_override: Optional[
     """Route generate request to the active provider."""
     _cloud = claude_offer.lane(get_observability_context(), str(get_memory_db_path()))
     if _cloud:   # 11cx
-        _res = await cloud_lane.chat(owner_ports(), str(_cloud), [{"role": "user", "content": prompt}], why=str(get_observability_context().get("cloud_why") or ""))
+        _res = await cloud_lane.chat(owner_ports(), str(_cloud), [{"role": "user", "content": prompt}], why=str(get_observability_context().get("cloud_why") or ""), run_id=get_observability_context().get("run_id") or "")
         return {"response": _res.get("message", {}).get("content", ""), **{k: v for k, v in _res.items() if k.startswith("_openfist_")}}
     provider = _get_active_provider()
     ptype = provider.get("provider_type", "ollama").lower()
@@ -11715,7 +11715,7 @@ async def runner_execute(command: str, timeout_seconds: int, cwd: Optional[str])
 
 
 _OWNER_ONLY_TOOLS = {"browser_owner_view", "browser_owner_input"}
-_OWNER_LANE_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete", "claude_code_status", "claude_code_install", "claude_code_run", "claude_code_result", "claude_connect"} | set(community_discord.COMMUNITY_TOOLS)   # 11cx: the cloud key and the cloud call; 11fm: the community bot -- the owner's lane, never a planner's
+_OWNER_LANE_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete", "claude_code_status", "claude_code_install", "claude_code_run", "claude_code_result", "claude_connect", "key_list", "key_revoke"} | set(community_discord.COMMUNITY_TOOLS)   # 11cx: the cloud key and the cloud call; 11fm: the community bot; 10ba KS1: the kill switch's key revoke -- the owner's lane, never a planner's
 
 # 11z-B: while the owner is signing in FROM THE POP-UP, the run must stop scraping that same page.
 # Playwright is single-threaded per page, and the wait loop's 15s browser_wait held it so long that a
@@ -18712,7 +18712,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             _file_links = "\n".join(f"- `/workspace/{p}`" for p in _new_ws_files[:20])
             final_response = final_response.rstrip() + "\n\n**Generated files:**\n" + _file_links
         # One door for everything the user reads or hears: planner internals never pass it.
-        final_response = strip_internal_lines_from_user_text(final_response, run_id=run_id)
+        final_response = cloud_lane.with_notice(strip_internal_lines_from_user_text(final_response, run_id=run_id), run_id)   # 10ba RF3: a switched cloud model is said
         return {
             "mode": "agent",
             "model": model,
@@ -22681,6 +22681,10 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
     except Exception as exc:  # pylint: disable=broad-except
         run_status = "failed"
         run_error = str(exc)
+        if getattr(exc, "owner_reply", ""):   # 10ba RF3: a lane that failed (cloud_lane.CloudLaneError) answers with why and what to say -- never an HTTP 500
+            final_response = str(getattr(exc, "owner_reply"))
+            trace.append({"step": len(trace) + 1, "action": "lane_failure", "kind": str(getattr(exc, "kind", "") or ""), "detail": str(getattr(exc, "detail", "") or "")[:300]})
+            return build_response()
         raise
     finally:
         duration_ms = (time.perf_counter() - run_started_perf) * 1000.0

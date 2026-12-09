@@ -339,7 +339,8 @@ def test_the_door_answers_through_the_service_routes():
     assert 'if choice not in {"continue", "abort", *permissions.CHOICES}:' in MAIN
     assert 'if action not in {"continue", "abort", *permissions.CHOICES}:' in MAIN
     assert '"__permissions__": permissions.run_step' in MAIN
-    assert "kill_switch.compile_kill_switch(_og, host_tools_set) or permissions.compile_permissions(_og, host_tools_set) or " in MAIN
+    assert ("kill_switch.compile_kill_switch(_og, host_tools_set, bool(get_observability_context().get(\"via_channel\"))) "
+            "or permissions.compile_permissions(_og, host_tools_set) or ") in MAIN   # 10ba KS1: the switch knows a phone request
     assert "permissions.configure(lambda: (open_pending_input, pending_input_state, clear_pending_input, is_agent_run_stopped, emit_agent_event, runner_execute_tool, agent_host_tools())" in MAIN
 
 

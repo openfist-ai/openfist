@@ -36,6 +36,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from pydantic import Field
 
+import claude_burn
 import host_paths
 import tool_specs
 from job_tools import ToolError
@@ -106,6 +107,12 @@ def _db() -> sqlite3.Connection:
     conn.execute("CREATE TABLE IF NOT EXISTS indexed (root TEXT, file TEXT, stamp TEXT, PRIMARY KEY(root, file))")
     conn.execute("CREATE TABLE IF NOT EXISTS sent (session TEXT, item TEXT, at REAL, PRIMARY KEY(session, item))")
     conn.execute("CREATE TABLE IF NOT EXISTS sessions (session TEXT PRIMARY KEY, root TEXT, started REAL, last REAL, ended REAL)")
+    # 10bb TB1: each measured session's numbers (never its text), kept so the baseline outlives Claude Code's own cleanup
+    conn.execute("CREATE TABLE IF NOT EXISTS burn_sessions (session TEXT PRIMARY KEY, root TEXT, mtime REAL, numbers TEXT)")
+    try:
+        conn.execute("ALTER TABLE repos ADD COLUMN trimmed TEXT")    # TB2: the start-trimming switches connect wrote
+    except sqlite3.OperationalError:
+        pass
     return conn
 
 
@@ -672,7 +679,13 @@ def connect(root: str) -> Dict[str, Any]:
         _CTX["cred_store"](cred_target(root), key)
         del key
         sfile = Path(root) / ".claude" / "settings.local.json"
-        _write_json(sfile, merge_hooks(_read_json(sfile), True))
+        settings = merge_hooks(_read_json(sfile), True)
+        prior = conn.execute("SELECT trimmed FROM repos WHERE root=?", (root,)).fetchone()
+        trimmed = [t for t in json.loads((prior[0] if prior and prior[0] else "[]")) if settings.get(t.get("key")) == t.get("value")]
+        trimmed += claude_burn.trim_plan(_sessions_for(conn, root), settings)     # TB2: never-used tools out of the start
+        for t in trimmed:
+            settings[t["key"]] = t["value"]
+        _write_json(sfile, settings)
         mfile = Path(root) / ".mcp.json"
         mcp_data = _read_json(mfile)
         if (not mfile.exists()) or set((mcp_data.get("mcpServers") or {}).keys()) <= {SERVER}:
@@ -687,12 +700,12 @@ def connect(root: str) -> Dict[str, Any]:
             _write_json(ucfg, data)
             where = f"{ucfg} (local scope for {_project_key(root)})"
             _exclude(root, [".claude/settings.local.json"])
-        conn.execute("INSERT OR REPLACE INTO repos (root, name, connected_at, key_id, mcp, settings) VALUES (?,?,?,?,?,?)",
-                     (root, Path(root).name, time.time(), rec["id"], where, str(sfile)))
+        conn.execute("INSERT OR REPLACE INTO repos (root, name, connected_at, key_id, mcp, settings, trimmed) VALUES (?,?,?,?,?,?,?)",
+                     (root, Path(root).name, time.time(), rec["id"], where, str(sfile), json.dumps(trimmed)))
         conn.commit()
         index_repo(conn, root)
         return {"ok": True, "repo": root, "key_id": rec["id"], "key_expires": rec.get("expires"), "written": [str(sfile), where],
-                "records": [p.name for p in record_files(root)]}
+                "records": [p.name for p in record_files(root)], "trimmed": trimmed}
     finally:
         conn.close()
 
@@ -701,10 +714,13 @@ def disconnect(root: str) -> Dict[str, Any]:
     root = norm_root(root)
     conn = _db()
     try:
-        row = conn.execute("SELECT key_id FROM repos WHERE root=?", (root,)).fetchone()
+        row = conn.execute("SELECT key_id, trimmed FROM repos WHERE root=?", (root,)).fetchone()
         sfile = Path(root) / ".claude" / "settings.local.json"
         if sfile.is_file():
             left = merge_hooks(_read_json(sfile), False)
+            for t in json.loads(row[1]) if row and row[1] else []:     # TB2: only what connect wrote, and only if unchanged since
+                if left.get(t.get("key")) == t.get("value"):
+                    left.pop(t["key"], None)
             if left:
                 _write_json(sfile, left)
             else:
@@ -770,8 +786,29 @@ def measure_session(path: Path) -> Dict[str, Any]:
             elif b.get("type") == "tool_result" and pending.get(str(b.get("tool_use_id"))):
                 c = b.get("content")
                 read_chars += len(c) if isinstance(c, str) else len(json.dumps(c))
-    return {"session": path.stem, "started": first_at, "tokens_at_start": start_tokens, "record_and_log_read_tokens": read_chars // 4,
-            "compactions": compactions, "output_tokens": total_out}
+    burn = claude_burn.burn_session(rows)              # 10bb TB1: the per-category breakdown (numbers only)
+    return {**burn, "session": path.stem, "started": first_at, "tokens_at_start": start_tokens, "record_and_log_read_tokens": read_chars // 4,
+            "compactions": compactions}
+
+
+def _sessions_for(conn: sqlite3.Connection, root: str, limit: int = 200) -> List[Dict[str, Any]]:
+    """Every measured session of this repo: today's transcripts measured (and their numbers kept), plus the numbers
+    kept from transcripts Claude Code has since cleaned up."""
+    folder_name = re.sub(r"[^A-Za-z0-9]", "-", root)
+    base = Path(_CTX["home"]) / ".claude" / "projects"
+    folders = [p for p in base.glob("*") if p.is_dir() and p.name.lower() == folder_name.lower()] if base.is_dir() else []
+    files = sorted((f for d in folders for f in d.glob("*.jsonl")), key=lambda f: f.stat().st_mtime)[-limit:]
+    kept = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT session, mtime, numbers FROM burn_sessions WHERE root=?", (root,))}
+    for f in files:
+        mt = f.stat().st_mtime
+        if f.stem in kept and abs(float(kept[f.stem][0] or 0) - mt) < 1:
+            continue
+        numbers = dict(measure_session(f), mtime=mt)
+        conn.execute("INSERT OR REPLACE INTO burn_sessions (session, root, mtime, numbers) VALUES (?,?,?,?)", (f.stem, root, mt, json.dumps(numbers)))
+        kept[f.stem] = (mt, json.dumps(numbers))
+    conn.commit()
+    return sorted((json.loads(v[1]) for v in kept.values()), key=lambda r: float(r.get("mtime") or 0))[-limit:]
+
 
 
 def measure(root: str, limit: int = 40) -> Dict[str, Any]:
@@ -781,14 +818,14 @@ def measure(root: str, limit: int = 40) -> Dict[str, Any]:
     folder_name = re.sub(r"[^A-Za-z0-9]", "-", root)
     base = Path(_CTX["home"]) / ".claude" / "projects"
     folders = [p for p in base.glob("*") if p.is_dir() and p.name.lower() == folder_name.lower()] if base.is_dir() else []
-    files = sorted((f for d in folders for f in d.glob("*.jsonl")), key=lambda f: f.stat().st_mtime)[-limit:]
     conn = _db()
     try:
-        row = conn.execute("SELECT connected_at FROM repos WHERE root=?", (root,)).fetchone()
+        row = conn.execute("SELECT connected_at, trimmed FROM repos WHERE root=?", (root,)).fetchone()
+        measured = _sessions_for(conn, root, limit)
     finally:
         conn.close()
     since = float(row[0]) if row else 0.0
-    sessions = [dict(measure_session(f), connected=bool(since) and f.stat().st_mtime >= since) for f in files]
+    sessions = [dict(s, connected=bool(since) and float(s.get("mtime") or 0) >= since) for s in measured]
 
     def avg(rows: List[Dict[str, Any]], k: str) -> Optional[float]:
         return round(sum(r[k] for r in rows) / len(rows), 1) if rows else None
@@ -796,7 +833,14 @@ def measure(root: str, limit: int = 40) -> Dict[str, Any]:
     summary = {name: {"sessions": len(g), "tokens_at_start": avg(g, "tokens_at_start"),
                       "record_and_log_read_tokens": avg(g, "record_and_log_read_tokens"), "compactions": avg(g, "compactions")}
                for name, g in groups.items()}
-    return {"ok": True, "repo": root, "transcripts": str(folders[0]) if folders else "", "summary": summary, "sessions": sessions[-10:],
+    before = claude_burn.summarize(groups["before"])
+    after = claude_burn.summarize(groups["after"])
+    trimmed = json.loads(row[1]) if row and row[1] else []
+    burn = {"before": before, "after": after, "compare": claude_burn.compare(before, after),
+            "unused_tools": [{"tool": n, "tokens_per_call": t} for n, t in claude_burn.unused_tools(sessions)[:8]],
+            "trimmed": [dict(t, projected=claude_burn.projected_saving(groups["before"], int(t.get("tokens_per_call") or 0))) for t in trimmed]}
+    slim = [{k: v for k, v in s.items() if k not in ("tool_tokens", "tools_used", "added")} for s in sessions[-10:]]
+    return {"ok": True, "repo": root, "transcripts": str(folders[0]) if folders else "", "summary": summary, "burn": burn, "sessions": slim,
             "note": "" if sessions else "no Claude Code sessions found for this repo on this PC yet"}
 
 

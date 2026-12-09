@@ -13,7 +13,10 @@ the phone. This module is the only code that holds a cloud API key or speaks to 
   cloud_complete   {provider, model, messages, max_tokens}
                                    one chat completion through the provider's API with the stored key; the
                                    reply carries the text and the byte counts both ways, so the service's
-                                   ledger can say exactly what left and what came back.
+                                   ledger can say exactly what left and what came back. A model the provider
+                                   no longer serves (404) is retried once with the newest active model of the
+                                   same line from the provider's own listing; the reply then carries
+                                   `fallback_from` (10ba RF3).
 
 A key is checked by shape before anything else; a CloudError's text is sanitised of any key before it becomes
 an HTTP reply. The two hosts are fixed here (api.anthropic.com, api.openai.com); nothing else is contacted.
@@ -193,14 +196,52 @@ def _request(method: str, provider: str, path: str, key: str, body: Any = None, 
 
 
 def _error_text(resp: httpx.Response) -> str:
+    """The provider's message, then its status and error type in brackets (10ba RF3: the service tells a retired model
+    from a rate limit from a spent budget by these, so the owner gets a reply that names the cause, not a 500)."""
     try:
         data = resp.json()
     except ValueError:
         return f"HTTP {resp.status_code}"
     err = data.get("error") if isinstance(data, dict) else None
     if isinstance(err, dict):
-        return str(err.get("message") or err.get("type") or f"HTTP {resp.status_code}")
-    return str(err or f"HTTP {resp.status_code}")
+        kind = str(err.get("type") or err.get("code") or "")
+        return str(err.get("message") or kind or "no message") + f" (HTTP {resp.status_code}{' ' + kind if kind else ''})"
+    return str(err or "no message") + f" (HTTP {resp.status_code})"
+
+
+def _family(model_id: str, lines: List[str]) -> str:
+    """Which line a model id belongs to: the models listing's `line` when the id names it ("claude-sonnet-4-5",
+    "claude-3-7-sonnet-20250219" -> "sonnet"), else ''."""
+    words = set(re.split(r"[^a-z0-9]+", str(model_id or "").lower()))
+    for line in lines:
+        if line and line.lower() in words:
+            return line.lower()
+    return ""
+
+
+def newest_like(provider: str, key: str, model: str) -> str:
+    """10ba RF3: the newest ACTIVE model of the same line as `model` (a retired sonnet -> the newest sonnet), read from
+    the provider's own models listing, newest first. '' when the provider has no lines (OpenAI) or none match: then
+    the service falls back to its current default once, and failing that the owner is told what to say."""
+    if provider != "anthropic":
+        return ""
+    resp = _request("GET", provider, "/v1/models?limit=100", key, timeout=20.0)
+    if resp.status_code >= 400:
+        return ""
+    try:
+        data = resp.json().get("data") or []
+    except (ValueError, AttributeError):
+        return ""
+    rows = [m for m in data if isinstance(m, dict) and m.get("id") and str(m.get("lifecycle") or "active") == "active"]
+    lines = sorted({str(m.get("line") or "") for m in rows if m.get("line")} | {"opus", "sonnet", "haiku"}, key=len, reverse=True)
+    want = _family(model, lines)
+    if not want:
+        return ""
+    rows.sort(key=lambda m: str(m.get("created_at") or ""), reverse=True)   # the listing is newest first; sorting keeps it so if it ever is not
+    for m in rows:
+        if str(m.get("id")) != model and (str(m.get("line") or "").lower() or _family(str(m.get("id")), lines)) == want:
+            return str(m.get("id"))
+    return ""
 
 
 def check_key(provider: str, key: str) -> Dict[str, Any]:
@@ -252,6 +293,14 @@ def complete(provider: str, model: str, messages: List[Dict[str, Any]], max_toke
         path = "/v1/chat/completions"
     raw = json.dumps(body).encode("utf-8")
     resp = _request("POST", provider, path, key, body=body, timeout=180.0)
+    fallback_from = ""
+    if resp.status_code == 404:   # 10ba RF3: a retired or unknown model -> the newest of its line, once, and the reply says so
+        newer = newest_like(provider, key, model)
+        if newer:
+            fallback_from, model = model, newer
+            body["model"] = newer
+            raw = json.dumps(body).encode("utf-8")
+            resp = _request("POST", provider, path, key, body=body, timeout=180.0)
     key = ""
     if resp.status_code in (401, 403):
         raise CloudError(f"{PROVIDERS[provider]['label']} rejected the stored key ({_error_text(resp)}); say \"forget my {provider} key\" and add it again", 401)
@@ -273,6 +322,8 @@ def complete(provider: str, model: str, messages: List[Dict[str, Any]], max_toke
         out = {"text": text, "model": str(data.get("model") or model), "input_tokens": int(usage.get("prompt_tokens") or 0),
                "output_tokens": int(usage.get("completion_tokens") or 0), "stop": str(choice.get("finish_reason") or "")}
     out.update({"ok": True, "provider": provider, "bytes_out": len(raw), "bytes_in": len(resp.content or b"")})
+    if fallback_from:
+        out["fallback_from"] = fallback_from
     return out
 
 

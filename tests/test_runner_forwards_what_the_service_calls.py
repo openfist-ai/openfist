@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parent.parent
 RUNNER = (REPO / "openfist-runner" / "runner_main.py").read_text(encoding="utf-8")
 SETS = ("RELEASED_HOST_TOOLS", "ALWAYS_ALLOWED_HOST_TOOLS", "OWNER_LANE_HOST_TOOLS", "OWNER_DIAGNOSIS_HOST_TOOLS",
         "PROJECT_HOST_TOOLS", "EVERYDAY_HOST_TOOLS", "NIGHT_HOST_TOOLS")
-CALLS = (re.compile(r"execute_tool\(\s*tool\s*=\s*[\"']([a-z][a-z0-9_]+)[\"']"),
+CALLS = (re.compile(r"execute(?:_owner)?_tool\(\s*tool\s*=\s*[\"']([a-z][a-z0-9_]+)[\"']"),   # KS1: the owner's door too
          re.compile(r"\b_call\(\s*ports\s*,\s*[\"']([a-z][a-z0-9_]+)[\"']"),
          re.compile(r"_owner_tool\(ports\)\(\s*tool\s*=\s*[\"']([a-z][a-z0-9_]+)[\"']"))
 
@@ -38,8 +38,6 @@ def called() -> dict:
 
 # Named gaps, each with its reason; open in PLAN 10ba (a safety review decides how they are forwarded).
 KNOWN_GAPS = {
-    "key_list": "kill switch (kill_switch.py) through owner_ports, which does not mark the owner lane: open, PLAN 10ba KS1",
-    "key_revoke": "kill switch, as key_list: open, PLAN 10ba KS1",
     "remote_restart": "credential_gate compiles it only when his opt-in list (OPENFIST_ALLOWED_HOST_TOOLS) has it",
 }
 
@@ -52,5 +50,5 @@ def test_every_host_tool_the_service_calls_is_forwarded_by_the_runner():
 
 def test_the_scan_sees_the_cases_that_bit():
     c, f = called(), forwarded()
-    for tool in ("claude_code_status", "owner_presence", "job_list", "job_start"):
+    for tool in ("claude_code_status", "owner_presence", "job_list", "job_start", "key_list", "key_revoke"):
         assert tool in c and tool in f, tool

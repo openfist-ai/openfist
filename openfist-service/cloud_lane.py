@@ -25,12 +25,14 @@ import sqlite3
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+import ledger
+
 WORKFLOW = "cloud.manage"
 PENDING_KIND = "secret"
 PROVIDERS = ("anthropic", "openai")
 LABELS = {"anthropic": "Anthropic", "openai": "OpenAI"}
 HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
-DEFAULT_MODELS = {"anthropic": "claude-sonnet-4-5", "openai": "gpt-5"}
+DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5", "openai": "gpt-5"}   # 10ba RF3: claude-sonnet-4-5 was retired 2026-11-30; a retired one falls back by itself
 KEY_DIALOG_TIMEOUT = 300.0
 CALL_TIMEOUT = 180
 NOT_FROM_PHONE = "The cloud lane is not reachable from the phone: say it in the OpenFist window."
@@ -401,26 +403,145 @@ def with_schema(messages: List[Dict[str, Any]], schema: Any) -> List[Dict[str, A
     return list(messages or []) + [{"role": "system", "content": rule}]
 
 
-async def chat(ports: Any, provider: str, messages: List[Dict[str, Any]], max_tokens: int = 0, why: str = "", schema: Any = None) -> Dict[str, Any]:
+# ---------------------------------------------------------------------------------------- 10ba RF3: a failure is a reply
+class CloudLaneError(RuntimeError):
+    """The cloud lane could not answer. `owner_reply` is a plain sentence that names the cause and what to say; the run
+    loop returns it as the run's answer (never an HTTP 500), so str() is that sentence too."""
+
+    def __init__(self, kind: str, owner_reply: str, detail: str = "") -> None:
+        super().__init__(owner_reply)
+        self.kind, self.owner_reply, self.detail = kind, owner_reply, detail
+
+
+FAILURE_KINDS = ("model_retired", "model_unknown", "auth", "no_key", "budget", "rate_limit", "overloaded", "too_large",
+                 "unreachable", "refused", "other")
+_KIND_RES = (   # first match wins: a retired model also says "not found"; a 401 is the key, whatever the words
+    ("no_key", re.compile(r"no \w+ key is stored", re.I)),
+    ("auth", re.compile(r"rejected the (?:stored )?key|authentication_error|permission_error|invalid x-api-key|invalid api key|incorrect api key", re.I)),
+    ("refused", re.compile(r"\brefused\b|openfist-runner|owner_lane|403 Forbidden", re.I)),
+    ("model_retired", re.compile(r"\bretired\b|\bdeprecated\b.*\bno longer\b|no longer (?:available|supported|served)", re.I)),
+    ("model_unknown", re.compile(r"not_found_error|model_not_found|\bwas not found\b|does not exist|HTTP 404\b|said: model: \S+\s*$", re.I)),
+    ("budget", re.compile(r"credit balance|billing|usage limit|spend(?:ing)? limit|insufficient_quota|exceeded your current quota|budget", re.I)),
+    ("rate_limit", re.compile(r"rate.?limit|HTTP 429\b|too many requests", re.I)),
+    ("overloaded", re.compile(r"overloaded|HTTP 5(?:29|03)\b|api_error|HTTP 500\b|internal server error", re.I)),
+    ("too_large", re.compile(r"too large|request_too_large|HTTP 413\b|prompt is too long|context.{0,20}(?:length|window)", re.I)),
+    ("unreachable", re.compile(r"unreachable|timed? ?out|ConnectError|ReadTimeout|name resolution|did not answer|host control unreachable", re.I)),
+)
+
+
+def failure_kind(text: Any) -> str:
+    """Which of FAILURE_KINDS a lane failure is, from the provider's words and the host's status (cloud_keys keeps both)."""
+    t = str(text or "")
+    for kind, rx in _KIND_RES:
+        if rx.search(t):
+            return kind
+    return "other"
+
+
+def failure_reply(kind: str, provider: str, model: str, detail: str = "", tried_default: str = "") -> str:
+    """One plain answer per failure shape: what went wrong, then exactly what to say. No stack, no status code."""
+    label, p = LABELS.get(provider, provider or "the cloud"), provider or "anthropic"
+    local = " Or say it without \"use the cloud\" and the local model answers."
+    then = f" I also tried the current default, {tried_default}, and that failed too." if tried_default else ""
+    why = {
+        "model_retired": f"{label} no longer serves the model {model} (it was retired).{then} Say \"set the cloud model to <name>\" with a current "
+                         f"{label} model, then ask again.",
+        "model_unknown": f"{label} does not know the model \"{model}\".{then} Say \"set the cloud model to {DEFAULT_MODELS.get(p, '<name>')}\" "
+                         f"(or another current {label} model), then ask again.",
+        "auth": f"{label} refused the API key stored on this PC (revoked, expired or wrong). Say \"forget my {p} key\", then \"add my {p} key\" with a "
+                f"current key.",
+        "no_key": f"no {label} key is stored on this PC. Say \"add my {p} key\" in the OpenFist window first.",
+        "budget": f"{label} says the account is out of credit or at its spending limit. Add credit or raise the limit in your {label} account, "
+                  f"then ask again.{local}",
+        "rate_limit": f"{label} is rate-limiting this key right now. Wait a minute and ask again.{local}",
+        "overloaded": f"{label} is overloaded or having trouble on their side right now. Ask again in a minute.{local}",
+        "too_large": f"the request was larger than {label} accepts in one go. Ask about a smaller piece of it.{local}",
+        "unreachable": f"OpenFist could not reach {HOSTS.get(p, label)} (no internet, or it is down). Check the connection and ask again.{local}",
+        "refused": f"the call was refused inside OpenFist before it reached {label} ({str(detail)[:120]}). That is OpenFist's fault, not your "
+                   f"request; it is in the ledger for a fix.",
+    }.get(kind, f"the call to {label} failed ({str(detail)[:160] or 'no answer'}). Ask again.{local}")
+    if tried_default and not kind.startswith("model_"):
+        why += f" (Before that, {label} said {model} is no longer served, so I also tried the current default, {tried_default}.)"
+    return f"I couldn't use {label} for this: {why}"
+
+
+NOTICES: Dict[str, str] = {}   # run id -> a line the run's answer carries (a model switched under him), taken once
+
+
+def take_notice(run_id: Any) -> str:
+    return NOTICES.pop(str(run_id or ""), "")
+
+
+def with_notice(text: str, run_id: Any) -> str:
+    """The run's answer, plus the lane's notice when this run switched the cloud model (said once, at the end)."""
+    note = take_notice(run_id)
+    return (str(text or "").rstrip() + "\n\n" + note).strip() if note else text
+
+
+def _adopt(db: Any, provider: str, old: str, new: str, run_id: str, why: str) -> None:
+    """A model the provider no longer serves was replaced: stored (the next call goes straight there), a ledger line,
+    and the run's answer says so."""
+    if not new or new == old:
+        return
+    if db:
+        set_model(db, provider, new)
+        ledger.record(db, source="cloud", action="cloud.model", target=f"{provider}/{new}", ok=True, run_id=str(run_id or ""),
+                      summary=f"{LABELS[provider]} no longer serves {old} ({why}); switched the cloud model to {new}, stored"[:400])
+    NOTICES[str(run_id or "")] = (f"Note: {LABELS[provider]} no longer serves {old}, so I switched the cloud model to {new}. "
+                                  f"Say \"set the cloud model to <name>\" to choose another.")
+
+
+async def _complete(ports: Any, provider: str, model: str, messages: List[Dict[str, Any]], max_tokens: int) -> Tuple[Dict[str, Any], str]:
+    """(the host's reply, '') on success, else ({...}, the failure in words with the host's status kept)."""
+    try:
+        raw = await _owner_tool(ports)(tool="cloud_complete", args={"provider": provider, "model": model, "messages": list(messages or []),
+                                                                  "max_tokens": int(max_tokens) if max_tokens else 0}, timeout_seconds=CALL_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001
+        return {}, str(exc)[:300] or exc.__class__.__name__
+    res = _inner(raw)
+    if res.get("ok") and "text" in res:
+        return res, ""
+    outer = str((raw or {}).get("error") or "") if isinstance(raw, dict) else ""
+    why = str(res.get("detail") or res.get("error") or outer or "no answer")
+    if outer and outer not in why:
+        why = f"{why} ({outer})"
+    return res, why[:300]
+
+
+async def chat(ports: Any, provider: str, messages: List[Dict[str, Any]], max_tokens: int = 0, why: str = "", schema: Any = None,
+               run_id: Any = "") -> Dict[str, Any]:
     """One completion through the host's `cloud_complete` (the one chokepoint: a ledger line, an egress entry). The
-    reply has Ollama's shape so every caller of provider_chat is unchanged. A failure raises: the owner asked for the
-    cloud, so the run says what went wrong instead of quietly answering locally."""
+    reply has Ollama's shape so every caller of provider_chat is unchanged. A failure raises CloudLaneError, whose
+    words are the run's answer: the owner asked for the cloud, so the run says what went wrong and what to say instead
+    of quietly answering locally. A model the provider no longer serves falls back once (the host to the newest of
+    its line; else here to the current default), is stored, and the answer says so (10ba RF3)."""
     db = getattr(ports, "db_path", "") or ""
     model = model_for(db, provider)
     messages = with_schema(messages, schema)
     sent = sum(len(str((m or {}).get("content") or "")) for m in messages or [])
-    try:
-        res = _inner(await _owner_tool(ports)(tool="cloud_complete", args={"provider": provider, "model": model, "messages": list(messages or []),
-                                                                            "max_tokens": int(max_tokens) if max_tokens else 0}, timeout_seconds=CALL_TIMEOUT))
-    except Exception as exc:  # noqa: BLE001
-        _egress(ports, provider, "cloud_complete", False, sent, 0, str(exc)[:120])
-        _count(db, provider, 0, 0, str(exc)[:200])
-        raise RuntimeError(f"the cloud lane failed: {str(exc)[:200]}") from None
-    if not res.get("ok") or "text" not in res:
-        why = str(res.get("detail") or res.get("error") or "no answer")[:200]
-        _egress(ports, provider, "cloud_complete", False, sent, int(res.get("bytes_in") or 0), why[:120])
-        _count(db, provider, int(res.get("bytes_out") or sent), int(res.get("bytes_in") or 0), why)
-        raise RuntimeError(f"the cloud lane failed: {why}")
+    res, fail = await _complete(ports, provider, model, messages, max_tokens)
+    tried_default = ""
+    if fail:
+        kind = failure_kind(fail)
+        _egress(ports, provider, "cloud_complete", False, sent, int(res.get("bytes_in") or 0), fail[:120])
+        _count(db, provider, int(res.get("bytes_out") or (sent if res else 0)), int(res.get("bytes_in") or 0), fail)
+        default = DEFAULT_MODELS[provider]
+        if kind in ("model_retired", "model_unknown") and model != default:
+            res, fail2 = await _complete(ports, provider, default, messages, max_tokens)
+            if not fail2:
+                _adopt(db, provider, model, str(res.get("model") or default), str(run_id), kind.replace("model_", ""))
+                model, fail = str(res.get("model") or default), ""
+            else:
+                _egress(ports, provider, "cloud_complete", False, sent, int(res.get("bytes_in") or 0), fail2[:120])
+                _count(db, provider, int(res.get("bytes_out") or sent), int(res.get("bytes_in") or 0), fail2)
+                tried_default = default
+                if failure_kind(fail2) not in ("model_retired", "model_unknown"):
+                    kind, fail = failure_kind(fail2), fail2
+        if fail:
+            raise CloudLaneError(kind, failure_reply(kind, provider, model, fail, tried_default), fail) from None
+    if res.get("fallback_from"):   # the host replaced a model the provider no longer serves with the newest of its line
+        _adopt(db, provider, str(res.get("fallback_from")), str(res.get("model") or ""), str(run_id), "retired")
+        model = str(res.get("model") or model)
     _egress(ports, provider, "cloud_complete", True, int(res.get("bytes_out") or sent), int(res.get("bytes_in") or 0),
             f"{why}: {model}"[:160] if why else f"owner asked for the cloud: {model}")   # 11fs D2: an offer's reason
     _count(db, provider, int(res.get("bytes_out") or sent), int(res.get("bytes_in") or 0))

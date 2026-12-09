@@ -27,8 +27,11 @@ HTML = io.open(REPO / "openfist-service" / "static" / "index.html", encoding="ut
 
 
 class Ports:
-    def __init__(self, db, jobs, keys=()):
-        self.db_path, self.jobs, self.keys, self.calls = db, list(jobs), list(keys), []
+    """owner_ports, faked: `execute_tool` is the ordinary door, `execute_owner_tool` the owner's lane (KS1: the keys go
+    only through the latter; the ordinary door refuses them, as the service's chokepoint does)."""
+    def __init__(self, db, jobs, keys=(), revoke_fails=()):
+        self.db_path, self.jobs, self.keys, self.calls, self.owner_calls = db, list(jobs), list(keys), [], []
+        self.revoke_fails = set(revoke_fails)
 
     async def execute_tool(self, tool, args, timeout_seconds=60):
         self.calls.append((tool, dict(args)))
@@ -36,10 +39,18 @@ class Ports:
             return {"ok": True, "result": {"ok": True, "jobs": self.jobs}}
         if tool == "job_kill":
             return {"ok": True, "result": {"ok": True, "id": args["id"]}}
+        if tool in ("key_list", "key_revoke"):
+            return {"ok": False, "refused": "owner_lane", "error": "the owner's lane only"}
+        return {"ok": False, "error": "unexpected"}
+
+    async def execute_owner_tool(self, tool, args, timeout_seconds=60):
+        self.calls.append((tool, dict(args)))
+        self.owner_calls.append(tool)
         if tool == "key_list":
             return {"ok": True, "result": {"ok": True, "keys": self.keys}}
         if tool == "key_revoke":
-            return {"ok": True, "result": {"ok": True}}
+            hit = args["id"] not in self.revoke_fails
+            return {"ok": hit, "result": {"ok": hit, "id": args["id"], "revoked": hit}}
         return {"ok": False, "error": "unexpected"}
 
 
@@ -107,8 +118,103 @@ def test_a_host_that_does_not_answer_does_not_stop_the_switch(tmp_path):
 
 
 def test_it_is_wired_everywhere():
-    assert "return credential_gate.compile_remote_restart(_og, host_tools_set) or kill_switch.compile_kill_switch(_og, host_tools_set) or " in MAIN and '"__kill_switch__": kill_switch.run_step' in MAIN
+    assert ("return credential_gate.compile_remote_restart(_og, host_tools_set) or kill_switch.compile_kill_switch(_og, host_tools_set, "
+            "bool(get_observability_context().get(\"via_channel\"))) or ") in MAIN and '"__kill_switch__": kill_switch.run_step' in MAIN
     assert 'host_jobs.annotate(base, stamp, via="runner")' in HOST
     assert 'id="stopEverythingBtn"' in HTML and "goalInput.value = 'stop everything';" in UI
     sched = io.open(REPO / "openfist-service" / "scheduler.py", encoding="utf-8").read()
     assert "if paused(db_path):" in sched and "triggers.list_triggers(db_path) and not paused(db_path)" in sched
+
+
+# ----------------------------------------------------------------------------- 10ba KS1: the keys, after the safety review
+RUNNER = io.open(REPO / "openfist-runner" / "runner_main.py", encoding="utf-8").read()
+KS = io.open(REPO / "openfist-service" / "kill_switch.py", encoding="utf-8").read()
+
+
+def test_ks1_revoke_goes_only_through_the_owners_lane_and_each_is_a_ledger_line(tmp_path):
+    import ledger
+    db = str(tmp_path / "m.db")
+    ports = Ports(db, [], keys=[{"id": "a1b2c3", "name": "Claude - repo", "tools": ["job_*"]}, {"id": "d4e5f6", "name": "old agent"},
+                               {"id": "master"}, {"id": "0a0b0c", "revoked": True}], revoke_fails={"d4e5f6"})
+    out = asyncio.run(K.run_step({"args": {"op": "lockdown"}}, {}, run_id="41", ports=ports))
+    assert ports.owner_calls == ["key_list", "key_revoke", "key_revoke"]                  # both through the owner's door
+    assert not any(t.startswith("key_") for t, _ in ports.calls if t not in ports.owner_calls)
+    rows = [r for r in ledger.recent(db, hours=1) if r["action"] == "kill_switch.key_revoke"]
+    assert len(rows) == 2 and {r["ok"] for r in rows} == {0, 1} or {bool(r["ok"]) for r in rows} == {True, False}
+    assert all(r["source"] == "owner" and r["run_id"] == "41" for r in rows)
+    assert "Outside keys revoked: Claude - repo" in out["summary"] and "Could not stop: key old agent" in out["summary"] and not out["ok"]
+
+
+def test_ks1_key_list_keeps_names_and_scopes_never_a_secret(tmp_path):
+    db = str(tmp_path / "m.db")
+    leaky = {"id": "a1b2c3", "name": "agent", "tools": ["file_*"], "revoked": False, "salt": "s4lt", "hash": "h" * 64, "sign": "z" * 64,
+             "secret": "ofk_a1b2c3_SECRETSECRET", "key": "ofk_a1b2c3_SECRETSECRET"}
+    assert K.public_key(leaky) == {"id": "a1b2c3", "name": "agent", "tools": ["file_*"], "revoked": False}
+    ports = Ports(db, [], keys=[leaky])
+    out = asyncio.run(K.run_step({"args": {"op": "lockdown"}}, {}, run_id="42", ports=ports))
+    import ledger, sqlite3
+    with sqlite3.connect(db) as conn:
+        blob = "\n".join(str(r) for r in conn.execute("SELECT summary, detail_json FROM ledger").fetchall())
+    for secret in ("SECRETSECRET", "s4lt", "h" * 64, "z" * 64):
+        assert secret not in blob and secret not in out["summary"] and secret not in str(out["public"])
+
+
+def test_ks1_not_from_the_phone(tmp_path):
+    db = str(tmp_path / "m.db")
+    wf = K.compile_kill_switch("lock everything down", set(), via_channel=True)
+    assert wf["inputs"] == {"op": "lockdown", "via_channel": True}
+    assert K.compile_kill_switch("stop everything", set())["inputs"] == {"op": "stop"}
+    ports = Ports(db, [{"id": "j1", "label": "x", "via": "runner"}], keys=[{"id": "a1b2c3", "name": "agent"}])
+    out = asyncio.run(K.run_step(wf["steps"][0], wf, run_id="43", ports=ports))
+    assert ports.owner_calls == [] and ("job_kill", {"id": "j1"}) in ports.calls        # the phone still stops everything
+    assert "not revoked from the phone" in out["summary"] and "lock everything down" in out["summary"] and scheduler.paused(db)
+
+
+def test_ks1_without_the_owners_lane_nothing_is_revoked(tmp_path):
+    class NoOwner:
+        def __init__(self, db):
+            self.db_path, self.calls = db, []
+
+        async def execute_tool(self, tool, args, timeout_seconds=60):
+            self.calls.append(tool)
+            return {"ok": True, "result": {"ok": True, "jobs": [], "keys": [{"id": "a1b2c3"}]}}
+    ports = NoOwner(str(tmp_path / "m.db"))
+    out = asyncio.run(K.run_step({"args": {"op": "lockdown"}}, {}, run_id="44", ports=ports))
+    assert "key_list" not in ports.calls and "key_revoke" not in ports.calls and "owner's lane is not available" in out["summary"]
+
+
+def test_ks1_revoke_only_owner_lane_only_wired():
+    # the service: both tools in the owner's lane set (refused at the chokepoint off the owner's path), never plannable
+    lane = MAIN[MAIN.index("_OWNER_LANE_TOOLS = {"):MAIN.index("\n", MAIN.index("_OWNER_LANE_TOOLS = {"))]
+    assert '"key_list", "key_revoke"' in lane and "key_create" not in lane
+    plannable = MAIN[MAIN.index("DEFAULT_AGENT_HOST_TOOLS = os.getenv("):MAIN.index("DEFAULT_AGENT_HOST_TOOLS = os.getenv(") + 4000]
+    assert "key_" not in plannable.split("\n\n")[0]
+    always = MAIN[MAIN.index("ALWAYS_AVAILABLE_HOST_TOOLS = ("):MAIN.index(")", MAIN.index("ALWAYS_AVAILABLE_HOST_TOOLS = ("))]
+    assert "key_" not in always
+    # the switch reaches the keys only through the owner's door, and never mints one
+    import re as _re
+    assert 'ports.execute_owner_tool(tool="key_list"' in KS and 'ports.execute_owner_tool(tool="key_revoke"' in KS
+    assert not _re.search(r"[^_]execute_tool\(tool=\"key_", KS) and not _re.search(r"[\"']key_create[\"']", KS)
+    # the runner: list + revoke forwarded on the owner's lane; key_create never, whatever an opt-in list says (subtracted last)
+    assert 'OWNER_LANE_HOST_TOOLS |= {"key_list", "key_revoke"}' in RUNNER and 'NEVER_FORWARDED_HOST_TOOLS = {"key_create"}' in RUNNER
+    after = RUNNER[RUNNER.index("ALLOWED_HOST_TOOLS = parse_allowed_host_tools()"):]
+    assert after.split("\n")[1].startswith("ALLOWED_HOST_TOOLS -= NEVER_FORWARDED_HOST_TOOLS")
+    assert "ALLOWED_HOST_TOOLS |=" not in after and "ALLOWED_HOST_TOOLS.add(" not in after
+    svc = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (REPO / "openfist-service").glob("*.py"))
+    assert not _re.search(r"[\"']key_create[\"']", svc), "nothing in the service may mint a key"
+
+
+def test_ks1_the_runner_refuses_key_create_even_when_an_opt_in_list_names_it(monkeypatch):
+    import importlib
+    sys.path.insert(0, str(REPO / "openfist-runner"))
+    monkeypatch.setenv("OPENFIST_ALLOWED_HOST_TOOLS", "key_create,key_list,file_search")
+    sys.modules.pop("runner_main", None)
+    R = importlib.import_module("runner_main")
+    try:
+        assert "key_create" not in R.ALLOWED_HOST_TOOLS and {"key_list", "key_revoke"} <= R.ALLOWED_HOST_TOOLS
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as err:
+            R.execute_tool(R.ToolRequest(tool="key_create", args={"name": "x", "tools": ["*"]}))
+        assert err.value.status_code == 403
+    finally:
+        sys.modules.pop("runner_main", None)

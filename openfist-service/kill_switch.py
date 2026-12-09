@@ -13,14 +13,29 @@ its jobs in under 5 s and lists what it stopped.
     "continue task N".
   * "lock everything down" also revokes every scoped key (outside agents lose their access until a new key).
 The answer lists exactly what was stopped and how long it took.
+
+The keys, after the safety review of 10ba KS1 (2026-12-09; the runner refused key_list / key_revoke with 403, so
+"lock everything down" could not revoke anything from chat):
+  * revoke only: the switch lists and revokes; it never mints a key (the runner never forwards key_create at all);
+  * the owner's lane only: key_list / key_revoke go through `ports.execute_owner_tool` (the owner-lane mark), and the
+    service's chokepoint refuses them on any other path, so a planner never holds them;
+  * not from the phone: a lockdown said on the phone channel stops everything but revokes nothing, and says to say it
+    in the OpenFist window;
+  * every revoke is a ledger line (source "owner", action "kill_switch.key_revoke"), and so is a revoke that failed;
+  * what the switch keeps of a key is its id, name, the tools it may call and whether it is revoked -- never a secret,
+    a hash or a signing value, even if a host ever sent one.
 """
 import re
 import time
 from typing import Any, Dict, List, Optional
 
+import ledger
 import scheduler
 import task_engine
 import tasks
+
+KEY_FIELDS = ("id", "name", "tools", "revoked")    # what the switch keeps of a key: names and scopes, never a secret
+PHONE_NO_REVOKE = "Outside keys: not revoked from the phone. Say \u201clock everything down\u201d in the OpenFist window to revoke them."
 
 WORKFLOW = "owner.kill_switch"
 _STOP_RE = re.compile(r"^\s*(?:openfist,?\s+)?(?:stop\s+everything(?:\s+now)?|stop\s+it\s+all|stop\s+all\s+of\s+it|emergency\s+stop|kill\s*switch|"
@@ -40,11 +55,41 @@ def parse_request(goal: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def compile_kill_switch(goal: str, host_tools_set: set) -> Optional[Dict[str, Any]]:
+def compile_kill_switch(goal: str, host_tools_set: set, via_channel: bool = False) -> Optional[Dict[str, Any]]:
     parsed = parse_request(goal)
     if not parsed:
         return None
+    if via_channel:
+        parsed = {**parsed, "via_channel": True}    # KS1: the phone can stop everything; it cannot revoke keys
     return {"workflow": WORKFLOW, "evidence": "captured", "terminal": True, "inputs": parsed, "steps": [{"tool": "__kill_switch__", "args": parsed}]}
+
+
+def public_key(k: Any) -> Dict[str, Any]:
+    """KS1: a key as the switch keeps and shows it -- names and scopes only."""
+    k = k if isinstance(k, dict) else {}
+    return {f: k.get(f) for f in KEY_FIELDS if f in k}
+
+
+async def revoke_scoped_keys(ports: Any, run_id: str = "") -> Dict[str, Any]:
+    """KS1: every live scoped key revoked through the owner's lane, one ledger line each. {keys, errors}."""
+    out: Dict[str, Any] = {"keys": [], "errors": []}
+    db = getattr(ports, "db_path", "")
+    if getattr(ports, "execute_owner_tool", None) is None:   # never the planner's door: without the owner's lane there is no revoke
+        out["errors"].append({"id": "", "label": "could not revoke keys: the owner's lane is not available here"})
+        return out
+    listing = _inner(await ports.execute_owner_tool(tool="key_list", args={}, timeout_seconds=20))
+    for k in (public_key(x) for x in (listing.get("keys") or [])):
+        if not k.get("id") or k.get("revoked") or str(k.get("id")) == "master":
+            continue
+        res = _inner(await ports.execute_owner_tool(tool="key_revoke", args={"id": k["id"]}, timeout_seconds=20))
+        ok = bool(res.get("ok", True)) and res.get("revoked", True) is not False
+        name = str(k.get("name") or "")[:60]
+        ledger.record(db, source="owner", action="kill_switch.key_revoke", target=f"{k['id']} ({name})"[:200], ok=ok, run_id=str(run_id or ""),
+                      summary=(f"revoked scoped key {k['id']} ({name}) on lock everything down" if ok else
+                               f"could not revoke scoped key {k['id']} ({name}): {str(res.get('detail') or res.get('error') or 'no answer')[:160]}"),
+                      detail={"tools": list(k.get("tools") or [])[:20]})
+        (out["keys"] if ok else out["errors"]).append({"id": k["id"], "name": name, "label": f"key {name or k['id']}"})
+    return out
 
 
 def _inner(reply: Any) -> Dict[str, Any]:
@@ -57,7 +102,7 @@ def _inner(reply: Any) -> Dict[str, Any]:
     return r
 
 
-async def stop_everything(ports: Any, *, revoke_keys: bool = False) -> Dict[str, Any]:
+async def stop_everything(ports: Any, *, revoke_keys: bool = False, run_id: str = "") -> Dict[str, Any]:
     started = time.monotonic()
     db = getattr(ports, "db_path", "")
     out: Dict[str, Any] = {"tasks": [], "jobs": [], "left": [], "keys": [], "schedules_paused": False, "errors": []}
@@ -78,13 +123,10 @@ async def stop_everything(ports: Any, *, revoke_keys: bool = False) -> Dict[str,
                 out["left"].append({"id": job.get("id"), "label": str(job.get("label") or "")[:80]})
     except Exception as exc:  # noqa: BLE001 -- the host may be down; everything on this side is already stopped
         out["errors"].append({"id": "", "label": f"could not reach the host agent's jobs: {str(exc)[:160]}"})
-    if revoke_keys:                                                    # 4. outside agents' keys, only on "lock everything down"
+    if revoke_keys:                                                    # 4. outside agents' keys, only on "lock everything down" (KS1)
         try:
-            keys = _inner(await ports.execute_tool(tool="key_list", args={}, timeout_seconds=20))
-            for k in keys.get("keys") or []:
-                if k.get("id") and not k.get("revoked") and str(k.get("id")) != "master":
-                    _inner(await ports.execute_tool(tool="key_revoke", args={"id": k["id"]}, timeout_seconds=20))
-                    out["keys"].append({"id": k["id"], "name": str(k.get("name") or "")[:60]})
+            got = await revoke_scoped_keys(ports, run_id)
+            out["keys"], out["errors"] = got["keys"], out["errors"] + got["errors"]
         except Exception as exc:  # noqa: BLE001
             out["errors"].append({"id": "", "label": f"could not revoke keys: {str(exc)[:160]}"})
     out["seconds"] = round(time.monotonic() - started, 2)
@@ -96,7 +138,9 @@ def render(out: Dict[str, Any], op: str) -> str:
     lines.append(f"- Tasks stopped: " + (", ".join(f"task {t['id']} ({t['goal']})" for t in out["tasks"]) if out["tasks"] else "none were running"))
     lines.append(f"- OpenFist's jobs killed: " + (", ".join(f"{j['label'] or j['id']}" for j in out["jobs"]) if out["jobs"] else "none were running"))
     lines.append("- Schedules and watchers: paused (say “resume schedules” to turn them back on)")
-    if op == "lockdown":
+    if op == "lockdown" and out.get("phone"):
+        lines.append("- " + PHONE_NO_REVOKE)
+    elif op == "lockdown":
         lines.append(f"- Outside keys revoked: " + (", ".join(f"{k['name'] or k['id']}" for k in out["keys"]) if out["keys"] else "none"))
     if out["left"]:
         lines.append("- Still running, not started by OpenFist (left alone): " + ", ".join(j["label"] or str(j["id"]) for j in out["left"][:6]))
@@ -115,6 +159,8 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
         summary = ("Schedules and watchers are back on." if was else "Schedules were already on.") + \
             " Stopped tasks stay stopped; say “continue task N” for one."
         return {"key": "kill_switch", "ok": True, "result": {"resumed": bool(was)}, "public": {"resumed": bool(was)}, "summary": summary}
-    out = await stop_everything(ports, revoke_keys=(op == "lockdown"))
+    phone = bool(args.get("via_channel"))
+    out = await stop_everything(ports, revoke_keys=(op == "lockdown" and not phone), run_id=str(run_id))
+    out["phone"] = phone and op == "lockdown"
     public = {k: (len(v) if isinstance(v, list) else v) for k, v in out.items()}
     return {"key": "kill_switch", "ok": not out["errors"], "result": public, "public": public, "summary": render(out, op)}

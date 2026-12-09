@@ -189,6 +189,9 @@ ALWAYS_ALLOWED_HOST_TOOLS = {"file_search", "file_fetch", "folder_scan", "record
 OWNER_LANE_HOST_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete"}
 OWNER_LANE_HOST_TOOLS |= {"claude_code_status", "claude_code_install", "claude_code_run", "claude_code_result", "claude_connect"}   # 11fs D3: never forwarded until 11fz found it (403)
 OWNER_LANE_HOST_TOOLS |= {"discord_connect", "discord_disconnect", "discord_status", "discord_poll", "discord_reply", "discord_post", "discord_docs", "discord_create_channel"}   # 11fm: the community bot, the owner's lane too
+OWNER_LANE_HOST_TOOLS |= {"key_list", "key_revoke"}   # 10ba KS1: "lock everything down" revokes scoped keys (list + revoke only; the service's chokepoint keeps them off the planner)
+# 10ba KS1: never forwarded, whatever an opt-in list says -- nothing in chat mints a key (the owner does that with his master key).
+NEVER_FORWARDED_HOST_TOOLS = {"key_create"}
 # 11ds-11dv: the owner's diagnosis tools (network checks, log tails, the event log, the PC's jobs, who uses the GPU) --
 # observation, forwarded whatever the opt-in list says; used by the owner's workflows and watchers, not planned with.
 OWNER_DIAGNOSIS_HOST_TOOLS = {"net_probe", "lan_neighbors", "file_tail", "event_log_read", "jobs_list", "gpu_users"}
@@ -209,6 +212,7 @@ EVERYDAY_HOST_TOOLS = {"win_service", "scheduled_task", "firewall_rule", "instal
 # whatever an older opt-in list says (without them the night could never start: owner_presence answered 403).
 NIGHT_HOST_TOOLS = {"owner_presence", "job_list", "holds_status"}
 ALLOWED_HOST_TOOLS = parse_allowed_host_tools() | ALWAYS_ALLOWED_HOST_TOOLS | OWNER_LANE_HOST_TOOLS | OWNER_DIAGNOSIS_HOST_TOOLS | PROJECT_HOST_TOOLS | EVERYDAY_HOST_TOOLS | NIGHT_HOST_TOOLS
+ALLOWED_HOST_TOOLS -= NEVER_FORWARDED_HOST_TOOLS   # 10ba KS1: last, so no set above (nor his opt-in list) can put key_create back
 FORBIDDEN_PATTERNS = ["&&", "||", ";", "`", "$(", "\n", "\r", ">", "<"]
 HOST_CONTROL_ENABLED = parse_bool(os.getenv("OPENFIST_HOST_CONTROL_ENABLED", "true"))
 HOST_CONTROL_API_KEY = os.getenv("OPENFIST_HOST_CONTROL_API_KEY", "")
