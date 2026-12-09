@@ -14,6 +14,15 @@ own answers -- but ONLY answers whose outcome was proven by code, never by a mod
   promotion       a trained student is used only when it chooses the same action as the verified answer on the held-out
                   pairs at least OPENFIST_DISTILL_MIN_AGREEMENT (0.9) of the time (scripts/train/distill.py evaluate).
 
+The verdict specialist (11fr SI5, 2026-12-09) is taught the CODE's answer, not the model's: each code-decided run's last
+verdict call (it judged the end state the code then checked), labelled PASS when the run's checks passed and FAIL when
+they failed -- so a run where the main model said PASS and the code said FAIL teaches the correction. Failed runs count
+here, and only here (`record_outcomes` keeps every outcome; only passes become policy supply). Its gate also needs both
+answers on the held-out side, and promotion needs the agreement on EACH answer: a student that always says PASS fails.
+
+The held-out bench is the judge's (11fr req 3): no run of a held-out report is ever supply (`bench_outcomes` gives none,
+`record_outcomes` refuses one flagged held out). The one door from a bench run to the supply is `record_outcomes`.
+
 "how many training pairs do you have" / "distillation status" / "can you train a specialist" answers from here.
 """
 import hashlib
@@ -26,8 +35,14 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-SPECIALISTS = ("task_step", "planner", "step", "slot_fill")
+SPECIALISTS = ("task_step", "planner", "step", "slot_fill", "verdict")
+LABELLED = ("verdict",)          # taught the code's answer, not the teacher's completion
+LABELS = ("PASS", "FAIL")
+QUARANTINED = "bench-heldout"   # a held-out bench run marked before 2026-12-09's fix: kept, never supply
 _SCHEMA = "CREATE TABLE IF NOT EXISTS distill_verified (run_id TEXT PRIMARY KEY, source TEXT, at TEXT, note TEXT)"
+_OUTCOMES = ("CREATE TABLE IF NOT EXISTS distill_outcomes (run_id TEXT PRIMARY KEY, passed INTEGER NOT NULL, task TEXT, "
+             "source TEXT, at TEXT)")
+_META = "CREATE TABLE IF NOT EXISTS distill_meta (key TEXT PRIMARY KEY, value TEXT)"
 
 
 def min_pairs() -> int:
@@ -48,9 +63,21 @@ def capture_on() -> bool:
     return os.getenv("OPENFIST_LLM_TRAINING_CAPTURE", "true").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
 def _conn(db: Any) -> sqlite3.Connection:
     c = sqlite3.connect(str(db), timeout=10)
     c.execute(_SCHEMA)
+    c.execute(_OUTCOMES)
+    c.execute(_META)
+    if not c.execute("SELECT 1 FROM distill_meta WHERE key='heldout_quarantine_v1'").fetchone():
+        # Once: until 2026-12-09 the night marked its held-out bench's passes verified. Those were the only generated
+        # ("gen.") tasks it ran, so their notes name them; they stay recorded, as the judge's, and are never supply.
+        c.execute("UPDATE distill_verified SET source=? WHERE source='bench' AND note LIKE 'night bench: gen.%'", (QUARANTINED,))
+        c.execute("INSERT OR REPLACE INTO distill_meta(key, value) VALUES('heldout_quarantine_v1', ?)", (_now(),))
+        c.commit()
     return c
 
 
@@ -61,18 +88,66 @@ def _has(c: sqlite3.Connection, table: str) -> bool:
 def mark_verified(db: Any, run_id: str, source: str, note: str = "") -> None:
     with _conn(db) as c:
         c.execute("INSERT OR REPLACE INTO distill_verified(run_id, source, at, note) VALUES(?,?,?,?)",
-                  (str(run_id), source, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), note[:300]))
+                  (str(run_id), source, _now(), note[:300]))
+
+
+def heldout_report(report: Dict[str, Any]) -> bool:
+    """A held-out bench report (the night's labels end in "heldout"): the judge's tasks, never training material."""
+    return bool(report.get("heldout")) or "heldout" in str(report.get("label") or "").lower()
+
+
+def bench_outcomes(report: Dict[str, Any], limit: int = 400) -> List[Dict[str, Any]]:
+    """Every run of one bench report with what its code checks said. A held-out report gives none (11fr req 3)."""
+    if not isinstance(report, dict) or heldout_report(report):
+        return []
+    out: List[Dict[str, Any]] = []
+    for row in report.get("results") or []:
+        if isinstance(row, dict) and row.get("run_id") and len(out) < limit:
+            out.append({"run_id": str(row["run_id"]), "task": str(row.get("task") or ""), "passed": bool(row.get("passed"))})
+    return out
+
+
+def record_outcomes(db: Any, found: List[Dict[str, Any]], source: str = "bench", note: str = "") -> Dict[str, int]:
+    """The one door from a code-checked run to the training supply: every outcome is kept (the verdict specialist's
+    labels, failures included); a pass also becomes a verified run (policy supply). One flagged held out is refused."""
+    took = refused = passes = 0
+    with _conn(db) as c:
+        for o in found or []:
+            if not isinstance(o, dict) or not o.get("run_id"):
+                continue
+            if o.get("heldout") or source == QUARANTINED:
+                refused += 1
+                continue
+            rid, passed, task = str(o["run_id"]), bool(o.get("passed", True)), str(o.get("task") or "")[:120]
+            c.execute("INSERT OR REPLACE INTO distill_outcomes(run_id, passed, task, source, at) VALUES(?,?,?,?,?)",
+                      (rid, 1 if passed else 0, task, source, _now()))
+            if passed:
+                c.execute("INSERT OR REPLACE INTO distill_verified(run_id, source, at, note) VALUES(?,?,?,?)",
+                          (rid, source, _now(), (f"{note}: {task}" if note else task)[:300]))
+                passes += 1
+            took += 1
+    return {"recorded": took, "passed": passes, "failed": took - passes, "refused": refused}
 
 
 def verified_runs(db: Any) -> Dict[str, str]:
     """run id -> why it counts as verified."""
     out: Dict[str, str] = {}
     with _conn(db) as c:
-        for rid, src in c.execute("SELECT run_id, source FROM distill_verified"):
+        for rid, src in c.execute("SELECT run_id, source FROM distill_verified WHERE source != ?", (QUARANTINED,)):
             out[str(rid)] = str(src)
         if _has(c, "task_events"):
             for (tid,) in c.execute("SELECT DISTINCT task_id FROM task_events WHERE kind='result' AND text LIKE 'Committed %'"):
                 out.setdefault(f"task-{tid}", "committed after green tests")
+    return out
+
+
+def outcomes(db: Any) -> Dict[str, bool]:
+    """run id -> what a code check said (True = passed): verified runs and every recorded bench outcome."""
+    out: Dict[str, bool] = {}
+    with _conn(db) as c:
+        for rid, passed in c.execute("SELECT run_id, passed FROM distill_outcomes"):
+            out[str(rid)] = bool(passed)
+    out.update({rid: True for rid in verified_runs(db)})
     return out
 
 
@@ -85,34 +160,73 @@ def keep_days() -> int:
 
 
 def prune_transcripts(db: Any, days: int = 0) -> int:
-    """Drop transcripts older than `days` (default keep_days()) unless their run is verified -- the verified pairs are
-    the training material and are kept. Returns rows removed."""
+    """Drop transcripts older than `days` (default keep_days()) unless a code check decided their run -- verified runs'
+    pairs and failed runs' verdict labels are the training material and are kept. Returns rows removed."""
     days = days or keep_days()
-    runs = list(verified_runs(db))
+    keep = set(outcomes(db))
     with _conn(db) as c:
         if not _has(c, "llm_transcripts"):
             return 0
         cutoff = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - days * 86400))
-        keep = ",".join("?" for _ in runs)
-        q = "DELETE FROM llm_transcripts WHERE created_at < ?" + (f" AND (run_id IS NULL OR run_id NOT IN ({keep}))" if runs else "")
-        cur = c.execute(q, [cutoff] + runs)
+        old = [(i, r) for i, r in c.execute("SELECT id, run_id FROM llm_transcripts WHERE created_at < ?", (cutoff,))]
+        drop = [i for i, r in old if r is None or str(r) not in keep]
+        for at in range(0, len(drop), 500):   # chunks: an old SQLite allows 999 variables a statement
+            chunk = drop[at:at + 500]
+            c.execute(f"DELETE FROM llm_transcripts WHERE id IN ({','.join('?' for _ in chunk)})", chunk)
         c.commit()
-        return int(cur.rowcount or 0)
+        return len(drop)
+
+
+def _rows_for_runs(c: sqlite3.Connection, runs: List[str], profile: str) -> List[Any]:
+    """Transcript rows of these runs (and of one call profile, when named), in id order; in chunks, for an old SQLite."""
+    rows: List[Any] = []
+    for at in range(0, len(runs), 500):
+        chunk = runs[at:at + 500]
+        q = (f"SELECT id, run_id, step, call_profile, model, messages, completion FROM llm_transcripts "
+             f"WHERE run_id IN ({','.join('?' for _ in chunk)})")
+        args: List[Any] = list(chunk)
+        if profile:
+            q, args = q + " AND call_profile=?", args + [profile]
+        rows.extend(c.execute(q, args).fetchall())
+    return sorted(rows, key=lambda r: r[0])
 
 
 def pairs(db: Any, specialist: str = "") -> List[Dict[str, Any]]:
+    if specialist in LABELLED:
+        return verdict_pairs(db)
     runs = verified_runs(db)
     with _conn(db) as c:
         if not runs or not _has(c, "llm_transcripts"):
             return []
-        marks = ",".join("?" for _ in runs)
-        q = f"SELECT id, run_id, step, call_profile, model, messages, completion FROM llm_transcripts WHERE run_id IN ({marks})"
-        args: List[Any] = list(runs)
-        if specialist:
-            q, args = q + " AND call_profile=?", args + [specialist]
-        rows = c.execute(q + " ORDER BY id", args).fetchall()
+        rows = _rows_for_runs(c, list(runs), specialist)
     return [{"id": r[0], "run_id": str(r[1]), "step": r[2], "specialist": str(r[3] or ""), "model": r[4], "messages": r[5],
              "completion": r[6], "verified_by": runs.get(str(r[1]), "")} for r in rows]
+
+
+def label_of(text: Any) -> str:
+    """A verdict's answer: PASS or FAIL as its first word, '' otherwise."""
+    m = re.match(r"\s*[*_`\"']*\s*(PASS|FAIL)\b", str(text or ""), re.I)
+    return m.group(1).upper() if m else ""
+
+
+def verdict_pairs(db: Any) -> List[Dict[str, Any]]:
+    """The verdict specialist's pairs: each code-decided run's LAST verdict call (the end state the code then checked),
+    labelled with the code's answer. Earlier calls of a run judged a state the agent went on to change: left out."""
+    known = outcomes(db)
+    with _conn(db) as c:
+        if not known or not _has(c, "llm_transcripts"):
+            return []
+        rows = _rows_for_runs(c, list(known), "verdict")
+    last: Dict[str, Any] = {}
+    for r in rows:
+        last[str(r[1])] = r
+    out = []
+    for rid, r in sorted(last.items(), key=lambda kv: kv[1][0]):
+        label = "PASS" if known[rid] else "FAIL"
+        out.append({"id": r[0], "run_id": rid, "step": r[2], "specialist": "verdict", "model": r[4], "messages": r[5],
+                    "completion": label, "teacher_said": label_of(r[6]) or "(other)",
+                    "verified_by": "code checks " + ("passed" if known[rid] else "failed")})
+    return out
 
 
 def held_out(run_id: str) -> bool:
@@ -120,7 +234,7 @@ def held_out(run_id: str) -> bool:
     return int(hashlib.sha256(str(run_id).encode("utf-8")).hexdigest()[:8], 16) % 5 == 0
 
 
-def gate(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+def gate(rows: List[Dict[str, Any]], specialist: str = "") -> Dict[str, Any]:
     need = min_pairs()
     hold_runs = sorted({r["run_id"] for r in rows if held_out(r["run_id"])})
     hold = [r for r in rows if held_out(r["run_id"])]
@@ -128,7 +242,16 @@ def gate(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     ok = len(rows) >= need and len(hold) >= need_hold and len(hold_runs) >= 3
     why = "" if ok else (f"has {len(rows)} verified pair(s), needs {need}" if len(rows) < need else
                          f"has {len(hold)} held-out pair(s) from {len(hold_runs)} run(s), needs {need_hold} from 3 runs")
-    return {"ok": ok, "pairs": len(rows), "need": need, "holdout_pairs": len(hold), "holdout_runs": len(hold_runs), "why": why}
+    out = {"ok": ok, "pairs": len(rows), "need": need, "holdout_pairs": len(hold), "holdout_runs": len(hold_runs), "why": why}
+    if specialist in LABELLED:   # agreement is measured per answer, so each answer needs enough held-out pairs
+        need_each = max(5, math.ceil(need_hold / 4))
+        each = {lab: sum(1 for r in hold if r["completion"] == lab) for lab in LABELS}
+        short = [f"{each[lab]} held-out {lab}" for lab in LABELS if each[lab] < need_each]
+        if ok and short:
+            out["ok"], out["why"] = False, f"has {' and '.join(short)} pair(s), needs {need_each} of each (agreement is measured per answer)"
+        out.update(classes={lab: sum(1 for r in rows if r["completion"] == lab) for lab in LABELS}, holdout_classes=each,
+                   need_each=need_each, teacher_disagreed=sum(1 for r in rows if r.get("teacher_said") != r["completion"]))
+    return out
 
 
 def status(db: Any) -> Dict[str, Any]:
@@ -138,14 +261,14 @@ def status(db: Any) -> Dict[str, Any]:
     per = {}
     every = pairs(db)
     for s in SPECIALISTS:
-        per[s] = gate([r for r in every if r["specialist"] == s])
+        per[s] = gate(pairs(db, s), s) if s in LABELLED else gate([r for r in every if r["specialist"] == s])
     return {"capture": capture_on(), "transcripts": int(captured), "verified_runs": len(runs), "specialists": per}
 
 
 def export(db: Any, out_dir: Path, specialist: str) -> Dict[str, Any]:
     """train.jsonl / holdout.jsonl / manifest.json for one specialist -- only when its gate is open."""
     rows = pairs(db, specialist)
-    g = gate(rows)
+    g = gate(rows, specialist)
     if not g["ok"]:
         return {"ok": False, "gate": g}
     out_dir = Path(out_dir) / specialist
@@ -160,7 +283,8 @@ def export(db: Any, out_dir: Path, specialist: str) -> Dict[str, Any]:
                 digest.update(line.encode("utf-8"))
                 f.write(line + "\n")
     manifest = {"specialist": specialist, "gate": g, "train": len(sides["train"]), "holdout": len(sides["holdout"]),
-                "sha256": digest.hexdigest(), "teachers": sorted({str(r["model"]) for r in rows}), "min_agreement": min_agreement()}
+                "sha256": digest.hexdigest(), "teachers": sorted({str(r["model"]) for r in rows}), "min_agreement": min_agreement(),
+                "labels": "the code's answer" if specialist in LABELLED else "the teacher's verified answer"}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     return {"ok": True, "dir": str(out_dir), **manifest}
 
@@ -182,23 +306,33 @@ def action_of(text: Any) -> str:
     return ""
 
 
-def agreement(holdout: List[Dict[str, Any]], predict: Callable[[List[Dict[str, Any]]], str]) -> Dict[str, Any]:
-    """How often the student picks the verified answer's action on held-out prompts."""
+def agreement(holdout: List[Dict[str, Any]], predict: Callable[[List[Dict[str, Any]]], str], specialist: str = "") -> Dict[str, Any]:
+    """How often the student picks the verified answer's action (a verdict: its PASS/FAIL) on held-out prompts. For a
+    labelled specialist the bar holds on EACH answer: one that always says PASS fails on the FAILs."""
+    key = label_of if specialist in LABELLED else action_of
     same = scored = 0
     misses = []
+    by: Dict[str, List[int]] = {}
     for ex in holdout:
         msgs = ex["messages"]
-        want = action_of(msgs[-1]["content"]) if msgs and msgs[-1].get("role") == "assistant" else ""
+        want = key(msgs[-1]["content"]) if msgs and msgs[-1].get("role") == "assistant" else ""
         if not want:
             continue
-        got = action_of(predict(msgs[:-1]))
+        got = key(predict(msgs[:-1]))
         scored += 1
+        tally = by.setdefault(want, [0, 0])
+        tally[1] += 1
         if got == want:
             same += 1
+            tally[0] += 1
         elif len(misses) < 5:
             misses.append({"want": want, "got": got or "(none)"})
     rate = (same / scored) if scored else 0.0
-    return {"scored": scored, "same": same, "agreement": round(rate, 4), "promote": scored > 0 and rate >= min_agreement(), "misses": misses}
+    per_class = {k: round(s / n, 4) for k, (s, n) in sorted(by.items())}
+    promote = scored > 0 and rate >= min_agreement()
+    if specialist in LABELLED:
+        promote = promote and set(by) >= set(LABELS) and all(v >= min_agreement() for v in per_class.values())
+    return {"scored": scored, "same": same, "agreement": round(rate, 4), "per_class": per_class, "promote": promote, "misses": misses}
 
 
 # ------------------------------------------------------------------------------------------------ the owner's words
@@ -253,8 +387,13 @@ def render(st: Dict[str, Any]) -> str:
     lines.append(f"{st['transcripts']} captured pair(s); {st['verified_runs']} run(s) verified by code (committed after green tests, "
                  "or a bench run whose checks passed).")
     for name, g in st["specialists"].items():
-        if g["pairs"] or name == "task_step":
-            lines.append(f"- {name}: " + ("READY to train (" + f"{g['pairs']} pairs, {g['holdout_pairs']} held out)" if g["ok"] else g["why"]))
+        if g["pairs"] or name in ("task_step", "verdict"):
+            line = f"- {name}: " + ("READY to train (" + f"{g['pairs']} pairs, {g['holdout_pairs']} held out)" if g["ok"] else g["why"])
+            if name in LABELLED:
+                cls = g.get("classes") or {}
+                line += (f" ({cls.get('PASS', 0)} PASS, {cls.get('FAIL', 0)} FAIL, labelled by the code's checks; the main model's own "
+                         f"verdict disagreed with the code on {g.get('teacher_disagreed', 0)})")
+            lines.append(line)
     lines.append(f"Nothing trains below the gate; a trained specialist is used only if it agrees with the verified answers "
                  f"{int(min_agreement() * 100)}% of the time on the held-out pairs.")
     return "\n".join(lines)

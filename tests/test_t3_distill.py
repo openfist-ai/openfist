@@ -128,7 +128,10 @@ def test_the_cli_refuses_to_train_below_the_gate(tmp_path, capsys):
     results = tmp_path / "r.json"
     results.write_text(json.dumps({"results": [{"run_id": "r1", "passed": True, "task": "a"}, {"run_id": "r2", "passed": False}]}))
     assert cli.main(["import-bench", str(results), "--db", db]) == 0
-    assert D.verified_runs(db) == {"r1": "bench"}
+    assert D.verified_runs(db) == {"r1": "bench"} and D.outcomes(db) == {"r1": True, "r2": False}
+    held = tmp_path / "h.json"
+    held.write_text(json.dumps({"label": "si-heldout", "results": [{"run_id": "h1", "passed": True, "task": "gen.x.001"}]}))
+    assert cli.main(["import-bench", str(held), "--db", db]) == 3 and "h1" not in D.outcomes(db)
 
 
 # --------------------------------------------------------------------------- 11fr SI5: his words switch capture

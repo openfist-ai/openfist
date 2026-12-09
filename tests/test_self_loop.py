@@ -350,7 +350,8 @@ def test_the_night_starts_the_cycle_detached_when_he_is_away_and_reads_its_resul
     tool, args = [c for c in ports.calls if c[0] == "job_start"][0]
     assert args["holds"] == ["name:self-improve"] and args["script"] == "python scripts/selfimprove/loop.py cycle"
     assert run(S.tick(db, ports, now=NOW + timedelta(minutes=5)))["state"] == "running"
-    result = {"state": "kept", "summary": "OPENFIST_AGENT_VERIFIER_SAMPLES 3->5: kept", "cycle": 1, "verified": [{"run_id": "77", "task": "files.x"}],
+    result = {"state": "kept", "summary": "OPENFIST_AGENT_VERIFIER_SAMPLES 3->5: kept", "cycle": 1,
+              "outcomes": [{"run_id": "77", "task": "files.x", "passed": True}, {"run_id": "78", "task": "files.y", "passed": False}],
               "baseline": {"fixed": {"passed": 13, "total": 14, "per_class": {}, "failed": ["a"]}, "heldout": {"passed": 8, "total": 8}}}
     ports.log_text = "[t] bench\n" + S.RESULT_MARK + json.dumps(result) + "\n"
     out = run(S.tick(db, ports, now=NOW + timedelta(minutes=30)))
@@ -358,6 +359,7 @@ def test_the_night_starts_the_cycle_detached_when_he_is_away_and_reads_its_resul
     assert reliability.history(db)[0]["passed"] == 13, "the baseline bench feeds the brief's reliability line"
     import distill
     assert distill.verified_runs(str(db)).get("77") == "bench", "a night bench run whose checks passed feeds the distillation gate"
+    assert "78" not in distill.verified_runs(str(db)) and distill.outcomes(str(db))["78"] is False, "a failure labels verdicts only"
     import ledger
     assert any("tuned myself" in t["title"] for t in ledger.tray_items(str(db)))
 
@@ -407,7 +409,10 @@ def test_a_dry_run_is_asked_for_in_words_and_the_command_says_so():
     assert S.loop_command("dry", dry_run=True).endswith("--dry-run")
     assert "--no-yield" in S.loop_command("asked")
     assert "--no-yield" in S.loop_command("dry", dry_run=True) and "--no-yield" not in S.loop_command("night")
-    assert L.verified_runs(rep({"a": True, "b": False}), {"results": [{"task": "c", "passed": True, "run_id": 9}]}) == [{"run_id": "9", "task": "c"}]
+    fixed = {"label": "si-base", "results": [{"task": "c", "passed": True, "run_id": 9}, {"task": "d", "passed": False, "run_id": 10}]}
+    held = {"label": "si-heldout", "results": [{"task": "gen.x.001", "passed": True, "run_id": 11}]}
+    assert L.bench_outcomes(rep({"a": True}), fixed, held) == [{"run_id": "9", "task": "c", "passed": True},
+                                                              {"run_id": "10", "task": "d", "passed": False}]
     assert S._safe_reason("it's \"bad\"; rm -rf / & x") == "its bad rm -rf   x"
 
 

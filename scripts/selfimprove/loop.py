@@ -51,6 +51,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "bench"))
 sys.path.insert(0, str(ROOT / "host-control-agent"))
 
 import busy_guard  # noqa: E402  -- 11fz NG1: other sessions' jobs come first
+import distill  # noqa: E402  -- 11fr SI5: what a bench run gives the training supply, one rule
 import model_trial  # noqa: E402  -- 11fr SI5: a newer model in the catalog gets a bench night first
 import self_change  # noqa: E402  -- 11fr SI4: where a self change may write (diff_refusal), one definition
 import self_improve as si  # noqa: E402
@@ -305,14 +306,13 @@ def bench_summary(report: Dict[str, Any]) -> Dict[str, Any]:
             "label": str(report.get("label") or "")}
 
 
-def verified_runs(*reports: Dict[str, Any], limit: int = 200) -> List[Dict[str, str]]:
-    """Runs whose code checks passed (scripts/train/distill.py import-bench's rule): their transcripts are training pairs."""
-    out: List[Dict[str, str]] = []
+def bench_outcomes(*reports: Dict[str, Any], limit: int = 400) -> List[Dict[str, Any]]:
+    """Every fixed-bench run with what its code checks said (distill.bench_outcomes, the one rule): passes are policy
+    supply, failures and passes both label the verdict specialist. A held-out report gives none (11fr req 3)."""
+    out: List[Dict[str, Any]] = []
     for report in reports:
-        for row in report.get("results", []) or []:
-            if row.get("passed") and row.get("run_id") and len(out) < limit:
-                out.append({"run_id": str(row["run_id"]), "task": str(row.get("task") or "")})
-    return out
+        out.extend(distill.bench_outcomes(report))
+    return out[:limit]
 
 
 def heldout_file(now: Optional[datetime] = None) -> Path:
@@ -644,7 +644,7 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         state["baseline"] = {"fixed": bench_summary(base_fixed), "heldout": bench_summary(base_held)}
         state["head"] = head()                                   # 11fr SI4: the ship gate reuses this baseline only at this commit
         state["baseline_files"] = {"fixed": base_fixed.get("_saved"), "heldout": base_held.get("_saved")}
-        state["verified"] = verified_runs(base_fixed, base_held)   # 11fr SI5: passed bench runs feed the distillation gate
+        state["outcomes"] = bench_outcomes(base_fixed)   # 11fr SI5: the training supply; the held-out bench is the judge's
         import triage  # scripts/bench, a protected path
         findings = triage.triage(base_fixed).get("findings") or []
         settings = live_settings(_read(ROOT / ".env"), _read(ROOT / "docker-compose.yml"))
@@ -675,6 +675,7 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         cand_fixed = run_bench("si-cand", args.repeats, None, watch, log)
         cand_held = run_bench("si-cand-heldout", args.repeats, held, watch, log)
         state["candidate"] = {"fixed": bench_summary(cand_fixed), "heldout": bench_summary(cand_held)}
+        state["outcomes"] = bench_outcomes(base_fixed, cand_fixed)   # a candidate's runs are judged by the same code
         judge = si.gate_model if model.get("try") else si.gate_cycle   # 11fr SI5: a model also answers for its time
         verdict = judge(base_fixed, cand_fixed, base_held, cand_held)
         entry = ledger.record(proposals, verdict, settings, candidate, refused, label=f"night {_now()[:10]}")

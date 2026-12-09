@@ -205,6 +205,21 @@ def test_a_newer_model_on_this_pc_gets_the_night_to_itself_and_is_kept_when_it_w
     assert res["state"] == "rolled_back" and raw(night.root / ".env") == ENV, "undo puts his own line back byte for byte"
 
 
+def test_the_night_gives_the_training_supply_its_fixed_bench_runs_and_never_the_held_out_ones(night):
+    # 11fr SI5 part 3: until 2026-12-09 the night's held-out passes were marked verified (20 runs on the owner's PC).
+    def ran(label, outcomes):
+        return {"label": label, "results": [{"task": t, "class": "c", "passed": ok, "rep": 0, "steps": 3, "wall_s": 2.0,
+                                             "run_id": rid} for rid, (t, ok) in outcomes.items()]}
+    night.benches.update({"si-base": ran("si-base", {1: ("a", False), 2: ("b", True)}),
+                          "si-heldout": ran("si-heldout", {3: ("gen.x.001", True)}),
+                          "si-cand": ran("si-cand", {4: ("a", True), 5: ("b", True)}),
+                          "si-cand-heldout": ran("si-cand-heldout", {6: ("gen.x.001", True)})})
+    code, res = night.go()
+    assert res["state"] in ("kept", "reverted"), res
+    assert [(o["run_id"], o["passed"]) for o in res["outcomes"]] == [("1", False), ("2", True), ("4", True), ("5", True)]
+    assert "verified" not in res, "one list, one door (distill.record_outcomes)"
+
+
 def test_a_newer_model_that_is_slower_is_reverted_and_leaves_nothing(night):
     night.benches.update({"si-base": rep({"a": True}, wall=2.0), "si-heldout": rep({"h": True}, wall=2.0),
                           "si-cand": rep({"a": True}, wall=3.0), "si-cand-heldout": rep({"h": True}, wall=3.0)})

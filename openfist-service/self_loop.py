@@ -196,9 +196,12 @@ def training_line(db: Any) -> str:
     gates = st.get("specialists") or {}
     tg = gates.get("task_step") or {}
     ready = [n for n, g in gates.items() if g.get("ok")]
+    vg = gates.get("verdict") or {}
+    fails = (vg.get("classes") or {}).get("FAIL", 0)
     return (f"Training: capture {'on' if st.get('capture') else 'OFF'}; {st.get('transcripts', 0)} captured pair(s), "
             f"{st.get('verified_runs', 0)} verified run(s); " + (f"ready to train: {', '.join(ready)}." if ready else
-            f"task_step {tg.get('pairs', 0)} of {tg.get('need', distill.min_pairs())} verified pairs (nothing trains below that)."))
+            f"task_step {tg.get('pairs', 0)} of {tg.get('need', distill.min_pairs())} verified pairs, verdict {vg.get('pairs', 0)} "
+            f"labelled by code ({fails} FAIL) (nothing trains below that)."))
 
 
 def render_scoreboard(rows: List[Dict[str, Any]], nights: Optional[List[Dict[str, Any]]] = None) -> str:
@@ -494,9 +497,7 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
     base = result.get("baseline") or {}
     _store_bench(db, "nightly", base.get("fixed"), _iso(now))
     _store_bench(db, "heldout", base.get("heldout"), _iso(now))
-    for v in (result.get("verified") or [])[:200]:   # 11fr SI5: a bench run whose code checks passed is a verified run
-        if isinstance(v, dict) and v.get("run_id"):
-            distill.mark_verified(db, str(v["run_id"]), "bench", f"night bench: {str(v.get('task') or '')[:120]}")
+    distill.record_outcomes(db, (result.get("outcomes") or [])[:400], "bench", note="night bench")   # 11fr SI5: the supply
     ledger.record(db, source="self", action="self.cycle", target=str(row.get("mode") or "night"), ok=state != "failed",
                   summary=f"{state}: {summary}"[:300], detail={"cycle": result.get("cycle")})
     if mode == "night":

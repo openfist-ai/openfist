@@ -4,7 +4,7 @@ Run on the host PC (the database is the service's, D:\openfist\data\openfist.db 
 it is /data/openfist.db):
 
     python scripts/train/distill.py status
-    python scripts/train/distill.py import-bench scripts/bench/results/<stamp>.json     # passed runs count as verified
+    python scripts/train/distill.py import-bench scripts/bench/results/<stamp>.json     # outcomes; passes count as verified
     python scripts/train/distill.py export --specialist task_step --out training/        # refused below the gate
     python scripts/train/distill.py evaluate --specialist task_step --out training/ --model <student in Ollama>
     python scripts/train/distill.py train --specialist task_step --out training/         # gate, then the trainer if installed
@@ -60,12 +60,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     if a.command == "import-bench":
         data = json.loads(Path(a.results).read_text(encoding="utf-8"))
-        n = 0
-        for row in data.get("results", []) or []:
-            if row.get("passed") and row.get("run_id"):
-                distill.mark_verified(db, str(row["run_id"]), "bench", f"{Path(a.results).name}: {row.get('task')}")
-                n += 1
-        print(f"{n} passed bench run(s) marked verified")
+        if distill.heldout_report(data):
+            print("a held-out bench report is the judge's, never training material: nothing recorded")
+            return 3
+        got = distill.record_outcomes(db, distill.bench_outcomes(data), "bench", note=Path(a.results).name)
+        print(f"{got['passed']} passed bench run(s) marked verified; {got['failed']} failed run(s) recorded (verdict labels)")
         return 0
     if a.command == "export":
         res = distill.export(db, Path(a.out), a.specialist)
@@ -80,7 +79,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"no {held}: export first (it is refused below the gate)")
             return 3
         rows = [json.loads(line) for line in held.read_text(encoding="utf-8").splitlines() if line.strip()]
-        res = distill.agreement(rows, lambda msgs: _ollama_chat(a.model, msgs, a.ollama))
+        res = distill.agreement(rows, lambda msgs: _ollama_chat(a.model, msgs, a.ollama), a.specialist)
         print(json.dumps(res, indent=1))
         return 0 if res["promote"] else 1
     # train
