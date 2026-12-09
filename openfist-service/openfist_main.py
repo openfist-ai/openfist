@@ -88,6 +88,7 @@ import gpu_courtesy  # 11dv: the model is a guest on the owner's card -- unloade
 import gpu_fit  # 11dy: will a model fit on this card, alone and beside the owner's game
 import selfperf  # 11dz: every request timed by route and shape; the rules that find what costs the time, tracked over time
 import self_loop  # 11fr: the self-improvement scoreboard (SI0) and the tuning night (SI1)
+import prompt_versions  # 11fr SI3: the planner, step and verdict prompts are versioned entries on the tuning surface
 import image_requests  # 11eb: a correction right after a picture is a new picture; the one prompt the image door refuses
 import flightlog  # 11dt: logs watched as they grow (game-server heartbeat alarms) and "what happened between 10:15 and 10:30"
 import netdiag  # 11ds: "is my internet working" as a ladder of checks, the internet watch, the devices on the LAN
@@ -13605,7 +13606,7 @@ async def verify_agent_completion(
         "Judge ONLY from the evidence in the trace (tool results, window titles, file contents, page text). "
         "A tool returning ok=true is not proof the goal is done; look for evidence that the requested end state exists. "
         "Claims in the final response that are not supported by trace evidence count against it."
-    )
+    ) + prompt_versions.addendum("verdict")   # 11fr SI3: version 1 adds nothing; the night may try another
     verifier_user = (
         f"Goal:\n{goal}\n\n"
         f"Completion criteria:\n{completion_criteria}\n\n"
@@ -20009,6 +20010,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                 "is folder_create followed by N separate file_create steps, each with its own path and content. "
                 "Do NOT include markdown."
             )
+            planner_system_prompt += prompt_versions.addendum("planner")   # 11fr SI3: version 1 adds nothing; the night may try another
             grounding_prompt_blocks = build_grounding_prompt_blocks()
             # Long-term memory: match taught processes and inject user knowledge
             _matched_process = _mm_match_process(goal, min_confidence=0.45)
@@ -21051,6 +21053,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                     "Do NOT invent or guess tool names. If a tool is not in that list, it does not exist. "
                     "Use the exact spelling from the list."
                 )
+                system_prompt += prompt_versions.addendum("step")   # 11fr SI3: version 1 adds nothing; the night may try another
 
                 grounding_prompt_blocks = build_grounding_prompt_blocks()
 

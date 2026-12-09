@@ -66,7 +66,7 @@ def cmd_propose(args: argparse.Namespace) -> int:
     findings = triage.get("findings") or []
     ledger = si.Ledger.load(Path(args.ledger))
     settings = ledger.effective_settings()
-    proposals = si.propose(findings, settings, max_changes=args.max_changes)
+    proposals = si.propose(findings, settings, max_changes=args.max_changes, tried=ledger.recently_tried())   # 11fr SI3
 
     if not proposals:
         # Not a failure: it means nothing failed *every* repeat in a way the surface can address.
@@ -575,7 +575,7 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         import triage  # scripts/bench, a protected path
         findings = triage.triage(base_fixed).get("findings") or []
         settings = live_settings(_read(ROOT / ".env"), _read(ROOT / "docker-compose.yml"))
-        proposals = si.propose(findings, settings, max_changes=args.max_changes)
+        proposals = si.propose(findings, settings, max_changes=args.max_changes, tried=ledger.recently_tried())   # 11fr SI3: a reverted guess waits; the next idea gets its turn
         state["proposals"] = proposals
         b = state["baseline"]
         measured = (f"bench {b['fixed']['passed']}/{b['fixed']['total']}, held-out {b['heldout']['passed']}/{b['heldout']['total']}")

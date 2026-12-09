@@ -24,7 +24,10 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+import prompt_versions  # 11fr SI3: the prompt versions are knobs; their count is the knob's upper bound
 
 # --------------------------------------------------------------------------- the boundary
 # Paths the self-improvement loop must never write. These are the scorer and the safety rails: the
@@ -84,6 +87,8 @@ class Knob:
     fixes: Tuple[str, ...] = ()
     direction: str = "up"           # "up" | "down" | "on" | "off"
     step: float = 1.0
+    # 11fr SI3: a version number, not a quantity -- a version tried and reverted is skipped for the next one up
+    categorical: bool = False
 
     def coerce(self, value: Any) -> Any:
         if self.kind == "bool":
@@ -150,12 +155,43 @@ TUNING_SURFACE: Tuple[Knob, ...] = (
     Knob("OPENFIST_LEARNED_SKILLS_MIN_RELIABILITY", "float", 0.5, 0.3, 0.9, step=0.1, direction="up",
          rationale="how well a learned skill must have worked before it is replayed again",
          fixes=("skill_regression",)),
+    # 11fr SI3: the prompts, one versioned entry per role (prompt_versions.py; version 1 is today's prompt word for word).
+    # Before the fast-path switch, so "the agent answered without acting" tries the step prompt first.
+    Knob("OPENFIST_PROMPT_PLANNER_VERSION", "int", 1, 1, prompt_versions.count("planner"), step=1, direction="up", categorical=True,
+         rationale="the planner prompt's next version: the shortest plan to the named end state, one tool for the whole job",
+         fixes=("planner_loop",)),
+    Knob("OPENFIST_PROMPT_STEP_VERSION", "int", 1, 1, prompt_versions.count("step"), step=1, direction="up", categorical=True,
+         rationale="the step prompt's next version: act before answering, his text exactly, the tool's own argument names",
+         fixes=("no_action_taken", "wrong_content", "tool_arg_shape")),
+    Knob("OPENFIST_PROMPT_VERDICT_VERSION", "int", 1, 1, prompt_versions.count("verdict"), step=1, direction="up", categorical=True,
+         rationale="the verdict prompt's next version: PASS only on evidence that shows the end state itself",
+         fixes=("verifier_miscall",)),
     Knob("OPENFIST_AGENT_FAST_PATHS_ENABLED", "bool", True, direction="off",
          rationale="regex fast paths bypass the model; turning them off exercises the real loop",
          fixes=("no_action_taken",)),
 )
 KNOBS_BY_NAME: Dict[str, Knob] = {k.name: k for k in TUNING_SURFACE}
 MAX_CHANGES_PER_CYCLE = 2  # more than two at once and you cannot attribute the result
+TRIED_DAYS = 14            # 11fr SI3: a change reverted (or rolled back) this recently is not proposed again
+
+
+def tried_key(knob: Knob, value: Any) -> Tuple[str, str]:
+    return (knob.name, str(knob.coerce(value)))
+
+
+def next_value(knob: Knob, current: Any, tried: Optional[set] = None) -> Optional[Any]:
+    """The value to try next, or None. A value tried and reverted recently is never proposed again; a version knob
+    moves on to the next untried version instead (a quantity does not jump further on its own)."""
+    tried = tried or set()
+    after = knob.nudge(current)
+    while tried_key(knob, after) in tried:
+        if not knob.categorical:
+            return None
+        further = knob.nudge(after)
+        if further == after:
+            return None
+        after = further
+    return None if after == current else after
 
 
 def current_settings(env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
@@ -169,7 +205,7 @@ def current_settings(env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
 
 # --------------------------------------------------------------------------- proposing
 def propose(findings: Sequence[Dict[str, Any]], settings: Optional[Dict[str, Any]] = None,
-            max_changes: int = MAX_CHANGES_PER_CYCLE) -> List[Dict[str, Any]]:
+            max_changes: int = MAX_CHANGES_PER_CYCLE, tried: Optional[set] = None) -> List[Dict[str, Any]]:
     """Turn triage findings into at most `max_changes` concrete, bounded knob changes.
 
     Findings arrive worst-first from triage.py. Only *always*-failing tasks drive a change: a flaky
@@ -189,9 +225,9 @@ def propose(findings: Sequence[Dict[str, Any]], settings: Optional[Dict[str, Any
             if category not in knob.fixes or knob.name in touched:
                 continue
             before = settings.get(knob.name, knob.default)
-            after = knob.nudge(before)
-            if after == before:
-                continue                      # already at the end of its range; nothing to try
+            after = next_value(knob, before, tried)
+            if after is None:
+                continue                      # at the end of its range, or every next value was tried and reverted
             proposals.append({
                 "knob": knob.name,
                 "from": before,
@@ -325,9 +361,34 @@ class Ledger:
             "verdict": verdict,
             "settings_before": dict(settings_before),
             "settings_after": dict(settings_after) if verdict.get("keep") else dict(settings_before),
+            "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         self.entries.append(entry)
         return entry
+
+    def recently_tried(self, days: int = TRIED_DAYS, now: Optional[datetime] = None) -> set:
+        """11fr SI3: every (knob, value) a cycle tried in the last `days` that did not stay: reverted, undone or rolled
+        back. The proposer skips them, so a reverted guess is not retried every night and the next idea gets its turn."""
+        cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+        out: set = set()
+        for entry in self.entries:
+            if entry.get("kind") == "undo" or (entry.get("verdict", {}).get("keep") and not entry.get("undone")):
+                continue
+            stamp = str(entry.get("at") or "")
+            found = re.search(r"\d{4}-\d{2}-\d{2}", stamp or str(entry.get("label") or ""))
+            if not found:
+                continue
+            try:
+                when = datetime.strptime(found.group(0), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if when < cutoff.replace(hour=0, minute=0, second=0, microsecond=0):
+                continue
+            for proposal in entry.get("proposals") or []:
+                knob = KNOBS_BY_NAME.get(str(proposal.get("knob") or ""))
+                if knob is not None and "to" in proposal:
+                    out.add(tried_key(knob, proposal["to"]))
+        return out
 
     def last_kept(self) -> Optional[Dict[str, Any]]:
         """The newest kept change that has not been undone, or None."""

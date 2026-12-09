@@ -41,6 +41,7 @@ import reliability
 import self_improve
 import skill_gate
 import skill_packs
+import prompt_versions
 
 ACTION = "improve.nightly"
 WORKFLOW = "self.improve"
@@ -574,7 +575,8 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
         return _out(bool(out.get("ok")), {"started": bool(out.get("ok"))}, str(out.get("summary") or "") + (tail if out.get("ok") else ""))
     text = render_scoreboard(scoreboard(db), history(db, limit=5))
     training = training_line(db)
-    return _out(True, {"weeks": 4}, text + ("\n\n" + training if training else ""))
+    prompts = "Prompts in force: " + ", ".join(f"{role} v{v}" for role, v in prompt_versions.in_force().items()) + " (11fr SI3: 1 is the prompt as shipped)."
+    return _out(True, {"weeks": 4}, text + ("\n\n" + training if training else "") + "\n\n" + prompts)
 
 
 def skill_switch(db: Any, said: str, on: bool) -> tuple:

@@ -485,6 +485,38 @@ class FastPathFileAndMathTests(AgentLoopHarness):
         self.assertNotIn("planner", self.llm.phases())
 
 
+class PromptVersionTests(AgentLoopHarness):
+    """11fr SI3: the planner, step and verdict prompts are versioned entries on the tuning surface. Version 1 is today's
+    prompt word for word; the version in force is read at each call, so a trial restart with .env.selfimprove takes effect."""
+
+    def _with(self, **versions):
+        for role, value in versions.items():
+            name = MOD.prompt_versions.ENV[role]
+            old = os.environ.get(name)
+            os.environ[name] = str(value)
+            self.addCleanup(lambda n=name, o=old: os.environ.pop(n, None) if o is None else os.environ.__setitem__(n, o))
+
+    def test_version_one_is_todays_prompt_and_another_version_reaches_its_role_only(self):
+        self.run_goal("open notepad and type exactly: version one")
+        first = {c["phase"]: c["system"] for c in self.llm.calls if c["phase"] in ("planner", "step")}
+        self.assertTrue(first.get("step"), self.llm.phases())
+        for role in ("planner", "step", "verdict"):
+            for text in MOD.prompt_versions.VERSIONS[role][1:]:
+                self.assertFalse(any(text in c["system"] for c in self.llm.calls), role)
+        self.world = FakeWorld()
+        self.llm = ScriptedLLM(self.policy, self.world)
+        MOD.SHARED_HTTP_CLIENT = httpx.AsyncClient(transport=mock_transport(self.world, self.llm))
+        MOD._skills.clear_all()
+        MOD._SEMANTIC_PLAN_CACHE.clear()
+        self._with(step=2)
+        self.run_goal("open notepad and type exactly: version two")
+        step_v2 = MOD.prompt_versions.VERSIONS["step"][1]
+        steps = [c for c in self.llm.calls if c["phase"] == "step"]
+        self.assertTrue(steps and all(step_v2 in c["system"] for c in steps))
+        self.assertFalse(any(step_v2 in c["system"] for c in self.llm.calls if c["phase"] != "step"))
+        self.assertIn("version two", self.world.app("notepad").text)
+
+
 class LearnedSkillTests(AgentLoopHarness):
     """Phase 5: the second time the agent sees a goal shape it has already solved and verified, it replays
     the compiled skill with zero model calls, checks the postconditions with real tools, and falls back to

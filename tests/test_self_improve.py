@@ -49,8 +49,10 @@ def test_every_knob_is_a_real_setting_the_service_reads():
     """A knob nothing reads is a tuning loop that reports progress and changes nothing."""
     source = (ROOT / "openfist-service" / "openfist_main.py").read_text(encoding="utf-8", errors="replace")
     skills = (ROOT / "openfist-service" / "learned_skills.py").read_text(encoding="utf-8", errors="replace")
+    prompts = (ROOT / "openfist-service" / "prompt_versions.py").read_text(encoding="utf-8", errors="replace")   # 11fr SI3: the prompt versions' reader
     for knob in si.TUNING_SURFACE:
-        assert knob.name in source or knob.name in skills, knob.name
+        assert knob.name in source or knob.name in skills or knob.name in prompts, knob.name
+    assert "prompt_versions.addendum(" in source, "the prompt knobs reach the prompts the service sends"
 
 
 def test_every_knob_declares_bounds_a_rationale_and_what_it_fixes():
@@ -114,8 +116,12 @@ def test_at_most_two_knobs_move_per_cycle_so_the_result_is_attributable():
 
 
 def test_categories_with_no_knob_produce_no_change_rather_than_a_random_one():
-    assert si.propose([_finding("t1", "wrong_content"), _finding("t2", "unknown")],
-                      {"OPENFIST_AGENT_STEP_CASCADE_MIN_CONFIDENCE": 0.95}) == []
+    # 11fr SI3: wrong_content is answered by the step prompt's next version too; with both at their end, nothing moves
+    at_end = {"OPENFIST_AGENT_STEP_CASCADE_MIN_CONFIDENCE": 0.95,
+              "OPENFIST_PROMPT_STEP_VERSION": si.KNOBS_BY_NAME["OPENFIST_PROMPT_STEP_VERSION"].high}
+    assert si.propose([_finding("t1", "wrong_content"), _finding("t2", "unknown")], at_end) == []
+    assert [p["knob"] for p in si.propose([_finding("t1", "wrong_content")], {"OPENFIST_AGENT_STEP_CASCADE_MIN_CONFIDENCE": 0.95})] == \
+        ["OPENFIST_PROMPT_STEP_VERSION"]
 
 
 # --------------------------------------------------------------------------- the gate

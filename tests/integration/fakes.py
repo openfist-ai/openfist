@@ -441,7 +441,8 @@ class ScriptedLLM:
             text = f"The title is {titles[-1].strip()}." if titles else "The text does not say."
         else:
             text = self.policy(phase, messages, self.world)
-        self.calls.append({"phase": phase, "model": body.get("model"), "format": body.get("format"), "options": body.get("options"), "text": text, "think": body.get("think")})
+        self.calls.append({"phase": phase, "model": body.get("model"), "format": body.get("format"), "options": body.get("options"), "text": text, "think": body.get("think"),
+                           "system": " ".join(str(m.get("content", "")) for m in messages if m.get("role") == "system")})   # 11fr SI3: which prompt version each call saw
         return {"model": body.get("model"), "message": {"role": "assistant", "content": text}, "done": True,
                 "prompt_eval_count": sum(len(str(m.get("content", ""))) for m in messages) // 4, "eval_count": max(1, len(text) // 4),
                 "prompt_eval_duration": 50_000_000, "eval_duration": 100_000_000, "load_duration": 0}
