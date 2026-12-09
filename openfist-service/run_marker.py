@@ -30,6 +30,8 @@ KINDS = ("bench", "schedule", "task")
 SPEND_TOOLS = frozenset({"cloud_complete", "claude_code_run"})   # the two tools that send his work out on his key
 TASK_WORDS = "his words for the task"                            # claude_offer's lane reason for a task he made with Claude words
 _KIND: ContextVar[str] = ContextVar("openfist_unattended", default="")
+# 11fr SI4: set only by self_change.start, around its one claude_code_run; a planner never holds it
+_SELF_CHANGE: ContextVar[bool] = ContextVar("openfist_self_change", default=False)
 _TASK_RUN_RE = re.compile(r"^task-\d+$")
 
 
@@ -65,6 +67,20 @@ def marked(value: str) -> Iterator[str]:
         _KIND.reset(token)
 
 
+@contextmanager
+def self_change_scope() -> Iterator[bool]:
+    """11fr SI4: the self change's one Claude Code run starts inside this (self_change.start). Nothing else opens it."""
+    token = _SELF_CHANGE.set(True)
+    try:
+        yield True
+    finally:
+        _SELF_CHANGE.reset(token)
+
+
+def in_self_change(ctx: Optional[Dict[str, Any]] = None) -> bool:
+    return bool((ctx or {}).get("self_change")) or _SELF_CHANGE.get()
+
+
 def his_words_for_task(ctx: Optional[Dict[str, Any]]) -> bool:
     return str((ctx or {}).get("cloud_why") or "") == TASK_WORDS
 
@@ -77,7 +93,7 @@ def refusal(ctx: Optional[Dict[str, Any]], tool: str) -> str:
     k = kind(ctx)
     if not k:
         return ""
-    if name == "claude_code_run" and (ctx or {}).get("self_change"):
+    if name == "claude_code_run" and in_self_change(ctx):
         return ""                                 # SI4: the one sanctioned unattended Claude Code use
     if k == "task" and his_words_for_task(ctx):
         return ""                                 # his own words for this task named Claude (11fs)

@@ -540,7 +540,7 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         print(f"[{_now()}] {msg}", flush=True)
 
     state: Dict[str, Any] = {"state": "running", "phase": "start", "started": _now(), "dry_run": bool(args.dry_run),
-                             "baseline": {}, "candidate": {}, "proposals": [], "verdict": {}, "cycle": None, "summary": ""}
+                             "baseline": {}, "candidate": {}, "proposals": [], "unanswered": [], "verdict": {}, "cycle": None, "summary": ""}
     if not _acquire_lock():
         state.update(state="failed", summary="another self-improvement cycle is still running (evaluation/self-improve/cycle.lock)")
         return _finish(state)
@@ -577,6 +577,7 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         settings = live_settings(_read(ROOT / ".env"), _read(ROOT / "docker-compose.yml"))
         proposals = si.propose(findings, settings, max_changes=args.max_changes, tried=ledger.recently_tried())   # 11fr SI3: a reverted guess waits; the next idea gets its turn
         state["proposals"] = proposals
+        state["unanswered"] = si.unanswered(findings, proposals)   # 11fr SI4: what no setting answers may become a change request
         b = state["baseline"]
         measured = (f"bench {b['fixed']['passed']}/{b['fixed']['total']}, held-out {b['heldout']['passed']}/{b['heldout']['total']}")
         if not proposals:

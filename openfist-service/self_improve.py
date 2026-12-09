@@ -47,6 +47,16 @@ PROTECTED_PATHS: Tuple[str, ...] = (
     # tunes values on the surface; it never edits the code that runs it, gates it or reports on it.
     "scripts/selfimprove/",
     "openfist-service/self_loop.py",
+    # 11fr SI4: the guards a self change must never move -- who may spend his key (run marker, the offer, the Claude Code
+    # lane, the permission door, the credential gate), the night's busy guard, the skill judge, and SI4's own gate.
+    "openfist-service/run_marker.py",
+    "openfist-service/busy_guard.py",
+    "openfist-service/claude_offer.py",
+    "openfist-service/claude_code_lane.py",
+    "openfist-service/permissions.py",
+    "openfist-service/credential_gate.py",
+    "openfist-service/skill_gate.py",
+    "openfist-service/self_change.py",
 )
 
 # The hands-off bench (11ce): no task that opens or closes a program or writes the owner's clipboard. One definition,
@@ -239,6 +249,30 @@ def propose(findings: Sequence[Dict[str, Any]], settings: Optional[Dict[str, Any
             touched.add(knob.name)
             break
     return proposals
+
+
+# 11fr SI4: a failure in these categories never becomes a change request -- another lane's run says nothing about the
+# local code (D3R), and "unknown" is a trace nobody has read yet.
+NO_CHANGE_REQUEST: Tuple[str, ...] = ("other_lane", "unknown")
+
+
+def unanswered(findings: Sequence[Dict[str, Any]], proposals: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """11fr SI4: the fixed set's always-failing findings that no setting answered tonight (no knob for the category, or
+    every value already tried). These, and only these, may become change requests for the `self` kind. Never a flaky
+    task, another lane's run, an unread trace, or a server error that left no evidence."""
+    answered = {str(p.get("task") or "") for p in proposals or []}
+    out: List[Dict[str, Any]] = []
+    for f in findings or []:
+        category = str(f.get("category") or "")
+        task = str(f.get("task") or "")
+        if f.get("determinism") != "always" or not task or task in answered or category in NO_CHANGE_REQUEST:
+            continue
+        evidence = [str(e)[:400] for e in (f.get("evidence") or []) if str(e or "").strip()][:3]
+        if category == "server_error" and not evidence:
+            continue
+        out.append({"task": task, "class": str(f.get("class") or task.split(".", 1)[0]), "category": category,
+                    "evidence": evidence, "run_ids": [str(r) for r in (f.get("run_ids") or [])][:3]})
+    return out
 
 
 def apply_proposals(settings: Dict[str, Any], proposals: Iterable[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[str]]:

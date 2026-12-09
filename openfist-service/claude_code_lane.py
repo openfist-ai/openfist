@@ -210,41 +210,53 @@ async def answer(ports: Any, db_path: Any, *, run_id: Any, goal: str, ctx: Dict[
         return ""                                                     # the day's budget is spent: lane() keeps it local
     test_command = projects.commands(project).get("test", "")
     prompt = prompt_for(goal, project, test_command)
-    try:
-        res = await _call(ports, "claude_code_run", {"repo": str(project.get("folder")), "prompt": prompt, "test_command": test_command,
-                                                      "model": cloud_lane.owner_model(db_path, PROVIDER), "budget_usd": budget,
-                                                      "label": str(goal or "")[:90],
-                                                      "quiet_only": not claude_offer.attended(ctx)}, timeout=90)   # 11fz NG2
-    except Exception as exc:  # noqa: BLE001
-        res = {"ok": False, "detail": str(exc)}
-    if not res.get("ok") or not res.get("id"):
-        why = str(res.get("detail") or res.get("error") or "no answer")[:300]
-        ledger.record(db_path, source="cloud", action="cloud.claude_code", target=str(project.get("name")), ok=False,
-                      run_id=str(run_id), summary=f"Claude Code did not start: {why}")
+    res = await launch(ports, db_path, run_id=run_id, project=project, prompt=prompt, test_command=test_command, budget=budget,
+                       label=str(goal or "")[:90], request=str(goal or ""), quiet_only=not claude_offer.attended(ctx),   # 11fz NG2
+                       why=str((ctx or {}).get("cloud_why") or "owner asked for Claude"))
+    if not res.get("ok"):
+        why = str(res.get("detail") or "no answer")[:300]
         if "repo is busy" in why:   # 11fz NG2: someone is working in it; the request waits for the next night
             ledger.tray_open(db_path, "permission", f"Claude Code waits: {project.get('name')} is busy",
                              detail=why, say="", run_id=str(run_id), source="claude_code")
         return f"I couldn't start Claude Code for {project.get('name')}: {why}"
-    con = _conn(db_path)
-    try:
-        con.execute("INSERT OR REPLACE INTO claude_code_runs(id, job, run_id, project, repo, branch, worktree, request, budget_usd, started, status) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (res["id"], str(res.get("job") or ""), str(run_id), str(project.get("name")),
-                                                       str(project.get("folder")), str(res.get("branch") or ""), str(res.get("worktree") or ""),
-                                                       str(goal or "")[:2000], budget, time.time(), "running"))
-        con.commit()
-    finally:
-        con.close()
-    why = str((ctx or {}).get("cloud_why") or "owner asked for Claude")
-    cloud_lane._egress(ports, PROVIDER, "claude_code_run", True, len(prompt), 0,   # pylint: disable=protected-access
-                       f"{why}: Claude Code on {project.get('name')}, up to ${budget:.2f}"[:160])
-    ledger.record(db_path, source="cloud", action="cloud.claude_code", target=str(project.get("name")), ok=True, run_id=str(run_id),
-                  summary=f"started {res['id']} on branch {res.get('branch')} (up to ${budget:.2f}): {str(goal or '')[:200]}")
-    watch_later(ports, db_path, str(res["id"]))
     tests = f"its tests (`{test_command}`)" if test_command else "the run (no test command is set, so nothing checks it)"
     return (f"Claude Code is working on this in a fresh worktree of {project.get('name')} (branch {res.get('branch')}), "
             f"up to ${budget:.2f}. When it ends, {tests} decide whether it is green. Either way the work stays on that branch: "
             "OpenFist never merges or pushes it, and a red result is reported, not merged. The outcome goes to your "
             "needs-you list and the brief; \"claude code status\" shows it any time.")
+
+
+async def launch(ports: Any, db_path: Any, *, run_id: Any, project: Dict[str, Any], prompt: str, test_command: str, budget: float,
+                 label: str, request: str, quiet_only: bool, why: str) -> Dict[str, Any]:
+    """The one place a Claude Code run starts (the D3 lane's answer and SI4's self change): the host's claude_code_run
+    (which still passes the service's chokepoint), its claude_code_runs row, the egress line, the ledger line and the
+    watcher that records the outcome. {"ok": True, "id", "branch", "worktree", ...} or {"ok": False, "detail"}."""
+    try:
+        res = await _call(ports, "claude_code_run", {"repo": str(project.get("folder")), "prompt": prompt, "test_command": test_command,
+                                                      "model": cloud_lane.owner_model(db_path, PROVIDER), "budget_usd": budget,
+                                                      "label": str(label or "")[:90], "quiet_only": bool(quiet_only)}, timeout=90)
+    except Exception as exc:  # noqa: BLE001
+        res = {"ok": False, "detail": str(exc)}
+    if not res.get("ok") or not res.get("id"):
+        why_not = str(res.get("detail") or res.get("error") or "no answer")[:300]
+        ledger.record(db_path, source="cloud", action="cloud.claude_code", target=str(project.get("name")), ok=False,
+                      run_id=str(run_id), summary=f"Claude Code did not start: {why_not}")
+        return {"ok": False, "detail": why_not}
+    con = _conn(db_path)
+    try:
+        con.execute("INSERT OR REPLACE INTO claude_code_runs(id, job, run_id, project, repo, branch, worktree, request, budget_usd, started, status) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (res["id"], str(res.get("job") or ""), str(run_id), str(project.get("name")),
+                                                       str(project.get("folder")), str(res.get("branch") or ""), str(res.get("worktree") or ""),
+                                                       str(request or "")[:2000], budget, time.time(), "running"))
+        con.commit()
+    finally:
+        con.close()
+    cloud_lane._egress(ports, PROVIDER, "claude_code_run", True, len(prompt), 0,   # pylint: disable=protected-access
+                       f"{why}: Claude Code on {project.get('name')}, up to ${budget:.2f}"[:160])
+    ledger.record(db_path, source="cloud", action="cloud.claude_code", target=str(project.get("name")), ok=True, run_id=str(run_id),
+                  summary=f"started {res['id']} on branch {res.get('branch')} (up to ${budget:.2f}): {str(request or '')[:200]}")
+    watch_later(ports, db_path, str(res["id"]))
+    return dict(res, ok=True)
 
 
 def watch_later(ports: Any, db_path: Any, cc_id: str, poll: float = POLL_SECONDS) -> None:

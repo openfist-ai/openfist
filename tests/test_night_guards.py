@@ -166,7 +166,10 @@ def test_an_unattended_run_in_a_busy_repo_is_refused_and_takes_the_repo_hold(tmp
 
 def test_the_lane_marks_unattended_runs_quiet_only():
     lane = io.open(REPO / "openfist-service" / "claude_code_lane.py", encoding="utf-8").read()
-    assert '"quiet_only": not claude_offer.attended(ctx)' in lane
+    answer = lane.split("async def answer", 1)[1].split("\nasync def ", 1)[0].split("\ndef ", 1)[0]
+    assert "quiet_only=not claude_offer.attended(ctx)" in answer   # the D3 lane: unattended = quiet only
+    launch = lane.split("async def launch", 1)[1].split("\ndef ", 1)[0]
+    assert '"quiet_only": bool(quiet_only)' in launch               # the one start passes it to the host (SI4 sets it True)
 
 
 # --------------------------------------------------------------------------- NG3: accounts stay apart

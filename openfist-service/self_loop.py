@@ -38,6 +38,7 @@ import ledger
 import model_residency
 import night_presence
 import reliability
+import self_change
 import self_improve
 import skill_gate
 import skill_packs
@@ -444,6 +445,11 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
             result["skills"] = await skill_gate.gate(db, dry_run=mode == "dry", now=now)
         except Exception as exc:  # noqa: BLE001 -- the gate never costs the night its result
             result["skills"] = {"on": [], "off": [], "error": str(exc)[:200]}
+    if state in GATE_STATES and mode in ("night", "asked"):   # 11fr SI4: failures no setting answers become change requests
+        try:
+            result["self_change"] = await self_change.after_night(db, ports, result.get("unanswered") or [], build=mode == "night", now=now)
+        except Exception as exc:  # noqa: BLE001 -- never costs the night its result
+            result["self_change"] = {"error": str(exc)[:200]}
     _set(db, row["id"], status=state, finished_at=_iso(now), kept=1 if state == "kept" else 0, summary=summary,
          result_json=json.dumps(result)[:20000])
     base = result.get("baseline") or {}
@@ -511,6 +517,8 @@ _REPORT_RE = re.compile(r"\bhow are you improving\b|\bare you (?:getting better|
 _UNDO_RE = re.compile(r"\b(?:undo|roll ?back|revert|take back) (?:the |your )?(?:last|latest|newest) self[- ](?:change|improvement|tuning change)\b", re.I)
 _RUN_RE = re.compile(r"\b(?:run|start|do|kick off) (?:a |the |your )?self[- ]?improvement (?:cycle|night|loop|run)\b|\b(?:improve|tune) yourself now\b", re.I)
 _SKILL_RE = skill_packs.SKILL_SWITCH_RE   # 11fr SI2: one pattern; the skill lanes step aside for it
+_CHANGE_RE = re.compile(r"\b(?:run|start|do|try) (?:a |the |your )?self[- ]?change\b|\bself[- ]?change (?:dry[- ]?run|status|requests?)\b",
+                        re.I)   # 11fr SI4
 _OFF_RE = re.compile(r"\b(?:turn off|stop|disable|pause) (?:the )?(?:nightly )?self[- ]?improvement\b|\bstop improving yourself\b", re.I)
 
 
@@ -523,6 +531,9 @@ def parse_request(goal: str) -> Optional[Dict[str, Any]]:
         return {"action": "skill", "name": m.group("name").strip(), "on": m.group("verb").lower() in ("turn on", "switch on", "enable")}
     if _UNDO_RE.search(text):
         return {"action": "undo"}
+    if _CHANGE_RE.search(text):   # 11fr SI4: the self change's dry run (a real one starts only at night, from the night)
+        dry = bool(re.search(r"\bdry[- ]?run\b|\bchange nothing\b|\bwithout changing\b", text, re.I))
+        return {"action": "change", "dry": dry or not re.search(r"\b(?:run|start|do|try)\b", text, re.I)}
     if _OFF_RE.search(text) and not re.search(r"\b(every|each|nightly at|at \d)\b", text, re.I):
         return {"action": "off"}
     if _RUN_RE.search(text):
@@ -555,6 +566,10 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
         return _out(False, {"unavailable": "run_script"}, "I can't do that on this host: the 'run_script' tool isn't enabled for the service.")
     if what == "skill":
         return _out(*skill_switch(db, str(args.get("name") or ""), bool(args.get("on"))))
+    if what == "change":   # 11fr SI4: by his word too, every guard applies (a real build only at night)
+        out = await self_change.start(db, ports, _now(), dry_run=bool(args.get("dry", True)))
+        text = self_change.render_dry_run(out) if args.get("dry", True) else f"Self change: {out.get('summary')}."
+        return _out(out.get("state") != "failed", {"state": out.get("state")}, text + "\n\n" + self_change.report_line(db))
     if what == "off":
         import scheduler   # lazy: scheduler imports this module
         removed = scheduler.remove_schedule(db, ACTION)
@@ -576,7 +591,8 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
     text = render_scoreboard(scoreboard(db), history(db, limit=5))
     training = training_line(db)
     prompts = "Prompts in force: " + ", ".join(f"{role} v{v}" for role, v in prompt_versions.in_force().items()) + " (11fr SI3: 1 is the prompt as shipped)."
-    return _out(True, {"weeks": 4}, text + ("\n\n" + training if training else "") + "\n\n" + prompts)
+    changes = self_change.report_line(db)   # 11fr SI4
+    return _out(True, {"weeks": 4}, text + ("\n\n" + training if training else "") + "\n\n" + prompts + ("\n" + changes if changes else ""))
 
 
 def skill_switch(db: Any, said: str, on: bool) -> tuple:
