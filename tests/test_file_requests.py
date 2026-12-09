@@ -219,3 +219,14 @@ def test_a_read_reports_a_read_never_created():
         "context": {"file_content": {"path": path, "content": "The reference code is 1058."}},
     })
     assert text.startswith("Read `") and "1058" in text and "Created" not in text
+
+
+def test_the_intake_reads_his_permission_words_before_any_phrase_is_taken_off():
+    # 11fx (run 645): one ordering at the one chokepoint -- every goal rewrite at intake sits under the permission check
+    src = (REPO / "openfist-service" / "openfist_main.py").read_text(encoding="utf-8")
+    for call in ("cloud_lane.split_request(goal)", "fleet.split_request(goal,", "corrections.fold(goal,"):
+        assert src.count(call) == 1, call
+    guard = src.index("if permissions.parse_request(goal) is None:")
+    for call in ("cloud_lane.split_request(goal)", "fleet.split_request(goal,", "corrections.fold(goal,"):
+        at = src.index(call)
+        assert guard < at < guard + 900, call

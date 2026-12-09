@@ -42,6 +42,7 @@ sys.path.insert(0, str(ROOT / "openfist-service"))
 sys.path.insert(0, str(ROOT / "scripts" / "bench"))
 sys.path.insert(0, str(ROOT / "host-control-agent"))
 
+import busy_guard  # noqa: E402  -- 11fz NG1: other sessions' jobs come first
 import self_improve as si  # noqa: E402
 from quiet_spawn import quiet_popen, quiet_run  # noqa: E402  -- 11r: nothing OpenFist runs flashes a window
 
@@ -326,6 +327,52 @@ def _dotenv_value(key: str) -> str:
     return {**own, **block}.get(key, "")
 
 
+def _host_call(tool: str, args: Dict[str, Any]) -> Any:
+    """One call to the host agent on this machine; None when it cannot be asked."""
+    url = os.getenv("OPENFIST_HOST_CONTROL_URL", "http://127.0.0.1:8091").rstrip("/").replace("host.docker.internal", "127.0.0.1")
+    try:
+        req = urllib.request.Request(url + "/control", data=json.dumps({"tool": tool, "args": args}).encode(),
+                                     headers={"Content-Type": "application/json",
+                                              "X-Openfist-Api-Key": _dotenv_value("OPENFIST_HOST_CONTROL_API_KEY")})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            node: Any = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return None
+    for _ in range(3):
+        if isinstance(node, dict) and isinstance(node.get("result"), dict) and "jobs" not in node:
+            node = node["result"]
+    return node
+
+
+QUIET_GIVE_UP_S = 30 * 60      # before a trial: wait this long for other work, then yield with nothing changed
+QUIET_POLL_S = 60
+
+
+def wait_for_quiet(log: Callable[[str], None], give_up_s: Optional[float] = None,
+                   listing: Callable[[], Any] = lambda: _host_call("job_list", {"running_only": True, "limit": 200}),
+                   sleep: Callable[[float], None] = time.sleep) -> None:
+    """11fz NG1: never restart the service while a host job that is not the night's own runs (his other sessions' ship
+    and capture jobs, the `$t = 0` chains waiting on them). Before a trial: give up after `give_up_s` (Yielded, nothing
+    changed). Before putting the committed settings back: wait as long as it takes for known work; when the host
+    cannot be asked at all, the committed settings go back anyway (unknown blocks a trial, never a restore)."""
+    waited, said = 0.0, ""
+    while True:
+        node = listing()
+        if node is None and give_up_s is None:
+            log("could not list the host's jobs; putting the committed settings back anyway")
+            return
+        why = "the host could not list its jobs" if node is None else busy_guard.why_busy(node)
+        if not why:
+            return
+        if give_up_s is not None and waited >= give_up_s:
+            raise Yielded(f"{why}; the trial was not started")
+        if why != said or int(waited) % 600 == 0:
+            log(f"waiting before a restart: {why}")
+            said = why
+        sleep(QUIET_POLL_S)
+        waited += QUIET_POLL_S
+
+
 def owner_presence() -> Dict[str, Any]:
     """The host agent's owner_presence (W2.3), asked on this machine. {} when it cannot be asked: unknown is not "back"."""
     url = os.getenv("OPENFIST_HOST_CONTROL_URL", "http://127.0.0.1:8091").rstrip("/")
@@ -431,6 +478,7 @@ def restart_command(candidate: bool) -> List[str]:
 
 
 def restart(candidate: bool, log: Callable[[str], None]) -> None:
+    wait_for_quiet(log, give_up_s=QUIET_GIVE_UP_S if candidate else None)   # 11fz NG1
     res = quiet_run(restart_command(candidate), cwd=str(ROOT), capture_output=True, text=True, timeout=600)
     if res.returncode != 0:
         raise RuntimeError(f"docker compose up failed ({res.returncode}): {(res.stderr or res.stdout or '').strip()[-300:]}")
@@ -538,6 +586,7 @@ def cmd_cycle(args: argparse.Namespace) -> int:
             state.update(state="measured", summary=f"{measured}; dry run: would try " + ", ".join(f"{p['knob']} {p['from']}->{p['to']}" for p in proposals))
             return _finish(state)
         candidate, refused = si.apply_proposals(settings, proposals)
+        wait_for_quiet(log, give_up_s=QUIET_GIVE_UP_S)   # 11fz NG1: yields here, before anything changes, if other work runs
         DEFAULT_ENV.write_text(si.render_env({p["knob"]: candidate[p["knob"]] for p in proposals if p["knob"] in candidate}), encoding="utf-8")
         trial = True
         state["phase"] = "candidate"

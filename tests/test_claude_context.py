@@ -268,6 +268,8 @@ def test_connect_writes_hooks_and_mcp_with_a_scoped_key_in_no_file_and_disconnec
 def test_a_repo_with_its_own_mcp_json_gets_the_entry_in_his_local_scope(env):
     repo, home = env["repo"], env["home"]
     (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"theirs": {"command": "x"}}}), encoding="utf-8")
+    his = {"oauthAccount": {"emailAddress": "owner@example.invalid"}, "projects": {"D:/other": {"allowedTools": ["Read"]}}}
+    (home / ".claude.json").write_text(json.dumps(his), encoding="utf-8")   # 11fz NG3: his sign-in and other projects
     C.connect(str(repo))
     assert json.loads((repo / ".mcp.json").read_text(encoding="utf-8")) == {"mcpServers": {"theirs": {"command": "x"}}}
     cfg = json.loads((home / ".claude.json").read_text(encoding="utf-8"))
@@ -276,6 +278,7 @@ def test_a_repo_with_its_own_mcp_json_gets_the_entry_in_his_local_scope(env):
     C.disconnect(str(repo))
     cfg = json.loads((home / ".claude.json").read_text(encoding="utf-8"))
     assert "openfist" not in cfg["projects"][key]["mcpServers"]
+    assert cfg["oauthAccount"] == his["oauthAccount"] and cfg["projects"]["D:/other"] == his["projects"]["D:/other"]
     assert json.loads((repo / ".mcp.json").read_text(encoding="utf-8")) == {"mcpServers": {"theirs": {"command": "x"}}}
 
 

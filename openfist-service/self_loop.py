@@ -32,6 +32,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+import busy_guard
 import distill
 import ledger
 import model_residency
@@ -343,6 +344,13 @@ async def _not_ready(db: Any, ports: Any, mode: str, now: datetime) -> str:
         return f"the card is lent to {lent}"
     if reliability.running_run(db):
         return "a bench is running"
+    try:   # 11fz NG1: his other sessions' jobs (and the `$t = 0` chains waiting on them) come first
+        listing = _inner(await ports.execute_tool(tool="job_list", args={"running_only": True, "limit": 200}, timeout_seconds=20))
+    except Exception:  # noqa: BLE001
+        return "the host could not list its jobs"
+    busy = busy_guard.why_busy(listing)
+    if busy:
+        return busy
     if mode != "night":
         return ""
     if now.timestamp() - float(_STATE["asked"]) < ASK_EVERY_S:
@@ -362,8 +370,9 @@ async def launch(db: Any, ports: Any, row: Dict[str, Any], *, rollback_reason: s
     mode = str(row.get("mode") or "night")
     cmd = loop_command(mode, rollback_reason, dry_run)
     try:
-        res = await ports.execute_tool(tool="run_script", args={"script": cmd, "language": "auto", "detached": True, "timeout": 300},
-                                       timeout_seconds=60)
+        res = await ports.execute_tool(tool="job_start", args={"script": cmd, "language": "auto", "label": busy_guard.NIGHT_LABEL,
+                                                               "holds": [busy_guard.NIGHT_HOLD], "on_busy": "refuse"},
+                                       timeout_seconds=60)   # 11fz NG1: its own named hold, so other sessions see the night
     except Exception as exc:  # noqa: BLE001
         res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
     r = _inner(res)

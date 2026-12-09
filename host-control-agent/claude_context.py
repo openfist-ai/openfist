@@ -105,6 +105,7 @@ def _db() -> sqlite3.Connection:
                  "ident TEXT, body TEXT)")
     conn.execute("CREATE TABLE IF NOT EXISTS indexed (root TEXT, file TEXT, stamp TEXT, PRIMARY KEY(root, file))")
     conn.execute("CREATE TABLE IF NOT EXISTS sent (session TEXT, item TEXT, at REAL, PRIMARY KEY(session, item))")
+    conn.execute("CREATE TABLE IF NOT EXISTS sessions (session TEXT PRIMARY KEY, root TEXT, started REAL, last REAL, ended REAL)")
     return conn
 
 
@@ -498,6 +499,7 @@ def handle(a: Any) -> Dict[str, Any]:
                 return {"text": "", "why": "not a connected repo"}
             if allowed is not None and not any(norm_root(root).lower().startswith(norm_root(x).lower()) for x in allowed):
                 return {"text": "", "why": "outside this key's repo"}
+            note_session(conn, root, a.session_id, a.event)
             text, sources = HANDLERS[a.event](conn, root, a)
             conn.commit()
             return {"text": text, "sources": sources, "repo": root}
@@ -512,6 +514,39 @@ def handle(a: Any) -> Dict[str, Any]:
         out = {"text": "", "why": f"{type(exc).__name__}: {str(exc)[:160]}"}
     return {"ok": True, "text": out.get("text", ""), "added": len(out.get("text", "")), "repo": out.get("repo", ""),
             "sources": out.get("sources", []), "why": out.get("why", ""), "ms": int((time.time() - t0) * 1000)}
+
+
+# --------------------------------------------------------------------------- 11fz NG2: is a session open in this repo?
+OPEN_SESSION_HOURS = 8.0      # a session with no SessionEnd and activity within this is open (a crash ages out by morning)
+
+
+def note_session(conn: sqlite3.Connection, root: str, session: str, event: str, now: Optional[float] = None) -> None:
+    if not session:
+        return
+    now = time.time() if now is None else now
+    conn.execute("INSERT INTO sessions (session, root, started, last, ended) VALUES (?,?,?,?,NULL) "
+                 "ON CONFLICT(session) DO UPDATE SET last=excluded.last, root=excluded.root", (session, root, now, now))
+    if event == "SessionStart":
+        conn.execute("UPDATE sessions SET ended=NULL WHERE session=?", (session,))   # resumed
+    elif event == "SessionEnd":
+        conn.execute("UPDATE sessions SET ended=? WHERE session=?", (now, session))
+
+
+def open_sessions(root: str, now: Optional[float] = None, conn: Optional[sqlite3.Connection] = None) -> List[str]:
+    """Claude Code sessions open in this repo (or a folder inside it), from its own hooks: started, not ended, active
+    within OPEN_SESSION_HOURS. A repo that was never connected has no hooks, so nothing here -- the clean-tree check
+    still applies."""
+    now = time.time() if now is None else now
+    own = conn is None
+    conn = conn or _db()
+    try:
+        rows = conn.execute("SELECT session, root, last FROM sessions WHERE ended IS NULL AND last >= ?",
+                            (now - OPEN_SESSION_HOURS * 3600,)).fetchall()
+    finally:
+        if own:
+            conn.close()
+    want = norm_root(root).lower()
+    return [r[0] for r in rows if norm_root(str(r[1] or "")).lower().startswith(want)]
 
 
 # --------------------------------------------------------------------------- connect / disconnect (CC4)

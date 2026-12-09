@@ -40,6 +40,7 @@ COPY gpu_fit.py /app/gpu_fit.py
 COPY selfperf.py /app/selfperf.py
 COPY self_improve.py /app/self_improve.py
 COPY self_loop.py /app/self_loop.py
+COPY busy_guard.py /app/busy_guard.py
 COPY image_requests.py /app/image_requests.py
 COPY reliability.py /app/reliability.py
 COPY mod_watch.py /app/mod_watch.py

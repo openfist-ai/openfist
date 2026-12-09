@@ -49,13 +49,47 @@ class ClaudeCodeError(Exception):
         self.detail = str(detail)
 
 
-_CTX: Dict[str, Any] = {"start_job": None, "jobs_dir": None, "worktrees": None, "read_key": None, "run_quiet": None}
+_CTX: Dict[str, Any] = {"start_job": None, "jobs_dir": None, "worktrees": None, "read_key": None, "run_quiet": None,
+                        "open_sessions": None, "running_jobs": None}
 
 
 def bind(start_job: Callable[[Dict[str, Any]], Dict[str, Any]], jobs_dir: Path, worktrees: Path,
-         read_key: Callable[[str], Optional[str]], run_quiet: Optional[Callable[..., Any]] = None) -> None:
-    """The agent's hands: how a job starts, where jobs and worktrees live, how a stored key is read."""
-    _CTX.update(start_job=start_job, jobs_dir=Path(jobs_dir), worktrees=Path(worktrees), read_key=read_key, run_quiet=run_quiet)
+         read_key: Callable[[str], Optional[str]], run_quiet: Optional[Callable[..., Any]] = None,
+         open_sessions: Optional[Callable[[str], List[str]]] = None,
+         running_jobs: Optional[Callable[[], List[Dict[str, Any]]]] = None) -> None:
+    """The agent's hands: how a job starts, where jobs and worktrees live, how a stored key is read, and (11fz) which
+    Claude Code sessions are open in a repo (the context manager's hooks)."""
+    _CTX.update(start_job=start_job, jobs_dir=Path(jobs_dir), worktrees=Path(worktrees), read_key=read_key, run_quiet=run_quiet,
+                open_sessions=open_sessions, running_jobs=running_jobs)
+
+
+def repo_busy(repo: str) -> str:
+    """11fz NG2: '' when nobody is working in this repo; else why it is busy. Busy = a Claude Code session is open in it
+    (SessionStart without SessionEnd, recent activity), or its working folder has changes to tracked files (untracked
+    scratch files do not count). A check that cannot run counts as busy."""
+    sessions = []
+    if _CTX.get("open_sessions"):
+        try:
+            sessions = list(_CTX["open_sessions"](repo) or [])
+        except Exception as exc:  # noqa: BLE001
+            return f"could not ask which Claude Code sessions are open: {str(exc)[:120]}"
+    if sessions:
+        return f"a Claude Code session is open in it ({len(sessions)})"
+    want = "repo:" + str(repo).replace("\\", "/").rstrip("/").lower()
+    for job in (_CTX["running_jobs"]() if _CTX.get("running_jobs") else []) or []:
+        if want in [str(h).lower() for h in (job.get("holds") or [])]:
+            return f"another job holds it: {str(job.get('label') or job.get('id'))[:80]}"
+    run = _CTX.get("run_quiet")
+    if not run:
+        return "cannot check its working folder here"
+    try:
+        cp = run(["git", "-C", str(repo), "-c", "core.quotepath=off", "status", "--porcelain", "--untracked-files=no"], timeout=30)
+    except Exception as exc:  # noqa: BLE001
+        return f"could not read its working folder: {str(exc)[:120]}"
+    if getattr(cp, "returncode", 1) != 0:
+        return "could not read its working folder (git status failed)"
+    changed = [ln for ln in str(getattr(cp, "stdout", "") or "").splitlines() if ln.strip()]
+    return f"its working folder has uncommitted changes ({len(changed)} file(s))" if changed else ""
 
 
 def windows() -> bool:
@@ -405,6 +439,11 @@ def run(args: Dict[str, Any]) -> Dict[str, Any]:
         raise ClaudeCodeError(400, "not a model name")
     if not BUDGET_MIN <= budget <= BUDGET_MAX:
         raise ClaudeCodeError(400, f"budget_usd must be between {BUDGET_MIN} and {BUDGET_MAX}")
+    quiet_only = bool(args.get("quiet_only"))
+    if quiet_only:   # 11fz NG2: unattended (the night, SI4): never in a repo someone is working in
+        busy = repo_busy(str(repo))
+        if busy:
+            raise ClaudeCodeError(423, f"the repo is busy: {busy}; this waits for the next night")
     claude = find_claude()
     if not claude:
         raise ClaudeCodeError(404, "Claude Code is not installed on this PC; claude_code_install installs it")
@@ -422,7 +461,8 @@ def run(args: Dict[str, Any]) -> Dict[str, Any]:
     script = script_for(repo=str(repo), worktree=str(worktree), branch=branch, prompt_file=str(p["prompt"]), out_file=str(p["out"]),
                         claude=claude, budget_usd=budget, model=model, test_command=test_command, label=label, powershell=windows())
     started = _start({"script": script, "language": "powershell" if windows() else "bash", "cwd": str(repo),
-                      "label": f"Claude Code: {label}"[:80], "holds": [], "cloud_env": "anthropic"})
+                      "label": f"Claude Code: {label}"[:80], "cloud_env": "anthropic",
+                      "holds": [f"repo:{repo}"] if quiet_only else []})   # 11fz NG2: others queue behind it
     meta["job"] = started.get("job")
     p["meta"].write_text(json.dumps(meta), encoding="utf-8")
     return {"ok": True, "id": run_id, "job": meta["job"], "branch": branch, "worktree": str(worktree), "budget_usd": budget}

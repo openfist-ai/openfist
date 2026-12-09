@@ -801,3 +801,46 @@ class LLMBudgetTests(AgentLoopHarness):
         self.assertEqual(MOD.FAILURE_POLICY_MATRIX["premature_respond"][0], "alternate_model")
         self.assertNotEqual(MOD.FAILURE_POLICY_MATRIX["premature_respond"][0], "replan",
                             "replanning is what already failed N times")
+
+
+class PermissionPhraseIntakeTests(AgentLoopHarness):
+    """11fx (runs 645, 646): "always allow using Claude" reached the run as "always allow" -- the cloud lane's
+    "..., using Claude" rule took his category words off before the permissions parser saw them, and the reply was
+    small talk. Every phrase the permissions module itself tells him to say goes through the whole intake here and
+    must land in the stored decision."""
+
+    def setUp(self):
+        super().setUp()
+        saved = MOD.DEFAULT_AGENT_FAST_PATHS_ENABLED
+        MOD.DEFAULT_AGENT_FAST_PATHS_ENABLED = True          # as the service runs; the harness turns them off by default
+        self.addCleanup(setattr, MOD, "DEFAULT_AGENT_FAST_PATHS_ENABLED", saved)
+        MOD.permissions.clear(str(MOD.get_memory_db_path()))
+
+    def _decision(self, category):
+        row = MOD.permissions.get(str(MOD.get_memory_db_path()), category)
+        return (row or {}).get("decision")
+
+    def test_every_categorys_own_phrases_set_the_permission(self):
+        P = MOD.permissions
+        never_words = {"cloud": "use Claude"}
+        for category in P.CATEGORIES:
+            say = P._say(category)
+            self.run_goal(f"always allow {say}")
+            self.assertEqual(self._decision(category), "always", f"always allow {say}")
+            self.run_goal(f"never let OpenFist {never_words.get(category, P._say_short(category))}")
+            self.assertEqual(self._decision(category), "never", f"never: {category}")
+            self.run_goal(f"ask me before {say}")
+            self.assertIsNone(self._decision(category), f"ask me before {say}")
+        self.assertEqual(self.world.tools_used(), [], "setting a permission runs nothing on the PC")
+
+    def test_the_reply_and_the_listing_say_always(self):
+        result = self.run_goal("always allow using Claude")
+        self.assertIn("always", str(result.get("final_response") or "").lower())
+        listing = str(self.run_goal("what are my permissions").get("final_response") or "")
+        self.assertIn("Use Claude for you: **always**", listing)
+
+    def test_a_real_request_naming_claude_still_goes_to_the_cloud_lane(self):
+        goal, want = MOD.cloud_lane.split_request("using Claude, fix the bug in the parser")
+        self.assertEqual((goal, want), ("fix the bug in the parser", "anthropic"))
+        self.assertIsNone(MOD.permissions.parse_request("using Claude, fix the bug in the parser"))
+        self.assertIsNone(MOD.permissions.parse_request("fix the failing test using Claude"))

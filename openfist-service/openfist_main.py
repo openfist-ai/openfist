@@ -18216,9 +18216,11 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
     goal = requested_goal or resume_goal
     if not goal:
         raise HTTPException(status_code=400, detail="goal is required (or set resume_latest/resume_run_id)")
-    goal, _cloud_want = cloud_lane.split_request(goal)   # 11cx: "use the cloud for this: ..." is THIS run's lane; nothing else ever goes there
-    goal, _machine = fleet.split_request(goal, fleet.member_names(str(get_memory_db_path())))   # 11da: "on <member>: ..." addresses THIS run to that machine
-    goal = corrections.fold(goal, recent_turns)   # 11fu b (run 577): "I'm looking for a macbook, not a flight" is the request before it, corrected
+    _cloud_want, _machine = "", ""
+    if permissions.parse_request(goal) is None:   # 11fx (run 645): his permission words are read whole, before any phrase is taken off them
+        goal, _cloud_want = cloud_lane.split_request(goal)   # 11cx: "use the cloud for this: ..." is THIS run's lane; nothing else ever goes there
+        goal, _machine = fleet.split_request(goal, fleet.member_names(str(get_memory_db_path())))   # 11da: "on <member>: ..." addresses THIS run to that machine
+        goal = corrections.fold(goal, recent_turns)   # 11fu b (run 577): "I'm looking for a macbook, not a flight" is the request before it, corrected
     _cloud = ""
     if _cloud_want and permissions.cloud_decision(str(get_memory_db_path()), attended=True, own_words=True) == "never":
         raise HTTPException(status_code=409, detail=permissions.cloud_never_reply())   # 11fs: his "never" holds, and says how to change it
@@ -19007,8 +19009,11 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             mark_cancelled("Agent run was stopped before execution began.", step=0)
             return build_response()
 
+        # 11fx (run 645): an owner phrase ("always allow using Claude", "brief me") is decided once, here, and no early
+        # stage below (small talk, the Claude Code lane, a pasted note, teach/remember) may claim it.
+        _owner_phrase = not resume_source_state and compile_owner_workflow(goal, set(agent_host_tools())) is not None
         # --- Conversational fast-path: skip entire pipeline for greetings/small talk ---
-        if not resume_source_state and detect_conversational_goal(goal) and compile_owner_workflow(goal, set(agent_host_tools())) is None:   # 11cr.1: "brief me" is an owner phrase, not small talk
+        if not resume_source_state and not _owner_phrase and detect_conversational_goal(goal):   # 11cr.1: "brief me" is an owner phrase, not small talk
             emit_agent_event(
                 run_id=run_id,
                 event_type="speed_path",
@@ -19044,7 +19049,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             return build_response()
 
         # --- 11fs D3: a code change on Claude, in one of his projects: Claude Code in a worktree, never merged ---
-        if not resume_source_state and claude_code_lane.wanted(get_observability_context(), goal):
+        if not resume_source_state and not _owner_phrase and claude_code_lane.wanted(get_observability_context(), goal):
             final_response = await claude_code_lane.answer(owner_ports(), str(get_memory_db_path()), run_id=run_id, goal=goal, ctx=get_observability_context())
             if final_response:
                 trace.append({"step": 1, "action": "respond", "response": final_response, "reason": "claude_code"})
@@ -19053,7 +19058,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                 return build_response()
 
         # --- 10at row C: a long pasted note is material, not orders (runs 566/567) ---
-        if not resume_source_state and pasted_material(goal):
+        if not resume_source_state and not _owner_phrase and pasted_material(goal):
             final_response = material_question(goal)
             trace.append({"step": 1, "action": "respond", "response": final_response, "reason": "pasted_material"})
             append_memory("agent_final_response", final_response)
@@ -19062,7 +19067,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             return build_response()
 
         # --- Teach/Remember fast-path: handle teaching processes and storing knowledge ---
-        if not resume_source_state:
+        if not resume_source_state and not _owner_phrase:
             _teach_intent = _mm_detect_teach_intent(goal)
             if _teach_intent is not None:
                 _teach_type = str(_teach_intent.get("intent") or "").strip()

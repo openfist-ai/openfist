@@ -527,5 +527,7 @@ def test_an_owner_phrase_is_never_small_talk():
     assert mod.compile_owner_workflow("brief me", set())["workflow"] == "owner.brief"
     assert mod.compile_owner_workflow("is my phone connected", set())["workflow"] == "channel.manage"
     assert mod.compile_owner_workflow("thanks!", set()) is None
-    assert "detect_conversational_goal(goal) and compile_owner_workflow(goal, set(agent_host_tools())) is None" in MAIN
+    # 11fx: the owner phrase is decided once, and the small-talk gate (and every other early stage) respects it
+    assert "_owner_phrase = not resume_source_state and compile_owner_workflow(goal, set(agent_host_tools())) is not None" in MAIN
+    assert "not _owner_phrase and detect_conversational_goal(goal)" in MAIN
     assert "if missing_intake_field and (_skill_packs.match_skill(goal, SKILL_PACKS) or compile_owner_workflow(goal, set(agent_host_tools())) is not None)" in MAIN

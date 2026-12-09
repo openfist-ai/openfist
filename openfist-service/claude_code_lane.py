@@ -192,13 +192,17 @@ async def answer(ports: Any, db_path: Any, *, run_id: Any, goal: str, ctx: Dict[
     try:
         res = await _call(ports, "claude_code_run", {"repo": str(project.get("folder")), "prompt": prompt, "test_command": test_command,
                                                       "model": cloud_lane.model_for(db_path, PROVIDER), "budget_usd": budget,
-                                                      "label": str(goal or "")[:90]}, timeout=90)
+                                                      "label": str(goal or "")[:90],
+                                                      "quiet_only": not claude_offer.attended(ctx)}, timeout=90)   # 11fz NG2
     except Exception as exc:  # noqa: BLE001
         res = {"ok": False, "detail": str(exc)}
     if not res.get("ok") or not res.get("id"):
         why = str(res.get("detail") or res.get("error") or "no answer")[:300]
         ledger.record(db_path, source="cloud", action="cloud.claude_code", target=str(project.get("name")), ok=False,
                       run_id=str(run_id), summary=f"Claude Code did not start: {why}")
+        if "repo is busy" in why:   # 11fz NG2: someone is working in it; the request waits for the next night
+            ledger.tray_open(db_path, "permission", f"Claude Code waits: {project.get('name')} is busy",
+                             detail=why, say="", run_id=str(run_id), source="claude_code")
         return f"I couldn't start Claude Code for {project.get('name')}: {why}"
     con = _conn(db_path)
     try:

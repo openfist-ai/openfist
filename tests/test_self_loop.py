@@ -298,7 +298,9 @@ class Ports:
         self.calls.append((tool, args))
         if tool == "owner_presence":
             return self.presence
-        if tool == "run_script":
+        if tool == "job_list":   # 11fz NG1: nothing else is running unless a test says so
+            return {"ok": True, "result": {"ok": True, "jobs": list(getattr(self, "jobs", [])), "queue": []}}
+        if tool == "job_start":
             return {"ok": True, "result": {"ok": True, "detached": True, "pid": 42, "log": "D:\\x\\evaluation\\detached\\si.log"}}
         if tool == "file_fetch":
             return {"ok": True, "result": {"ok": True, "content_base64": base64.b64encode(self.log_text.encode()).decode()}}
@@ -309,6 +311,12 @@ class Ports:
 
 def run(coro):
     return asyncio.run(coro)
+
+
+@pytest.fixture(autouse=True)
+def _quiet_host(monkeypatch):
+    # 11fz NG1: the cycle asks the host for its jobs before each restart; here nothing else is running
+    monkeypatch.setattr(L, "_host_call", lambda tool, args: {"ok": True, "jobs": [], "queue": []})
 
 
 @pytest.fixture()
@@ -336,8 +344,8 @@ def test_the_night_starts_the_cycle_detached_when_he_is_away_and_reads_its_resul
     S.arm(db, now=NOW)
     ports = Ports(db)
     assert run(S.tick(db, ports, now=NOW))["state"] == "running"
-    tool, args = [c for c in ports.calls if c[0] == "run_script"][0]
-    assert args["detached"] and args["script"] == "python scripts/selfimprove/loop.py cycle"
+    tool, args = [c for c in ports.calls if c[0] == "job_start"][0]
+    assert args["holds"] == ["name:self-improve"] and args["script"] == "python scripts/selfimprove/loop.py cycle"
     assert run(S.tick(db, ports, now=NOW + timedelta(minutes=5)))["state"] == "running"
     result = {"state": "kept", "summary": "OPENFIST_AGENT_VERIFIER_SAMPLES 3->5: kept", "cycle": 1, "verified": [{"run_id": "77", "task": "files.x"}],
               "baseline": {"fixed": {"passed": 13, "total": 14, "per_class": {}, "failed": ["a"]}, "heldout": {"passed": 8, "total": 8}}}
@@ -364,7 +372,7 @@ def test_real_runs_that_got_worse_after_a_kept_change_roll_it_back_the_next_nigh
     S.arm(db, now=NOW)
     ports = Ports(db)
     run(S.tick(db, ports, now=NOW))
-    script = [a for t, a in ports.calls if t == "run_script"][0]["script"]
+    script = [a for t, a in ports.calls if t == "job_start"][0]["script"]
     assert "--rollback-reason 'real runs got worse after the change: 40% answered well of 10, was 100% of 10'" in script
 
 

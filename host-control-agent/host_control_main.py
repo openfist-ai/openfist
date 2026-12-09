@@ -5335,7 +5335,9 @@ def owner_presence_now() -> Dict[str, Any]:
 
 claude_code.bind(lambda spec: _job_start_from_spec(spec, host_jobs.new_stamp(), False), JOBS_DIR,     # 11fs D3
                  Path(os.getenv("OPENFIST_CLAUDE_WORKTREES", "") or (JOBS_DIR.parent / "claude-worktrees")),
-                 cloud_keys.read_secret, run_quiet=lambda argv, timeout: quiet_run(argv, capture_output=True, text=True, timeout=timeout))
+                 cloud_keys.read_secret, run_quiet=lambda argv, timeout: quiet_run(argv, capture_output=True, text=True, timeout=timeout),
+                 open_sessions=lambda root: claude_context.open_sessions(root),   # 11fz NG2: the context manager's hooks
+                 running_jobs=lambda: host_jobs.jobs(JOBS_DIR, limit=200, running_only=True, with_tail=False))
 digest_tools.bind(fleet_read=digest_tools.service_fleet_read, this_machine=fleet_beacon.machine_name)   # 11fq CC1
 claude_context.bind(state_dir=JOBS_DIR.parent / "claude-context", keys=KEY_STORE, mask=secret_vault.mask,   # 11fq CC2-CC5
                     cred_store=lambda t, v: cloud_keys.store_at(t, v, "OpenFist: Claude Code key for one repo (11fq)"),
