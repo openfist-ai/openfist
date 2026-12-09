@@ -85,6 +85,22 @@ def _has(c: sqlite3.Connection, table: str) -> bool:
     return bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone())
 
 
+def meta_get(db: Any, key: str) -> Optional[Dict[str, Any]]:
+    """A small record kept beside the supply (the trainer's install, trainer_setup.py)."""
+    with _conn(db) as c:
+        row = c.execute("SELECT value FROM distill_meta WHERE key=?", (key,)).fetchone()
+    try:
+        val = json.loads(row[0]) if row and row[0] else None
+    except ValueError:
+        return None
+    return val if isinstance(val, dict) else None
+
+
+def meta_set(db: Any, key: str, value: Dict[str, Any]) -> None:
+    with _conn(db) as c:
+        c.execute("INSERT OR REPLACE INTO distill_meta(key, value) VALUES(?, ?)", (key, json.dumps(value)[:20000]))
+
+
 def mark_verified(db: Any, run_id: str, source: str, note: str = "") -> None:
     with _conn(db) as c:
         c.execute("INSERT OR REPLACE INTO distill_verified(run_id, source, at, note) VALUES(?,?,?,?)",
@@ -262,7 +278,8 @@ def status(db: Any) -> Dict[str, Any]:
     every = pairs(db)
     for s in SPECIALISTS:
         per[s] = gate(pairs(db, s), s) if s in LABELLED else gate([r for r in every if r["specialist"] == s])
-    return {"capture": capture_on(), "transcripts": int(captured), "verified_runs": len(runs), "specialists": per}
+    return {"capture": capture_on(), "transcripts": int(captured), "verified_runs": len(runs), "specialists": per,
+            "trainer": meta_get(db, "trainer") or {"state": "not_installed"}}
 
 
 def export(db: Any, out_dir: Path, specialist: str) -> Dict[str, Any]:
@@ -370,6 +387,11 @@ def set_capture(on: bool) -> Dict[str, Any]:
 
 
 def compile_distill(goal: str, host_tools_set: set) -> Optional[Dict[str, Any]]:
+    import trainer_setup   # 11fr SI5: "install the trainer" / "trainer status"
+    what = trainer_setup.parse(goal)
+    if what:
+        return {"workflow": "owner.distill", "evidence": "captured", "terminal": True, "inputs": {"trainer": what},
+                "steps": [{"tool": "__distill__", "args": {"trainer": what}}]}
     on = parse_capture(goal)
     if on is not None:
         return {"workflow": "owner.distill", "evidence": "captured", "terminal": True, "inputs": {"capture": on},
@@ -396,11 +418,17 @@ def render(st: Dict[str, Any]) -> str:
             lines.append(line)
     lines.append(f"Nothing trains below the gate; a trained specialist is used only if it agrees with the verified answers "
                  f"{int(min_agreement() * 100)}% of the time on the held-out pairs.")
+    if st.get("trainer"):
+        import trainer_setup
+        lines.append(trainer_setup.line(st["trainer"]))
     return "\n".join(lines)
 
 
 async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id: str, ports: Any) -> Dict[str, Any]:
     args = dict(raw_step.get("args") or {})
+    if args.get("trainer") in ("install", "status"):
+        import trainer_setup
+        return await trainer_setup.run_step(str(args["trainer"]), getattr(ports, "db_path", ""), ports)
     if isinstance(args.get("capture"), bool):
         on = bool(args["capture"])
         out = set_capture(on)
@@ -411,6 +439,9 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
                 "(verified pairs stay). Say \"turn on training capture\" to start again.")
         public = {"capture": on, "saved": bool(out.get("saved"))}
         return {"key": "distill", "ok": True, "result": public, "public": public, "summary": f"{text} ({where})"}
+    if (meta_get(getattr(ports, "db_path", ""), "trainer") or {}).get("state") == "installing":
+        import trainer_setup
+        await trainer_setup.refresh(getattr(ports, "db_path", ""), ports)
     st = status(getattr(ports, "db_path", ""))
     public = {"capture": st["capture"], "verified_runs": st["verified_runs"],
               "ready": [n for n, g in st["specialists"].items() if g["ok"]]}

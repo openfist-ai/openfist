@@ -80,6 +80,7 @@ COPY forge_worker.py /app/forge_worker.py
 COPY content_find.py /app/content_find.py
 COPY doc_memory.py /app/doc_memory.py
 COPY distill.py /app/distill.py
+COPY trainer_setup.py /app/trainer_setup.py
 COPY model_bench.py /app/model_bench.py
 COPY model_residency.py /app/model_residency.py
 COPY activity.py /app/activity.py

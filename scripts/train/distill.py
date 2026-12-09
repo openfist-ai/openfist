@@ -8,6 +8,7 @@ it is /data/openfist.db):
     python scripts/train/distill.py export --specialist task_step --out training/        # refused below the gate
     python scripts/train/distill.py evaluate --specialist task_step --out training/ --model <student in Ollama>
     python scripts/train/distill.py train --specialist task_step --out training/         # gate, then the trainer if installed
+    python scripts/train/trainer.py install                                              # the trainer (his word; multi-GB)
 
 Nothing here trains below the gate, and `evaluate` is what decides promotion: the student must pick the verified
 answer's action on the held-out pairs at least OPENFIST_DISTILL_MIN_AGREEMENT (0.9) of the time. GPU work (evaluate,
@@ -25,6 +26,7 @@ from typing import Any, Dict, List, Optional
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "openfist-service"))
+sys.path.append(str(Path(__file__).resolve().parent))   # trainer.py, beside this file (after the service: its distill wins)
 import distill  # noqa: E402
 
 
@@ -87,13 +89,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not res["ok"]:
         print("the gate is closed: " + res["gate"]["why"] + " -- nothing trains")
         return 3
-    try:
-        import unsloth  # type: ignore  # noqa: F401
-    except Exception:  # noqa: BLE001
-        print(f"the gate is open ({res['train']} train / {res['holdout']} held out in {res['dir']}), but no trainer is installed "
-              "here (unsloth + a CUDA PyTorch). The data is ready; install the trainer, then run this again at night.")
+    import trainer   # scripts/train: the trainer's own folder and record
+    rec = trainer.ready()
+    if not rec:
+        print(f"the gate is open ({res['train']} train / {res['holdout']} held out in {res['dir']}), but the trainer is not installed "
+              "here (say \"install the trainer\" in OpenFist, or run python scripts/train/trainer.py install). The data is ready.")
         return 4
-    print("trainer found: training is the next build step (11fj.22.1); the data and the gate are ready in " + res["dir"])
+    print(f"trainer found ({', '.join(f'{k} {v}' for k, v in (rec.get('packages') or {}).items())}, in .venv-trainer): training is "
+          "the next build step (11fj.22.1); the data and the gate are ready in " + res["dir"])
     return 4
 
 
