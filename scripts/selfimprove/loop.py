@@ -816,7 +816,7 @@ def cmd_ship_change(args: argparse.Namespace) -> int:
     base = ""
     try:
         if git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode != 0:
-            check("lane branch", False, f"there is no branch {branch}")
+            check("branch exists", False, f"there is no branch {branch}")
             return done("refused", f"there is no branch {branch}")
         base = head()
         state["base"] = base
