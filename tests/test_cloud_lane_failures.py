@@ -232,3 +232,17 @@ def test_the_default_is_current_and_the_example_says_the_same():
     assert CL.DEFAULT_MODELS["anthropic"] == "claude-sonnet-5-5"
     assert f"#OPENFIST_CLOUD_MODEL_ANTHROPIC={CL.DEFAULT_MODELS['anthropic']}\n" in ENV_EXAMPLE
     assert f"#OPENFIST_CLOUD_MODEL_OPENAI={CL.DEFAULT_MODELS['openai']}\n" in ENV_EXAMPLE
+
+
+def test_the_ledger_line_finds_the_byte_counts_in_the_runners_real_reply(tmp_path):
+    """Run 652 (live, 2026-12-09): three good calls filed as "ok, 0 B out, 0 B in" -- the runner's reply wraps the host's
+    reply, which wraps the tool's, and the ledger read one level too shallow."""
+    import ledger
+    db = str(tmp_path / "l.db")
+    args = {"provider": "anthropic", "model": "claude-sonnet-5-5", "messages": MSGS, "max_tokens": 0}
+    runner_reply = {"ok": True, "tool": "cloud_complete", "result": {"ok": True, "tool": "cloud_complete", "agent_boot": {"id": "x"},
+                                                                    "result": {"ok": True, "text": "Green.", "bytes_out": 1400, "bytes_in": 610}}}
+    ledger.record_tool(db, "cloud_complete", args, runner_reply, run_id="652")
+    ledger.record_tool(db, "cloud_complete", args, {"ok": True, "result": {"ok": True, "text": "x", "bytes_out": 7, "bytes_in": 3}}, run_id="653")
+    rows = {r["run_id"]: r["summary"] for r in ledger.recent(db, hours=1)}
+    assert rows == {"652": "ok, 1,400 B out, 610 B in", "653": "ok, 7 B out, 3 B in"}

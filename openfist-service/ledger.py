@@ -202,7 +202,12 @@ def record_tool(db_path: Any, tool: str, args: Dict[str, Any], result: Any, run_
         msgs = args.get("messages") if isinstance(args, dict) and isinstance(args.get("messages"), list) else []
         safe_args["messages"] = f"<{sum(len(str((m or {}).get('content') or '')) for m in msgs if isinstance(m, dict))} chars in {len(msgs)} messages>"
         if ok and isinstance(inner, dict):
-            summary += f", {int(inner.get('bytes_out') or 0):,} B out, {int(inner.get('bytes_in') or 0):,} B in"
+            node = inner
+            for _ in range(2):   # 10ba (run 652): the runner wraps the host's reply, which wraps the tool's -- the counts are in the tool's
+                if "bytes_out" in node or not isinstance(node.get("result"), dict):
+                    break
+                node = node["result"]
+            summary += f", {int(node.get('bytes_out') or 0):,} B out, {int(node.get('bytes_in') or 0):,} B in"
     target = tool_target(name, args if isinstance(args, dict) else {})
     detail: Dict[str, Any] = {"args": safe_args}
     if pc:
