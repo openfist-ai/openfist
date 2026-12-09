@@ -5,7 +5,8 @@ The owner, 2026-12-06 (11fr.1): "I want Code change the loop makes to be on by d
 And 2026-12-08 (11fy item 2): OpenFist's own use of Claude Code stays a one-off -- "SI4's night fixes fit only as that:
 each a one-off build for a specific failure the tests found. Claude Code use is not widened anywhere else."
 
-What this module holds (the ship gate -- merge, rebuild, bench, keep or roll back -- is SI4's next part, PLAN 10au):
+What this module holds (the ship gate itself -- merge, rebuild, bench, keep or roll back -- runs on the host as
+scripts/selfimprove/loop.py `ship-change`; this module says when it runs and what its result means):
   * Change requests. The night's cycle reports the fixed set's always-failing findings that no setting answered
     (`self_improve.unanswered`). `record_night` clusters them by (category, task class) into `self_change_requests`
     rows. A cluster is ready only after it failed on two completed nights in a row; a night it does not fail resets it.
@@ -20,11 +21,17 @@ What this module holds (the ship gate -- merge, rebuild, bench, keep or roll bac
     under tests/ (existing tests are the judge). The build's prompt says so and the ship gate refuses anything else.
   * The dry run ("run a self change as a dry run"): the request it would pick, the prompt, every guard's answer and the
     ship plan, recorded in the ledger. No Claude Code, no git, no restart, no spend.
+  * Shipping (`ship_target`, `ship_command`, `after_ship`): a green branch ships the night it was built, after that
+    night's cycle, through the ship gate (the self-improvement ticker launches it detached, holding the night's hold and
+    the repo). Kept = pushed and `shipped`; red bench or red pre-push suite = `reverted` (the recorded HEAD is back);
+    a diff it may not ship = `refused`; the owner coming back or a busy repo = it waits for another night.
+    "undo the last self change" on a shipped one reverts its merge (`after_undo` marks it `reverted`).
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -41,11 +48,15 @@ _SCHEMA = ("""CREATE TABLE IF NOT EXISTS self_change_requests (id INTEGER PRIMAR
            nights_seen INTEGER DEFAULT 0, streak INTEGER DEFAULT 0, status TEXT DEFAULT 'open', note TEXT DEFAULT '',
            cc_id TEXT DEFAULT '', branch TEXT DEFAULT '', started_at TEXT DEFAULT '', updated TEXT)""",)
 STATUSES = ("open", "building", "built", "failed", "shipped", "reverted", "refused")
-SHIP_PLAN = ("Ship gate (SI4's next part): refuse a diff outside openfist-service/ or touching a protected path or an "
-             "existing test; record HEAD; merge the branch (--no-ff); rebuild and restart the service; run the hands-off "
-             "bench and the held-out set; keep only if nothing that passed now fails, then push (the pre-push suite is the "
-             "full-suite gate); red at any step = reset to the recorded HEAD, rebuild, restart. Until it lands, a green "
-             "branch waits for the owner.")
+SHIP_BRANCH_RE = re.compile(r"^openfist/claude-[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")   # the Claude Code lane's branches only
+SHIP_LABEL = "self-improve ship"   # busy_guard counts it as the night's own (its label and its hold)
+SHIP_PLAN = ("Ship gate (scripts/selfimprove/loop.py ship-change, the night the branch is built, after that night's cycle): "
+             "refuse a diff outside openfist-service/ or touching a protected path or an existing test, a dirty tree or a "
+             "busy host; record HEAD; merge the branch (--no-ff); rebuild and restart the service; run the hands-off bench and "
+             "the held-out set against the same night's baseline; keep only if nothing that passed now fails and the push's "
+             "pre-push suite (the full suite) is green; red at any step = reset to the recorded HEAD, rebuild, restart. "
+             "\"undo the last self change\" reverts a shipped one.")
+SHIP_OUTCOME = {"kept": "shipped", "reverted": "reverted", "refused": "refused", "failed": "failed"}   # anything else: waits
 
 
 def enabled() -> bool:
@@ -388,6 +399,71 @@ async def after_night(db: Any, ports: Any, unanswered: Sequence[Dict[str, Any]],
     if build and rec["ready"]:
         rec["build"] = await start(db, ports, now)
     return rec
+
+
+# ============================================================================================ shipping (the gate runs on the host)
+def ship_target(db: Any, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+    """The oldest green branch waiting for the ship gate: a `built` request whose branch is a lane branch, at night on
+    his clock (the same 00:00-06:00 as a build) while self changes are on. None otherwise."""
+    if not enabled():
+        return None
+    hour = _local_hour(now or _now())
+    if not NIGHT_HOURS[0] <= hour < NIGHT_HOURS[1]:
+        return None
+    refresh(db)
+    rows = [r for r in _rows(db, "WHERE status='built' ORDER BY updated, id") if SHIP_BRANCH_RE.match(str(r.get("branch") or ""))]
+    return rows[0] if rows else None
+
+
+def ship_command(req: Dict[str, Any], dry_run: bool = False) -> str:
+    """One line that is the same in PowerShell and bash; the branch is checked, never quoted (no quote can reach it)."""
+    branch = str(req.get("branch") or "")
+    if not SHIP_BRANCH_RE.match(branch):
+        raise ValueError(f"not a Claude Code lane branch: {branch[:80]!r}")
+    return (f"python scripts/selfimprove/loop.py ship-change --branch {branch} --request {int(req['id'])}"
+            + (" --dry-run" if dry_run else ""))
+
+
+def ship_holds(db: Any) -> List[str]:
+    """The repo hold (11fz NG2: a Claude Code run in this repo queues behind the gate, and the gate behind it)."""
+    project = own_project(db)
+    folder = str((project or {}).get("folder") or "").strip()
+    return [f"repo:{folder}"] if folder else []
+
+
+def after_ship(db: Any, result: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any]:
+    """The ship gate's result moves its request, opens one tray note, and writes one ledger line. A dry run moves nothing."""
+    import ledger
+    rid = int(result.get("request") or 0)
+    rows = _rows(db, "WHERE id=?", (rid,))
+    state = str(result.get("state") or "failed")
+    summary = str(result.get("summary") or "")[:300]
+    if not rows:
+        return {"request": rid, "status": "unknown"}
+    req = rows[0]
+    if result.get("dry_run"):
+        return {"request": rid, "status": req["status"], "dry_run": True}
+    status = SHIP_OUTCOME.get(state, "")
+    fields: Dict[str, Any] = {"note": f"ship gate {state}: {summary}"[:300]}
+    if status:
+        fields["status"] = status
+    _update(db, rid, **fields)
+    ledger.record(db, source="self", action="self.ship", target=req["signature"], ok=state in ("kept", "reverted", "refused"),
+                  summary=f"request {rid}: {state}: {summary}"[:300], detail={"merge": result.get("merge"), "cycle": result.get("cycle")})
+    if state == "kept":
+        ledger.tray_open(db, "note", f"I fixed a failing bench class myself and shipped it ({req['signature']})", detail=summary,
+                         say="how are you improving", source="self")
+    elif status:
+        ledger.tray_open(db, "check_failed" if state == "failed" else "note", f"A self change did not ship ({req['signature']})",
+                         detail=summary, say="how are you improving", source="self")
+    return {"request": rid, "status": status or req["status"]}
+
+
+def after_undo(db: Any, result: Dict[str, Any]) -> None:
+    """"undo the last self change" (or a rollback night) on a shipped code change: its request is `reverted`."""
+    rid = int(result.get("request") or 0)
+    if rid and str(result.get("kind") or "") == "code" and not result.get("dry_run"):
+        _update(db, rid, status="reverted", note=f"undone: {str(result.get('summary') or '')[:250]}")
 
 
 # ============================================================================================ what he sees

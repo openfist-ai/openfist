@@ -14,6 +14,7 @@ Nothing here writes source code. See openfist-service/self_improve.py for why th
 
     python scripts/selfimprove/loop.py cycle [--dry-run] [--rollback-reason TEXT]
     python scripts/selfimprove/loop.py undo [--reason TEXT]
+    python scripts/selfimprove/loop.py ship-change --branch openfist/claude-<id> --request N [--dry-run]
 
 A night: the hands-off bench and this month's held-out tasks on the committed settings; triage; bounded proposals from
 the FIXED set's failures only; the stack restarted with `--env-file .env --env-file .env.selfimprove`; both sets again;
@@ -21,6 +22,13 @@ the gate (ratchet on the fixed set, nothing lost on the held-out set); kept valu
 of .env, so every later restart, by any path, keeps them; reverted ones leave nothing behind. If the owner comes back
 (the host agent's owner_presence says present twice, or playing), the bench stops and the committed settings return.
 The last line of the output is RESULT_MARK + one JSON object, which the service reads back from the job's log.
+
+11fr SI4 (PLAN 10au): `ship-change` is the ship gate for a self change -- a green Claude Code lane branch built for one
+change request (openfist-service/self_change.py). It refuses a diff outside what a self change may write, a dirty tree or
+a busy host; records HEAD; merges the branch (--no-ff); rebuilds and restarts the service; benches the fixed and held-out
+sets against the same night's baseline (self_improve.gate_cycle); keeps it only when nothing that passed now fails and
+the push's pre-push suite is green; anything red puts the recorded HEAD back and rebuilds. A kept change is a `code`
+entry in the ledger, and `undo` on it is `git revert -m 1` of its merge, pushed, rebuilt.
 """
 from __future__ import annotations
 
@@ -43,6 +51,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "bench"))
 sys.path.insert(0, str(ROOT / "host-control-agent"))
 
 import busy_guard  # noqa: E402  -- 11fz NG1: other sessions' jobs come first
+import self_change  # noqa: E402  -- 11fr SI4: where a self change may write (diff_refusal), one definition
 import self_improve as si  # noqa: E402
 from quiet_spawn import quiet_popen, quiet_run  # noqa: E402  -- 11r: nothing OpenFist runs flashes a window
 
@@ -454,7 +463,9 @@ def run_bench(label: str, repeats: int, tasks: Optional[Path], watch: Optional[P
         tail = text.strip().splitlines()[-3:]
         raise RuntimeError(f"the bench ({label}) wrote no results: " + " | ".join(tail)[:300])
     log(f"bench {label}: saved {m.group(1).strip()}")
-    return json.loads(Path(m.group(1).strip()).read_text(encoding="utf-8"))
+    report = json.loads(Path(m.group(1).strip()).read_text(encoding="utf-8"))
+    report["_saved"] = m.group(1).strip()      # 11fr SI4: the ship gate reuses the same night's baseline from this file
+    return report
 
 
 def _health(timeout_s: float = 180.0) -> bool:
@@ -491,14 +502,14 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _write_state(state: Dict[str, Any]) -> None:
+def _write_state(state: Dict[str, Any], name: str = "night.json") -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    (STATE_DIR / "night.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
+    (STATE_DIR / name).write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
-def _finish(state: Dict[str, Any]) -> int:
+def _finish(state: Dict[str, Any], name: str = "night.json") -> int:
     state["finished"] = _now()
-    _write_state(state)
+    _write_state(state, name)
     print(RESULT_MARK + json.dumps(state, separators=(",", ":")), flush=True)
     return 0 if state.get("state") not in ("failed",) else 1
 
@@ -554,14 +565,11 @@ def cmd_cycle(args: argparse.Namespace) -> int:
             DEFAULT_ENV.unlink()
             restart(False, log)
         if args.rollback_reason:                      # 11fr req 6: real runs said the last kept change made things worse
-            line = ledger.undo_last(args.rollback_reason)
+            line, extra = undo_newest(ledger, args.rollback_reason, log, dry_run=bool(args.dry_run))   # settings or code (SI4)
             if line is None:
                 state.update(state="nothing_to_undo", summary="nothing kept to roll back")
                 return _finish(state)
-            if not args.dry_run:
-                ledger.save()
-                state["kept_values"] = _commit_block(ledger, log)
-                restart(False, log)
+            state.update(extra)
             state.update(state="rolled_back", cycle=line["cycle"], summary=f"rolled back cycle {line['undoes']}: {args.rollback_reason}"[:300])
             return _finish(state)
         watch = None if args.no_yield else PresenceWatch()
@@ -571,6 +579,8 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         base_fixed = run_bench("si-base", args.repeats, None, watch, log)
         base_held = run_bench("si-heldout", args.repeats, held, watch, log)
         state["baseline"] = {"fixed": bench_summary(base_fixed), "heldout": bench_summary(base_held)}
+        state["head"] = head()                                   # 11fr SI4: the ship gate reuses this baseline only at this commit
+        state["baseline_files"] = {"fixed": base_fixed.get("_saved"), "heldout": base_held.get("_saved")}
         state["verified"] = verified_runs(base_fixed, base_held)   # 11fr SI5: passed bench runs feed the distillation gate
         import triage  # scripts/bench, a protected path
         findings = triage.triage(base_fixed).get("findings") or []
@@ -641,22 +651,322 @@ def cmd_undo(args: argparse.Namespace) -> int:
 
     state: Dict[str, Any] = {"state": "running", "phase": "undo", "started": _now(), "dry_run": bool(args.dry_run), "summary": ""}
     ledger = si.Ledger.load(Path(args.ledger))
-    line = ledger.undo_last(args.reason or "the owner asked")
-    if line is None:
-        state.update(state="nothing_to_undo", summary="nothing the loop kept is still in effect")
-        return _finish(state)
-    if args.dry_run:
-        state.update(state="undone", cycle=line["cycle"], summary=f"dry run: would undo cycle {line['undoes']}")
-        return _finish(state)
     try:
-        ledger.save()
-        state["kept_values"] = _commit_block(ledger, log)
-        restart(False, log)
+        line, extra = undo_newest(ledger, args.reason or "the owner asked", log, dry_run=bool(args.dry_run))
+    except Yielded as why:
+        state.update(state="yielded", summary=f"stopped: {why}; nothing was undone")
+        return _finish(state)
     except Exception as exc:  # noqa: BLE001
         state.update(state="failed", summary=f"{type(exc).__name__}: {exc}"[:400])
         return _finish(state)
+    if line is None:
+        state.update(state="nothing_to_undo", summary="nothing the loop kept is still in effect")
+        return _finish(state)
+    state.update(extra)
+    if args.dry_run:
+        state.update(state="undone", cycle=line["cycle"], summary=f"dry run: would undo cycle {line['undoes']}")
+        return _finish(state)
     state.update(state="undone", cycle=line["cycle"], summary=f"undid cycle {line['undoes']} ({args.reason or 'the owner asked'})")
     return _finish(state)
+
+
+# --------------------------------------------------------------------------- 11fr SI4: the ship gate for a self change
+BRANCH_RE = self_change.SHIP_BRANCH_RE      # only a Claude Code lane branch is ever merged by the loop
+SHIP_STATE = "ship.json"                    # its own state file: night.json keeps the night's baseline for reuse
+BASELINE_MAX_AGE_H = 12.0
+PUSH_TIMEOUT_S = 1800                       # the pre-push hook runs the full suite
+
+
+def git(*args: str, timeout: int = 120) -> Any:
+    """One git command in this repo, windowless (11r). Never raises for a non-zero exit: the caller reads returncode."""
+    return quiet_run(["git", "-c", "core.quotepath=off", *args], cwd=str(ROOT), capture_output=True, text=True,
+                     encoding="utf-8", errors="replace", timeout=timeout)
+
+
+def _git_out(res: Any) -> str:
+    return str(getattr(res, "stdout", "") or "").strip()
+
+
+def _git_tail(res: Any, n: int = 300) -> str:
+    return (str(getattr(res, "stderr", "") or "") + " " + str(getattr(res, "stdout", "") or "")).strip()[-n:]
+
+
+def head() -> str:
+    """The commit checked out now; '' when git cannot say (not a repo, git missing)."""
+    try:
+        res = git("rev-parse", "HEAD", timeout=30)
+    except Exception:  # noqa: BLE001
+        return ""
+    return _git_out(res) if getattr(res, "returncode", 1) == 0 else ""
+
+
+def branch_changes(base: str, branch: str) -> List[Tuple[str, str]]:
+    """(status, path) for what the branch changed since it left `base`'s line; a rename reads as a delete and an add."""
+    res = git("diff", "--name-status", "--no-renames", f"{base}...{branch}")
+    if res.returncode != 0:
+        raise RuntimeError(f"git diff failed: {_git_tail(res)}")
+    out: List[Tuple[str, str]] = []
+    for line in _git_out(res).splitlines():
+        parts = [p.strip() for p in line.split("\t")]
+        if len(parts) >= 2 and parts[0]:
+            out.append((parts[0], parts[-1]))
+    return out
+
+
+def dirty_files() -> List[str]:
+    """Tracked files with uncommitted changes (untracked scratch files do not count, as for 11fz's busy repo)."""
+    res = git("status", "--porcelain", "--untracked-files=no")
+    if res.returncode != 0:
+        return ["(git status failed)"]
+    return [ln[3:].strip() for ln in _git_out(res).splitlines() if ln.strip()]
+
+
+def rebuild(log: Callable[[str], None]) -> None:
+    """A code change reaches the service only through a new image: build it, then the plain restart on the committed
+    settings (restart() waits for other host jobs first, 11fz NG1)."""
+    wait_for_quiet(log, give_up_s=None)
+    res = quiet_run(["docker", "compose", "-f", "docker-compose.yml", "build", "openfist"], cwd=str(ROOT), capture_output=True,
+                    text=True, encoding="utf-8", errors="replace", timeout=1800)
+    if res.returncode != 0:
+        raise RuntimeError(f"docker compose build failed ({res.returncode}): {_git_tail(res)}")
+    log("rebuilt the openfist image")
+    restart(False, log)
+
+
+def push(log: Callable[[str], None]) -> Tuple[bool, str]:
+    """git push; its pre-push hook is the full suite. The whole output is kept beside the state file."""
+    res = git("push", timeout=PUSH_TIMEOUT_S)
+    text = (str(getattr(res, "stdout", "") or "") + "\n" + str(getattr(res, "stderr", "") or "")).strip()
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        (STATE_DIR / "ship-push.log").write_text(text + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    ok = res.returncode == 0
+    log("pushed" if ok else f"the push was refused ({res.returncode})")
+    tail = " | ".join(ln.strip() for ln in text.splitlines()[-3:] if ln.strip())
+    return ok, tail[:300]
+
+
+def _parse_iso(value: Any) -> Optional[datetime]:
+    try:
+        dt = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def night_baseline(base: str, now: Optional[datetime] = None) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """The same night's baseline reports (fixed, held-out), when that night measured this very commit and not long ago.
+    Anything else (another commit, an old night, a missing file) is None: the gate measures a fresh baseline first."""
+    try:
+        night = json.loads((STATE_DIR / "night.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    files = night.get("baseline_files") or {}
+    if not base or night.get("head") != base or not files.get("fixed") or not files.get("heldout"):
+        return None
+    finished = _parse_iso(night.get("finished"))
+    now = now or datetime.now(timezone.utc)
+    if finished is None or (now - finished).total_seconds() > BASELINE_MAX_AGE_H * 3600:
+        return None
+    try:
+        return _read_json(files["fixed"]), _read_json(files["heldout"])
+    except (OSError, ValueError):
+        return None
+
+
+def roll_back_merge(base: str, rebuild_needed: bool, log: Callable[[str], None]) -> str:
+    """Red at any step: back to the recorded HEAD. `reset --keep` never throws away a file someone changed meanwhile;
+    when it refuses, the merge stays checked out and the owner is told (returned as the reason)."""
+    res = git("reset", "--keep", base)
+    if res.returncode != 0:
+        return f"could not put {base[:9]} back ({_git_tail(res, 200)}); the merge is still checked out"
+    log(f"put {base[:9]} back")
+    if rebuild_needed:
+        rebuild(log)
+    return ""
+
+
+def cmd_ship_change(args: argparse.Namespace) -> int:
+    def log(msg: str) -> None:
+        print(f"[{_now()}] {msg}", flush=True)
+
+    branch, request = str(args.branch or ""), int(args.request or 0)
+    state: Dict[str, Any] = {"state": "running", "phase": "ship", "kind": "code", "request": request, "branch": branch,
+                             "dry_run": bool(args.dry_run), "started": _now(), "base": "", "merge": "", "changes": [],
+                             "checks": [], "ship_baseline": {}, "ship_candidate": {}, "verdict": {}, "cycle": None,
+                             "pushed": False, "summary": ""}
+
+    def check(name: str, ok: bool, said: str) -> bool:
+        state["checks"].append({"check": name, "ok": bool(ok), "said": said})
+        return bool(ok)
+
+    def done(st: str, summary: str) -> int:
+        state.update(state=st, summary=summary[:400])
+        return _finish(state, SHIP_STATE)
+
+    if not check("lane branch", bool(BRANCH_RE.match(branch)), f"branch {branch}" if BRANCH_RE.match(branch) else
+                 "only a Claude Code lane branch (openfist/claude-<id>) is shipped by the loop"):
+        return done("refused", state["checks"][-1]["said"])
+    if not args.dry_run and not _acquire_lock():
+        return done("waiting", "another self-improvement cycle is still running (evaluation/self-improve/cycle.lock)")
+    ledger = si.Ledger.load(Path(args.ledger))
+    merged = built = False
+    base = ""
+    try:
+        if git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode != 0:
+            check("lane branch", False, f"there is no branch {branch}")
+            return done("refused", f"there is no branch {branch}")
+        base = head()
+        state["base"] = base
+        on = _git_out(git("rev-parse", "--abbrev-ref", "HEAD"))
+        if not check("on a branch", bool(base) and on not in ("", "HEAD"), f"on {on} at {base[:9]}" if base and on not in ("", "HEAD")
+                     else "the repo is not on a branch (detached HEAD), so nothing is merged"):
+            return done("refused", state["checks"][-1]["said"])
+        changes = branch_changes(base, branch)
+        state["changes"] = [f"{s} {p}" for s, p in changes][:40]
+        why = self_change.diff_refusal(changes)
+        if not check("where it writes", not why, why or f"{len(changes)} file(s), all where a self change may write, with a new test"):
+            return done("refused", why)
+        dirty = dirty_files()
+        if not check("clean tree", not dirty, "no uncommitted changes" if not dirty else
+                     f"uncommitted changes in {len(dirty)} file(s): " + ", ".join(dirty[:3])):
+            return done("refused" if args.dry_run else "waiting", state["checks"][-1]["said"])
+        listing = _host_call("job_list", {"running_only": True, "limit": 200})
+        busy = "the host could not list its jobs" if listing is None else busy_guard.why_busy(listing)
+        check("quiet host", not busy, busy or "no other host job is running")
+        reuse = night_baseline(base)
+        check("baseline", True, "tonight's baseline measured this commit; it is reused" if reuse else
+              "no baseline at this commit from tonight: the gate measures one first")
+        if args.dry_run:
+            plan = (f"would merge {branch} into {on} at {base[:9]} (--no-ff), rebuild and restart the service, bench the fixed "
+                    f"and held-out sets, keep only if nothing that passed now fails and the push's pre-push suite is green; "
+                    f"red = reset to {base[:9]} and rebuild")
+            return done("dry_run", ("dry run: " + plan + (f"; it would wait first: {busy}" if busy else ""))[:400])
+        if busy:
+            wait_for_quiet(log, give_up_s=QUIET_GIVE_UP_S)
+        watch = None if args.no_yield else PresenceWatch()
+        held = heldout_file()
+        if reuse is None:
+            base_fixed = run_bench("si-ship-base", args.repeats, None, watch, log)
+            base_held = run_bench("si-ship-base-heldout", args.repeats, held, watch, log)
+        else:
+            base_fixed, base_held = reuse
+        state["ship_baseline"] = {"fixed": bench_summary(base_fixed), "heldout": bench_summary(base_held)}
+        wait_for_quiet(log, give_up_s=QUIET_GIVE_UP_S)       # 11fz NG1: yields here, before anything changes
+        if dirty_files() or head() != base:
+            return done("waiting", "the repo changed while the baseline ran; the change waits for another night")
+        state["phase"] = "merge"
+        _write_state(state, SHIP_STATE)
+        res = git("merge", "--no-ff", "--no-edit", "-m", f"Self change {request}: merge {branch} (SI4 ship gate)", branch)
+        if res.returncode != 0:
+            git("merge", "--abort")
+            return done("refused", f"the branch does not merge cleanly onto {base[:9]}: {_git_tail(res, 200)}")
+        merged = True
+        state["merge"] = head()
+        log(f"merged {branch} as {state['merge'][:9]}")
+        built = True                                          # a half-built image is rebuilt from the recorded HEAD too
+        rebuild(log)
+        state["phase"] = "bench"
+        _write_state(state, SHIP_STATE)
+        cand_fixed = run_bench("si-ship", args.repeats, None, watch, log)
+        cand_held = run_bench("si-ship-heldout", args.repeats, held, watch, log)
+        state["ship_candidate"] = {"fixed": bench_summary(cand_fixed), "heldout": bench_summary(cand_held)}
+        verdict = si.gate_cycle(base_fixed, cand_fixed, base_held, cand_held)
+        if verdict["keep"]:
+            state["phase"] = "push"
+            ok, tail = push(log)
+            state["pushed"] = ok
+            if not ok:
+                verdict = dict(verdict, keep=False, reason=f"reverted: the bench was green but the pre-push suite was red ({tail})"[:300])
+        entry = ledger.record([], verdict, {}, {}, [], label=f"code {_now()[:10]} request {request}")
+        entry["kind"] = "code"
+        entry["code"] = {"request": request, "branch": branch, "base": base, "merge": state["merge"], "pushed": state["pushed"]}
+        entry["evidence"] = {"baseline": state["ship_baseline"], "candidate": state["ship_candidate"]}
+        ledger.save()
+        state["cycle"] = entry["cycle"]
+        state["verdict"] = {k: verdict.get(k) for k in ("keep", "reason", "fixed", "regressions", "heldout")}
+        if verdict["keep"]:
+            return done("kept", f"request {request}: shipped {state['merge'][:9]} ({branch}): {verdict['reason']}")
+        merged = False
+        stuck = roll_back_merge(base, built, log)
+        if stuck:
+            state["restore_error"] = stuck
+        return done("reverted", f"request {request}: {verdict['reason']}" + (f"; {stuck}" if stuck else ""))
+    except Yielded as why:
+        if merged:
+            try:
+                stuck = roll_back_merge(base, built, log)
+                if stuck:
+                    state["restore_error"] = stuck
+            except Exception as exc:  # noqa: BLE001
+                state["restore_error"] = str(exc)[:200]
+        return done("yielded", f"stopped: {why}; " + ("the recorded HEAD is back" if merged else "nothing was changed"))
+    except Exception as exc:  # noqa: BLE001 -- the gate must end with a result line and the recorded HEAD
+        if merged:
+            try:
+                stuck = roll_back_merge(base, built, log)
+                if stuck:
+                    state["restore_error"] = stuck
+            except Exception as exc2:  # noqa: BLE001
+                state["restore_error"] = str(exc2)[:200]
+        return done("failed", f"{type(exc).__name__}: {exc}")
+    finally:
+        if not args.dry_run:
+            _release_lock()
+
+
+def _entry(ledger: si.Ledger, cycle: Any) -> Dict[str, Any]:
+    return next((e for e in ledger.entries if e.get("cycle") == cycle), {})
+
+
+def revert_code(entry: Dict[str, Any], log: Callable[[str], None]) -> str:
+    """Undo a kept code entry: `git revert -m 1` of its merge, pushed (the pre-push suite again). Raises with the repo as
+    it was when anything refuses: a dirty tree, a revert that conflicts, or a red push."""
+    merge = str((entry.get("code") or {}).get("merge") or "")
+    if not re.fullmatch(r"[0-9a-f]{7,40}", merge):
+        raise RuntimeError("the ledger entry names no merge commit")
+    dirty = dirty_files()
+    if dirty:
+        raise RuntimeError(f"the working folder has uncommitted changes ({', '.join(dirty[:3])}); nothing was undone")
+    wait_for_quiet(log, give_up_s=QUIET_GIVE_UP_S)
+    res = git("revert", "--no-edit", "-m", "1", merge)
+    if res.returncode != 0:
+        git("revert", "--abort")
+        raise RuntimeError(f"git revert of {merge[:9]} did not apply cleanly ({_git_tail(res, 200)}); nothing was undone")
+    revert = head()
+    ok, tail = push(log)
+    if not ok:
+        git("reset", "--keep", "HEAD~1")
+        raise RuntimeError(f"the pre-push suite was red on the revert ({tail}); nothing was undone")
+    log(f"reverted {merge[:9]} as {revert[:9]}")
+    return revert
+
+
+def undo_newest(ledger: si.Ledger, reason: str, log: Callable[[str], None], dry_run: bool = False
+                ) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
+    """The one undo, for "undo the last self change" and a rollback night alike: the newest live kept entry. Settings come
+    out of the .env block; a code entry (SI4) is reverted in git and the image rebuilt. The ledger is saved only once the
+    change is really gone, so a refused revert leaves the entry live."""
+    line = ledger.undo_last(reason)
+    if line is None:
+        return None, {}
+    entry = _entry(ledger, line.get("undoes"))
+    extra: Dict[str, Any] = {"kind": str(entry.get("kind") or "settings")}
+    if extra["kind"] == "code":
+        extra["request"] = (entry.get("code") or {}).get("request")
+    if dry_run:
+        return line, extra
+    if extra["kind"] == "code":
+        extra["revert"] = revert_code(entry, log)
+        ledger.save()
+        rebuild(log)
+    else:
+        ledger.save()
+        extra["kept_values"] = _commit_block(ledger, log)
+        restart(False, log)
+    return line, extra
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
@@ -693,6 +1003,15 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     u.add_argument("--reason", default="")
     u.add_argument("--dry-run", action="store_true")
     u.set_defaults(func=cmd_undo)
+
+    sc = sub.add_parser("ship-change", help="11fr SI4: the ship gate for a green self-change branch (merge, rebuild, bench, keep or roll back)")
+    sc.add_argument("--branch", required=True, help="the Claude Code lane branch, openfist/claude-<id>")
+    sc.add_argument("--request", type=int, required=True, help="the change request it was built for")
+    sc.add_argument("--ledger", default=str(DEFAULT_LEDGER))
+    sc.add_argument("--repeats", type=int, default=2)
+    sc.add_argument("--dry-run", action="store_true", help="every check and the plan; no git write, no restart, no bench")
+    sc.add_argument("--no-yield", action="store_true", help="do not stop when the owner comes back (asked for by the owner)")
+    sc.set_defaults(func=cmd_ship_change)
 
     s = sub.add_parser("status", help="what the loop has changed so far, and why")
     s.add_argument("--ledger", default=str(DEFAULT_LEDGER))

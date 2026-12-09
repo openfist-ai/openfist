@@ -389,7 +389,7 @@ async def _run_forever(db_path: Any, actions: Dict[str, Action], ports_factory: 
                 await reliability.collect(db_path, ports_factory())
             if self_loop.enabled():                        # 11fr: the nightly row is seeded once; an armed night starts when ready
                 self_loop.ensure_schedule(db_path)
-            if self_loop.active(db_path):
+            if self_loop.active(db_path) or self_loop.ship_due(db_path):   # 11fr SI4: a green self change arms the ship gate
                 await self_loop.tick(db_path, ports_factory())
             if semantic_index.available() and not model_residency.lent_to():   # 11cl; 11dv: not while the card is lent: one batch of embeddings per tick, in a thread, until nothing is pending
                 await asyncio.to_thread(semantic_index.tick, db_path)

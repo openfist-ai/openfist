@@ -18,6 +18,10 @@ reliability line move), and a kept change opens a tray note. Before a new night,
 against his real runs since (self_improve.real_runs_verdict): worse, and that night rolls it back instead.
 "undo the last self change" undoes the newest kept change now.
 
+SI4's ship gate rides the same rows (mode `ship`): after the night's cycle, a green self-change branch (self_change.
+ship_target) arms one ship row that night; the ticker starts loop.py `ship-change` detached when the card is free and he
+is away, under the night's hold and the repo's, and reads its result back the same way (self_change.after_ship).
+
 The judge (self_improve.gate_cycle, the bench, the held-out set) is not the model and is not editable by the loop:
 this file and scripts/selfimprove/ are in self_improve.PROTECTED_PATHS.
 """
@@ -62,7 +66,8 @@ _SCHEMA = (
 _COLS = ("id", "armed_at", "started_at", "finished_at", "status", "mode", "pid", "log", "kept", "summary", "note", "result_json")
 GATE_STATES = ("kept", "reverted", "nothing_to_try", "measured")   # the cycle ran to its end while he was away
 DONE_STATES = ("kept", "reverted", "nothing_to_try", "measured", "yielded", "failed", "lost", "skipped", "rolled_back", "undone",
-               "nothing_to_undo")
+               "nothing_to_undo", "refused", "waiting", "dry_run")   # the last three: the ship gate (SI4)
+SHIP_AFTER_NIGHT_H = 8.0      # a ship row arms only within this long after the night's cycle finished, one a night
 
 
 def enabled() -> bool:
@@ -277,6 +282,24 @@ def arm(db: Any, mode: str = "night", now: Optional[datetime] = None) -> Dict[st
     return _rows(db, "WHERE id=?", (rid,), 1)[0]
 
 
+def ship_due(db: Any, now: Optional[datetime] = None) -> bool:
+    """11fr SI4: arm the ship gate? Only when nothing is armed or running, a green self-change branch waits (at night on
+    his clock), tonight's cycle has finished, and no ship row was armed in the last 12 hours (one attempt a night: a
+    yield or a busy repo waits for the next night, so a refusal can never loop)."""
+    now = now or _now()
+    try:
+        if not enabled() or current(db) is not None or self_change.ship_target(db, now) is None:
+            return False
+        night = _rows(db, "WHERE mode='night' AND finished_at IS NOT NULL AND finished_at != ''", (), 1)
+        finished = _parse(night[0]["finished_at"]) if night else None
+        if finished is None or (now - finished).total_seconds() > SHIP_AFTER_NIGHT_H * 3600:
+            return False
+        recent = _rows(db, "WHERE mode='ship' AND armed_at >= ?", (_iso(now - timedelta(hours=self_change.ONE_A_NIGHT_HOURS)),), 1)
+        return not recent
+    except Exception:  # noqa: BLE001 -- a ship that cannot be judged is not started
+        return False
+
+
 def _set(db: Any, rid: int, **fields: Any) -> None:
     if not fields:
         return
@@ -361,7 +384,7 @@ async def _not_ready(db: Any, ports: Any, mode: str, now: datetime) -> str:
     busy = busy_guard.why_busy(listing)
     if busy:
         return busy
-    if mode != "night":
+    if mode not in ("night", "ship"):      # the ship gate restarts the service too: only while he is away
         return ""
     if now.timestamp() - float(_STATE["asked"]) < ASK_EVERY_S:
         return "waiting to ask whether you are away"
@@ -378,10 +401,18 @@ async def _not_ready(db: Any, ports: Any, mode: str, now: datetime) -> str:
 async def launch(db: Any, ports: Any, row: Dict[str, Any], *, rollback_reason: str = "", dry_run: bool = False,
                  now: Optional[datetime] = None) -> Dict[str, Any]:
     mode = str(row.get("mode") or "night")
-    cmd = loop_command(mode, rollback_reason, dry_run)
+    label, holds = busy_guard.NIGHT_LABEL, [busy_guard.NIGHT_HOLD]
+    if mode == "ship":                    # 11fr SI4: the ship gate for the oldest green self-change branch
+        req = self_change.ship_target(db, now or _now())
+        if req is None:
+            _set(db, row["id"], status="skipped", finished_at=_iso(now or _now()), summary="nothing to ship (no green self-change branch at night)")
+            return {"ok": True, "state": "skipped", "summary": "Nothing to ship."}
+        cmd, label, holds = self_change.ship_command(req), self_change.SHIP_LABEL, holds + self_change.ship_holds(db)
+    else:
+        cmd = loop_command(mode, rollback_reason, dry_run)
     try:
-        res = await ports.execute_tool(tool="job_start", args={"script": cmd, "language": "auto", "label": busy_guard.NIGHT_LABEL,
-                                                               "holds": [busy_guard.NIGHT_HOLD], "on_busy": "refuse"},
+        res = await ports.execute_tool(tool="job_start", args={"script": cmd, "language": "auto", "label": label,
+                                                               "holds": holds, "on_busy": "refuse"},
                                        timeout_seconds=60)   # 11fz NG1: its own named hold, so other sessions see the night
     except Exception as exc:  # noqa: BLE001
         res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
@@ -450,6 +481,13 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
             result["self_change"] = await self_change.after_night(db, ports, result.get("unanswered") or [], build=mode == "night", now=now)
         except Exception as exc:  # noqa: BLE001 -- never costs the night its result
             result["self_change"] = {"error": str(exc)[:200]}
+    try:   # 11fr SI4: the ship gate's result moves its request; an undone code change is reverted
+        if mode == "ship":
+            result["self_change"] = self_change.after_ship(db, result, now=now)
+        elif state in ("undone", "rolled_back"):
+            self_change.after_undo(db, result)
+    except Exception as exc:  # noqa: BLE001 -- never costs the run its result
+        result["self_change"] = {"error": str(exc)[:200]}
     _set(db, row["id"], status=state, finished_at=_iso(now), kept=1 if state == "kept" else 0, summary=summary,
          result_json=json.dumps(result)[:20000])
     base = result.get("baseline") or {}
@@ -460,7 +498,9 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
             distill.mark_verified(db, str(v["run_id"]), "bench", f"night bench: {str(v.get('task') or '')[:120]}")
     ledger.record(db, source="self", action="self.cycle", target=str(row.get("mode") or "night"), ok=state != "failed",
                   summary=f"{state}: {summary}"[:300], detail={"cycle": result.get("cycle")})
-    if state == "kept":
+    if mode == "ship":
+        pass                              # after_ship opened its own note, in its own words
+    elif state == "kept":
         ledger.tray_open(db, "note", "I tuned myself last night and kept the change", detail=summary, say="how are you improving", source="self")
     elif state in ("rolled_back", "undone"):
         ledger.tray_open(db, "note", "I took back a self change", detail=summary, say="how are you improving", source="self")
@@ -471,10 +511,12 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
 
 async def tick(db: Any, ports: Any, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
     """One scheduler tick: launch an armed night when it may start, or read back a running one."""
+    now = now or _now()
     row = current(db)
     if not row:
-        return None
-    now = now or _now()
+        if not ship_due(db, now):         # 11fr SI4: a green self-change branch arms the ship gate after the night
+            return None
+        row = arm(db, mode="ship", now=now)
     if row["status"] == "running":
         return await collect(db, ports, row, now)
     armed = _parse(row.get("armed_at")) or now
