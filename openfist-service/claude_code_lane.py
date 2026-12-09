@@ -130,6 +130,19 @@ async def _call(ports: Any, tool: str, args: Dict[str, Any], timeout: int = 60) 
     return _inner(await cloud_lane._owner_tool(ports)(tool=tool, args=args, timeout_seconds=timeout))  # pylint: disable=protected-access
 
 
+async def status(ports: Any) -> Dict[str, Any]:
+    """11fw: the one question "is Claude Code here?" -- asked of the host agent's single lookup (claude_code.locate:
+    PATH, the registry's PATH, standalone installs, then the desktop app's own copy), fresh every time, never cached.
+    The D3 lane, "claude code status" and the self-improvement `self` kind all ask through here."""
+    return await _call(ports, "claude_code_status", {})
+
+
+def installed_text(st: Dict[str, Any]) -> str:
+    """'Claude Code is installed: version 2.1.335 (Claude Code), the Claude desktop app's copy, at <path>.'"""
+    where = str((st or {}).get("where") or "").strip() or str((st or {}).get("version") or (st or {}).get("path") or "").strip()
+    return f"Claude Code is installed: {where}." if where else "Claude Code is installed."
+
+
 def install_offer(st: Dict[str, Any]) -> str:
     how = (st or {}).get("install") or {}
     if not how:
@@ -160,7 +173,7 @@ async def answer(ports: Any, db_path: Any, *, run_id: Any, goal: str, ctx: Dict[
     if not project:
         return ""
     try:
-        st = await _call(ports, "claude_code_status", {})
+        st = await status(ports)
     except Exception as exc:  # noqa: BLE001 - the host is not answering: the API lane still can
         ledger.record(db_path, source="cloud", action="cloud.claude_code", target=str(project.get("name")), ok=False,
                       run_id=str(run_id), summary=f"Claude Code status failed: {str(exc)[:200]}")
@@ -280,12 +293,12 @@ async def collect_pending(ports: Any, db_path: Any) -> int:
 async def manage(what: str, ports: Any, db_path: Any, *, run_id: str, args: Optional[Dict[str, Any]] = None) -> Tuple[bool, Dict[str, Any], str]:
     """'install claude code' and 'claude code status' (routed by cloud_lane's phrases)."""
     try:
-        st = await _call(ports, "claude_code_status", {})
+        st = await status(ports)
     except Exception as exc:  # noqa: BLE001
         return False, {}, f"I couldn't reach the host agent to check Claude Code: {str(exc)[:200]}"
     if what == "claude_code_install":
         if st.get("installed"):
-            return True, {"installed": True}, f"Claude Code is already installed ({st.get('version') or st.get('path')})."
+            return True, {"installed": True}, "Already there. " + installed_text(st)
         if not st.get("install"):
             return False, {"installed": False}, install_offer(st)
         try:
@@ -301,7 +314,7 @@ async def manage(what: str, ports: Any, db_path: Any, *, run_id: str, args: Opti
             f"Installing Claude Code with {how.get('how')} (job {res.get('job')}). It takes a minute or two; "
             "\"claude code status\" says when it is there. Then ask for the code change again.")
     await collect_pending(ports, db_path)
-    head = (f"Claude Code is installed ({st.get('version') or st.get('path')})." if st.get("installed") else install_offer(st))
+    head = installed_text(st) if st.get("installed") else install_offer(st)
     recent = runs(db_path, limit=3)
     lines = [head] + [f"- {r['id']}: {r['project']}, {r['status']}" + (f", ${float(r['cost_usd'] or 0):.2f}" if r.get("cost_usd") is not None else "")
                       + f", branch {r['branch']}" for r in recent]

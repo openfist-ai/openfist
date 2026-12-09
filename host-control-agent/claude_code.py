@@ -62,33 +62,224 @@ def windows() -> bool:
     return sys.platform.startswith("win")
 
 
-# --------------------------------------------------------------------------- where it is, and how it gets here
-def candidates() -> List[Path]:
-    home = Path(os.path.expanduser("~"))
-    if windows():
-        local = Path(os.getenv("LOCALAPPDATA", "") or (home / "AppData" / "Local"))
-        appdata = Path(os.getenv("APPDATA", "") or (home / "AppData" / "Roaming"))
-        return [home / ".local" / "bin" / "claude.exe", local / "Microsoft" / "WinGet" / "Links" / "claude.exe",
-                appdata / "npm" / "claude.cmd"]
-    return [home / ".local" / "bin" / "claude", Path("/opt/homebrew/bin/claude"), Path("/usr/local/bin/claude")]
+# --------------------------------------------------------------------------- where it is (11fw: one lookup, every time)
+# The owner, 2026-12-08: "Claude code is already installed on <his PC>." It was -- as the copy the Claude desktop app
+# keeps (%LOCALAPPDATA%\Claude-Data\claude_<package>\claude-code\<version>\<hash>\claude.exe), which is on no PATH,
+# so `claude code status` and D3 said "not installed". `locate()` is the only place that looks for Claude Code
+# (tests/test_claude_code_locate.py fails any other lookup). It is asked again every time, never cached: the desktop
+# app updates its copy and the version folder changes under it.
+#
+# Order: the process PATH; the user and machine PATH as the registry has them now (this agent's environment can be
+# older than an install); the standalone install places (native installer, npm, winget, scoop, pnpm, bun, Volta,
+# Homebrew); then the desktop app's own copy, newest version first. A standalone install wins over the app's copy.
+# Each candidate must answer `--version` (a stale version folder that no longer runs is skipped, and said so).
+
+Env = Dict[str, str]
+SYSTEM_BIN_DIRS = (("Homebrew", "/opt/homebrew/bin"), ("Homebrew or npm", "/usr/local/bin"))   # Mac/Linux, outside the home
+
+
+def _os() -> str:
+    """windows | darwin | linux -- the one place the layouts below branch on (tests fake it)."""
+    return "windows" if windows() else ("darwin" if sys.platform == "darwin" else "linux")
+
+
+def _exe_names() -> Tuple[str, ...]:
+    return ("claude.exe", "claude.cmd") if _os() == "windows" else ("claude",)
+
+
+def registry_path_dirs() -> List[str]:
+    """The user and machine PATH as the registry holds them now (Windows); [] elsewhere."""
+    if _os() != "windows":
+        return []
+    try:
+        import winreg  # noqa: PLC0415 - Windows only
+    except ImportError:
+        return []
+    out: List[str] = []
+    for hive, sub in ((winreg.HKEY_CURRENT_USER, "Environment"),
+                      (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+        try:
+            with winreg.OpenKey(hive, sub) as key:
+                value = winreg.QueryValueEx(key, "Path")[0]
+        except OSError:
+            continue
+        out += [os.path.expandvars(p.strip()) for p in str(value or "").split(";") if p.strip()]
+    return out
+
+
+def _env_path(env: Env, name: str, default: Path) -> Path:
+    value = str(env.get(name) or "").strip()
+    return Path(value) if value else default
+
+
+def standalone_candidates(env: Optional[Env] = None, home: Optional[Path] = None) -> List[Tuple[str, Path]]:
+    """(how it was installed, where its launcher would be), in the order they are tried."""
+    env = dict(os.environ if env is None else env)
+    home = Path(home or os.path.expanduser("~"))
+    out: List[Tuple[str, Path]] = []
+    if _os() == "windows":
+        local = _env_path(env, "LOCALAPPDATA", home / "AppData" / "Local")
+        roaming = _env_path(env, "APPDATA", home / "AppData" / "Roaming")
+        out.append(("native installer", home / ".local" / "bin" / "claude.exe"))
+        npm = _env_path(env, "NPM_CONFIG_PREFIX", roaming / "npm")
+        out += [("npm", npm / "claude.cmd"), ("npm", npm / "claude.exe")]
+        out.append(("winget", local / "Microsoft" / "WinGet" / "Links" / "claude.exe"))
+        packages = local / "Microsoft" / "WinGet" / "Packages"
+        if packages.is_dir():
+            out += [("winget", p / "claude.exe") for p in sorted(packages.glob("Anthropic.ClaudeCode*"), reverse=True)]
+        scoop = _env_path(env, "SCOOP", home / "scoop")
+        out.append(("scoop", scoop / "shims" / "claude.exe"))
+        pnpm = _env_path(env, "PNPM_HOME", local / "pnpm")
+        out += [("pnpm", pnpm / "claude.cmd"), ("pnpm", pnpm / "claude.exe")]
+        out.append(("bun", _env_path(env, "BUN_INSTALL", home / ".bun") / "bin" / "claude.exe"))
+        out.append(("Volta", _env_path(env, "VOLTA_HOME", local / "Volta") / "bin" / "claude.exe"))
+        return out
+    out.append(("native installer", home / ".local" / "bin" / "claude"))
+    out.append(("native installer", home / ".claude" / "local" / "claude"))
+    out += [(how, Path(folder) / "claude") for how, folder in SYSTEM_BIN_DIRS]
+    if str(env.get("NPM_CONFIG_PREFIX") or "").strip():
+        out.append(("npm", Path(env["NPM_CONFIG_PREFIX"]) / "bin" / "claude"))
+    out.append(("npm", home / ".npm-global" / "bin" / "claude"))
+    if str(env.get("PNPM_HOME") or "").strip():
+        out.append(("pnpm", Path(env["PNPM_HOME"]) / "claude"))
+    out.append(("bun", _env_path(env, "BUN_INSTALL", home / ".bun") / "bin" / "claude"))
+    out.append(("Volta", _env_path(env, "VOLTA_HOME", home / ".volta") / "bin" / "claude"))
+    return out
+
+
+def desktop_app_roots(env: Optional[Env] = None, home: Optional[Path] = None) -> List[Path]:
+    """The desktop app's `claude-code` folders (its application-data directory holds `claude-code/`)."""
+    env = dict(os.environ if env is None else env)
+    home = Path(home or os.path.expanduser("~"))
+    roots: List[Path] = []
+    if _os() == "windows":
+        local = _env_path(env, "LOCALAPPDATA", home / "AppData" / "Local")
+        roaming = _env_path(env, "APPDATA", home / "AppData" / "Roaming")
+        data = local / "Claude-Data"
+        if data.is_dir():
+            roots += sorted(data.glob("claude_*/claude-code"))
+        roots += [local / "Claude-3p" / "claude-code", roaming / "Claude" / "claude-code", roaming / "Claude-3p" / "claude-code"]
+        packages = local / "Packages"
+        if packages.is_dir():
+            roots += sorted(packages.glob("Claude_*/LocalCache/Roaming/Claude/claude-code"))
+    elif _os() == "darwin":
+        support = home / "Library" / "Application Support"
+        roots += [support / "Claude" / "claude-code", support / "Claude-3p" / "claude-code"]
+    else:
+        config = _env_path(env, "XDG_CONFIG_HOME", home / ".config")
+        roots += [config / "Claude" / "claude-code", config / "Claude-3p" / "claude-code"]
+    return [r for r in roots if r.is_dir()]
+
+
+def _version_key(name: str) -> Tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", name)[:4])
+
+
+def desktop_app_candidates(env: Optional[Env] = None, home: Optional[Path] = None) -> List[Tuple[str, Path]]:
+    """The app's copies, newest version first; inside a version, the newest build folder first. The layout below the
+    version folder is not fixed (Windows: <hash>\\claude.exe; a Mac bundle may be claude.app/Contents/MacOS/claude),
+    so each version folder is walked a few levels for the launcher by name."""
+    names = set(_exe_names())
+    found: List[Tuple[Tuple[int, ...], float, Path]] = []
+    for root in desktop_app_roots(env, home):
+        for version in root.iterdir():
+            if not version.is_dir() or not _version_key(version.name):
+                continue
+            base = len(version.parts)
+            for folder, dirs, files in os.walk(version):
+                if len(Path(folder).parts) - base >= 4:
+                    dirs[:] = []                          # deep enough: a launcher is never further down
+                for name in files:
+                    if name in names:
+                        path = Path(folder) / name
+                        try:
+                            mtime = path.stat().st_mtime
+                        except OSError:
+                            mtime = 0.0
+                        found.append((_version_key(version.name), mtime, path))
+    found.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    return [("the Claude desktop app's copy", p) for _, _, p in found]
+
+
+def _answers(path: str) -> Tuple[bool, str]:
+    """Does it run? (True, its version line) -- or (False, why). With no runner bound, being there is enough."""
+    run = _CTX.get("run_quiet")
+    if not run:
+        return True, ""
+    try:
+        cp = run([path, "--version"], timeout=30)
+    except Exception as exc:  # noqa: BLE001 - a launcher that does not start is skipped, with the reason
+        return False, f"--version failed: {str(exc)[:120]}"
+    out = str(getattr(cp, "stdout", "") or "").strip()
+    if getattr(cp, "returncode", 0) != 0 or not out:
+        return False, f"--version answered {getattr(cp, 'returncode', '?')} with no version"
+    return True, out.splitlines()[0][:80]
+
+
+def locate(which: Callable[[str], Optional[str]] = shutil.which, *, env: Optional[Env] = None, home: Optional[Path] = None,
+           registry: Optional[Callable[[], List[str]]] = None,
+           answers: Optional[Callable[[str], Tuple[bool, str]]] = None) -> Dict[str, Any]:
+    """Where Claude Code is right now: {path, kind (standalone | desktop-app | ""), how, version, skipped}."""
+    answers = answers or _answers
+    registry = registry or registry_path_dirs
+    skipped: List[Dict[str, str]] = []
+    seen = set()
+
+    def take(kind: str, how: str, path: Any) -> Optional[Dict[str, Any]]:
+        key = os.path.normcase(str(path))
+        if not path or key in seen:
+            return None
+        seen.add(key)
+        ok, said = answers(str(path))
+        if not ok:
+            skipped.append({"path": str(path), "why": said})
+            return None
+        return {"path": str(path), "kind": kind, "how": how, "version": said, "skipped": skipped}
+
+    first = which("claude")
+    if first:
+        hit = take("standalone", "on PATH", first)
+        if hit:
+            return hit
+    for folder in registry():
+        for name in _exe_names():
+            p = Path(folder) / name
+            if p.is_file():
+                hit = take("standalone", "on the PATH in the registry", p)
+                if hit:
+                    return hit
+    for how, p in standalone_candidates(env, home):
+        if p.is_file():
+            hit = take("standalone", how, p)
+            if hit:
+                return hit
+    for how, p in desktop_app_candidates(env, home):
+        hit = take("desktop-app", how, p)
+        if hit:
+            return hit
+    return {"path": "", "kind": "", "how": "", "version": "", "skipped": skipped}
 
 
 def find_claude(which: Callable[[str], Optional[str]] = shutil.which) -> str:
-    found = which("claude")
-    if found:
-        return str(found)
-    for p in candidates():
-        if p.is_file():
-            return str(p)
-    return ""
+    return str(locate(which)["path"])
+
+
+def where_text(found: Dict[str, Any]) -> str:
+    """'version 2.1.335 (Claude Code), the Claude desktop app's copy, at <path>' -- for the status line."""
+    if not found.get("path"):
+        return ""
+    how = str(found.get("how") or "")
+    source = how if found.get("kind") == "desktop-app" else f"a standalone install ({how})"
+    version = str(found.get("version") or "").strip()
+    return (f"version {version}, " if version else "") + f"{source}, at {found['path']}"
 
 
 def installer(which: Callable[[str], Optional[str]] = shutil.which) -> Optional[Dict[str, str]]:
     """The first install route this PC has: the signed package manager first, npm last. None: nothing to install with."""
     routes: List[Tuple[str, str]] = []
-    if windows():
+    if _os() == "windows":
         routes.append(("winget", "winget install --id Anthropic.ClaudeCode -e --silent --accept-source-agreements --accept-package-agreements"))
-    elif sys.platform == "darwin":
+    elif _os() == "darwin":
         routes.append(("brew", "brew install --cask claude-code"))
     routes.append(("npm", "npm install -g @anthropic-ai/claude-code@latest"))
     for tool, command in routes:
@@ -98,16 +289,12 @@ def installer(which: Callable[[str], Optional[str]] = shutil.which) -> Optional[
 
 
 def status(which: Callable[[str], Optional[str]] = shutil.which) -> Dict[str, Any]:
-    path = find_claude(which)
-    version = ""
-    if path and _CTX.get("run_quiet"):
-        try:
-            cp = _CTX["run_quiet"]([path, "--version"], timeout=20)
-            version = str(getattr(cp, "stdout", "") or "").strip().splitlines()[0][:80] if getattr(cp, "stdout", "") else ""
-        except Exception:  # noqa: BLE001 - a version we cannot read is not a missing install
-            version = ""
-    return {"ok": True, "installed": bool(path), "path": path, "version": version,
-            "install": None if path else installer(which), "git": bool(which("git"))}
+    """claude_code_status: which copy it found, where, and its version; the install offer only when there is none."""
+    found = locate(which)
+    path = str(found.get("path") or "")
+    return {"ok": True, "installed": bool(path), "path": path, "version": str(found.get("version") or ""),
+            "kind": str(found.get("kind") or ""), "how": str(found.get("how") or ""), "where": where_text(found),
+            "skipped": list(found.get("skipped") or [])[:6], "install": None if path else installer(which), "git": bool(which("git"))}
 
 
 # --------------------------------------------------------------------------- the job's script

@@ -110,7 +110,8 @@ def test_a_run_refuses_what_it_cannot_do(host, tmp_path, monkeypatch):
 
 
 def test_a_missing_claude_code_is_an_install_offer(monkeypatch):
-    monkeypatch.setattr(H, "find_claude", lambda which=None: "")
+    # 11fw: status asks the one lookup (locate); faked here so the test never depends on this PC's install
+    monkeypatch.setattr(H, "locate", lambda which=None, **k: {"path": "", "kind": "", "how": "", "version": "", "skipped": []})
     st = H.status(lambda tool: "/usr/bin/npm" if tool == "npm" else None)
     assert st["installed"] is False and st["install"]["how"] == "npm" and "@anthropic-ai/claude-code" in st["install"]["command"]
     assert H.status(lambda tool: None)["install"] is None
