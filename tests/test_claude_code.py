@@ -287,7 +287,9 @@ def test_a_tasks_sub_run_carries_his_yes_unless_never(db):
     assert _run(CO.at_start(db, run_id="23", goal="read the page", ctx={"task_cloud": "anthropic"}, set_lane=lambda **k: None)) == ""
 
 
-def test_a_tasks_step_calls_use_claude_under_always_when_it_failed_twice(db, monkeypatch):
+def test_a_tasks_step_calls_stay_local_even_under_always_when_it_failed_twice(db, monkeypatch):
+    """10au D3R (amends 11fs item 4): background work never reaches Claude on OpenFist's own say; the offer waits in the
+    tray, and only his own words for a task take that task to Claude (the next test)."""
     t = {"id": 5, "goal": "research GPUs", "state": {"fails": 2}}
     assert _run(CO.task_lane(db, {"id": 4, "goal": "g", "state": {"fails": 1}})) == {}
     monkeypatch.setattr(P, "ask", None)
@@ -295,9 +297,8 @@ def test_a_tasks_step_calls_use_claude_under_always_when_it_failed_twice(db, mon
     assert any("Claude could help" in i["title"] for i in ledger.tray_items(db))
     CO._OFFERED.clear()
     P.set_decision(db, "cloud", "always", "always allow using Claude")
-    got = _run(CO.task_lane(db, {"id": 6, "goal": "research GPUs", "state": {"bad_steps": 2}}))
-    assert got["cloud"] == "anthropic" and got["cloud_why"].startswith("offer")
-    assert _run(CO.task_lane(db, {"id": 6, "goal": "research GPUs", "state": {}}))["cloud"] == "anthropic"   # kept for the task
+    assert _run(CO.task_lane(db, {"id": 6, "goal": "research GPUs", "state": {"bad_steps": 2}})) == {}
+    assert sum("Claude could help: research GPUs" in i["title"] for i in ledger.tray_items(db)) >= 1
 
 
 def test_a_task_made_with_his_words_runs_its_steps_on_claude(db):

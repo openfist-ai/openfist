@@ -207,7 +207,7 @@ def test_every_category_carries_a_meaning_and_a_place_to_look():
         assert isinstance(rank, int) and meaning and where
     used = {"server_error", "host_agent_error", "guard_blocked", "tool_arg_shape", "timeout",
             "planner_loop", "perception_gap", "verifier_miscall", "skill_regression",
-            "no_action_taken", "wrong_content", "unknown"}
+            "no_action_taken", "wrong_content", "unknown", "other_lane"}   # 10au D3R: a run that left the local road
     assert used == set(triage.CATEGORIES)
 
 

@@ -148,3 +148,6 @@ security/env-backups/
 scripts/bench/results/
 # 11eu: test fixtures are part of the suite; *.txt above hid the W3.4 build captures from git (found by export --verify)
 !tests/fixtures/**/*.txt
+# 10au D3R (2026-12-09): skill drafts are this install's own learning (11ai). They stay in the folder for the owner to
+# read and promote (move one up into skill-packs/), never swept into a commit or the public export.
+skill-packs/drafts/*.json

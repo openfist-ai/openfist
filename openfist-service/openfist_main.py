@@ -102,6 +102,7 @@ import catalog_refresh
 import cloud_lane
 import claude_offer  # 11fs D2: OpenFist offers Claude when it would help, through the permission door
 import claude_code_lane  # 11fs D3: a code change on Claude goes to Claude Code, headless, in a worktree; never merged
+import run_marker  # 10au D3R: the bench, schedules and tasks are marked; a marked run never spends his key on Claude
 import community_discord   # 11fm: the community Discord -- docs-only answers, no tools, the host holds the token
 import deliverable   # 11fo: what the owner asked to get back decides the road (a text, a file, an act), not the nouns in his sentence
 import feeds
@@ -8101,6 +8102,7 @@ class ChatRequest(BaseModel):
 class AgentRequest(BaseModel):
     goal: str = Field("", description="Objective for the agent")
     conversation_id: Optional[str] = Field(None, description="11br: the chat this goal continues; its last turns travel with the goal")
+    unattended: Optional[str] = Field(None, description="10au D3R: who sent it when nobody is at the window (bench); such a run stays local")
     model: Optional[str] = Field(None, description="Override model name")
     max_steps: Optional[int] = Field(None, ge=1, le=20)
     tool_timeout_seconds: Optional[int] = Field(None, ge=1, le=300)
@@ -11819,6 +11821,9 @@ async def runner_execute_tool(tool: str, args: Dict[str, Any], timeout_seconds: 
         return {"ok": False, "tool": tool, "args": credential_gate.scrub(dict(args or {})),
                 "error": "the cloud lane is the owner's: it runs only when a request says \"use the cloud for this\" (11cx)",
                 "refused": "owner_lane"}
+    _local_only = run_marker.refusal(get_observability_context(), safe_tool)   # 10au D3R: the net -- a marked unattended run never spends his key
+    if _local_only:
+        return {"ok": False, "tool": tool, "args": credential_gate.scrub(dict(args or {})), "error": _local_only, "refused": "unattended"}
     _machine = str(get_observability_context().get("machine") or "")
     _host = None
     if _machine:
@@ -18221,7 +18226,8 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
         goal, _cloud_want = cloud_lane.split_request(goal)   # 11cx: "use the cloud for this: ..." is THIS run's lane; nothing else ever goes there
         goal, _machine = fleet.split_request(goal, fleet.member_names(str(get_memory_db_path())))   # 11da: "on <member>: ..." addresses THIS run to that machine
         goal = corrections.fold(goal, recent_turns)   # 11fu b (run 577): "I'm looking for a macbook, not a flight" is the request before it, corrected
-    _cloud = ""
+    _unattended = run_marker.normalize(getattr(payload, "unattended", None)) or run_marker.kind(get_observability_context())
+    _cloud, _cloud_want = "", ("" if _unattended else _cloud_want)   # 10au D3R: words in an unattended goal (the bench's, a task's model-written request) never pick the cloud; his Claude words for a task travel as task_cloud
     if _cloud_want and permissions.cloud_decision(str(get_memory_db_path()), attended=True, own_words=True) == "never":
         raise HTTPException(status_code=409, detail=permissions.cloud_never_reply())   # 11fs: his "never" holds, and says how to change it
     if _cloud_want:
@@ -18235,7 +18241,8 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
     run_started_perf = time.perf_counter()
     metrics_increment("agent_runs_total", 1)
     ensure_observability_context(prefix="agent", run_id=run_id, phase="agent_run", step=0)
-    set_observability_context_fields(cloud=_cloud or None, machine=_machine or None, via_channel=(str(getattr(payload, "conversation_id", "") or "") == "channel") or None)   # 11cx: every model call of this run reads it; absent = local. 11da: every tool call reads machine
+    set_observability_context_fields(cloud=_cloud or None, machine=_machine or None, via_channel=(str(getattr(payload, "conversation_id", "") or "") == "channel") or None,
+                                     unattended=_unattended or None, claude_code_named=(bool(_cloud) and claude_code_lane.names_claude_code(requested_goal)) or None)   # 10au D3R   # 11cx: every model call of this run reads it; absent = local. 11da: every tool call reads machine
     _cloud = await claude_offer.at_start(str(get_memory_db_path()), run_id=run_id, goal=goal, ctx=get_observability_context(), channel=str(getattr(payload, "conversation_id", "") or "") == "channel", set_lane=set_observability_context_fields, current=_cloud)   # 11fs D2: a code change, or past the local context
 
     model = get_model(payload.model)

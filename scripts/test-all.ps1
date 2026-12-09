@@ -74,7 +74,7 @@ if ($Live) {
     }
     if ($live -eq 0) {
         Write-Host "  running one real agent goal (open Notepad, type a line, close it) ..."
-        $body = '{"goal":"open notepad and type exactly: test-all smoke","max_steps":8}'
+        $body = '{"goal":"open notepad and type exactly: test-all smoke","max_steps":8,"unattended":"bench"}'
         try {
             $t0 = Get-Date
             $r = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/api/agent -Body $body -ContentType "application/json" -TimeoutSec 600

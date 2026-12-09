@@ -116,6 +116,7 @@ httpx = _http  # the rest of the file keeps its httpx-style calls
 
 HERE = Path(__file__).resolve().parent
 OPENFIST_URL = os.getenv("OPENFIST_URL", "http://127.0.0.1:8080").rstrip("/")
+UNATTENDED = "bench"   # 10au D3R: every request the bench sends says nobody is at the window, so it never reaches Claude
 HOST_URL = os.getenv("OPENFIST_HOST_CONTROL_URL", "http://127.0.0.1:8091").rstrip("/")
 HOST_KEY = os.getenv("OPENFIST_HOST_CONTROL_API_KEY", "")
 if not HOST_KEY:                       # W1 (S4): the agent's report needs its key; read it where the bench reads the token
@@ -432,7 +433,7 @@ def run_agent(goal: str, timeout: float, confirm_answer: str = "abort") -> "tupl
     watcher = threading.Thread(target=_auto_answer_confirms, args=(stop, confirm_answer), daemon=True)
     watcher.start()
     try:
-        r = httpx.post(f"{OPENFIST_URL}/api/agent", json={"goal": goal}, timeout=timeout)
+        r = httpx.post(f"{OPENFIST_URL}/api/agent", json={"goal": goal, "unattended": UNATTENDED}, timeout=timeout)   # 10au D3R: a bench run stays local
         r.raise_for_status()
         return r.json(), time.perf_counter() - t0, False
     except httpx.TimeoutException:

@@ -37,6 +37,7 @@ import ledger
 import model_residency  # 11dv: background model work waits while the card is lent to the owner's program
 import semantic_index   # 11cl: the embedding backfill rides the same tick
 import reliability
+import run_marker  # 10au D3R: the ticker's work is unattended
 import activity
 import triggers
 import night_presence  # 11fj.15: a night shift starts early when the owner is away
@@ -367,7 +368,14 @@ async def _notify(ports: Any, body: str) -> None:
 
 async def run_forever(db_path: Any, actions: Dict[str, Action], ports_factory: Callable[[], Any],
                       stop: asyncio.Event, tick_seconds: float = TICK_SECONDS) -> None:
-    """The one loop. Started once at service start-up; stops when `stop` is set."""
+    """The one loop. Started once at service start-up; stops when `stop` is set. Everything it starts is unattended
+    (10au D3R: `run_marker`), so nothing a schedule or a trigger runs reaches Claude Code or the cloud by itself."""
+    with run_marker.marked("schedule"):
+        await _run_forever(db_path, actions, ports_factory, stop, tick_seconds)
+
+
+async def _run_forever(db_path: Any, actions: Dict[str, Action], ports_factory: Callable[[], Any],
+                       stop: asyncio.Event, tick_seconds: float) -> None:
     while not stop.is_set():
         try:
             heartbeat(db_path)

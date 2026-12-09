@@ -120,9 +120,13 @@ def test_always_goes_without_asking_and_writes_the_ledger_line(db, monkeypatch):
         raise AssertionError("always must not ask")
     monkeypatch.setattr(P, "ask", ask)
     box = {}
-    assert _run(CO.on_failures(db, run_id="9", goal="g", trace=[FAIL, FAIL], streak=2, goal_type="", ctx={"task_owner_request": "x"},
+    assert _run(CO.on_failures(db, run_id="9", goal="g", trace=[FAIL, FAIL], streak=2, goal_type="", ctx={},
                                set_lane=_lane_setter(box))) == "anthropic"
     assert "allowed (always)" in _ledger(db)[0]["summary"]
+    CO._OFFERED.clear()                       # 10au D3R: a task (or the bench) stays local even under "always"
+    assert _run(CO.on_failures(db, run_id="9b", goal="g", trace=[FAIL, FAIL], streak=2, goal_type="", ctx={"task_owner_request": "x"},
+                               set_lane=_lane_setter({}))) == ""
+    assert "not offered: unattended task work stays local" in _ledger(db)[0]["summary"]
 
 
 def test_never_holds(db, monkeypatch):
@@ -132,14 +136,14 @@ def test_never_holds(db, monkeypatch):
     assert "set to never" in _ledger(db)[0]["summary"]
 
 
-def test_unattended_without_always_waits_in_the_tray_and_goes_on_locally(db, monkeypatch):
+def test_unattended_work_waits_in_the_tray_and_goes_on_locally(db, monkeypatch):
     monkeypatch.setattr(P, "ask", None)
     got = _run(CO.on_failures(db, run_id="11", goal="g", trace=[FAIL, FAIL], streak=2, goal_type="",
                               ctx={"task_owner_request": "research GPUs for me"}, set_lane=_lane_setter({})))
     assert got == ""
     tray = ledger.tray_items(db)
     assert tray and tray[0]["kind"] == "permission" and "Claude could help: research GPUs" in tray[0]["title"]
-    assert "always allow using Claude" in tray[0]["say"] and "about $" in tray[0]["detail"]
+    assert tray[0]["say"] == "using Claude, research GPUs for me" and "about $" in tray[0]["detail"]   # 10au D3R: his own words take it
 
 
 def test_past_the_budget_always_asks_again_and_the_lane_stops(db, monkeypatch):

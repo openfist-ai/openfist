@@ -7,6 +7,10 @@ in a worktree of the repo, for code changes").
 
 When: the run is on Claude (his words naming Claude, or an offer he allowed) AND the request is a code change AND it
 names one of his registered projects (or the task is in one). Anything else stays on the cloud lane's API call (D2).
+10au D3R (2026-12-09): and Claude Code is the right tool -- a change to existing code or across a project, or his own
+words named Claude Code. A new single script or file at a path is never a worktree job (the file belongs where he
+said, not on a branch): "always" means "don't ask when it qualifies", not "route everything code-like" (11fy). Never
+on unattended work (`run_marker`), SI4's self change aside.
 
 What happens (the host's `claude_code_run`, host-control-agent/claude_code.py):
   * a new git worktree on its own branch, never his working copy; Claude Code runs there with edits allowed and a shell
@@ -33,6 +37,7 @@ import cloud_lane
 import ledger
 import permissions
 import projects
+import run_marker
 
 PROVIDER = "anthropic"
 POLL_SECONDS = 20.0
@@ -94,9 +99,23 @@ def project_for(db_path: Any, goal: str, task_id: int = 0) -> Optional[Dict[str,
     return best[1]
 
 
+_CLAUDE_CODE_RE = re.compile(r"\bclaude[\s-]*code\b", re.I)
+
+
+def names_claude_code(text: Any) -> bool:
+    """His words name Claude Code itself ("use claude code to ...", "with Claude Code")."""
+    return bool(_CLAUDE_CODE_RE.search(str(text or "")))
+
+
 def wanted(ctx: Dict[str, Any], goal: str) -> bool:
-    """The run is on Claude (his words or an allowed offer) and the request is a code change."""
-    return str((ctx or {}).get("cloud") or "") == PROVIDER and claude_offer.code_change(goal)
+    """The run is on Claude (his words or an allowed offer), the request is a code change, and Claude Code is the tool:
+    a change the local road cannot make (`claude_offer.needs_code_worker`), or his own words named Claude Code (for a
+    task: the task's words). Never a marked unattended run (10au D3R)."""
+    c = ctx or {}
+    if str(c.get("cloud") or "") != PROVIDER or not claude_offer.code_change(goal) or run_marker.refusal(c, "claude_code_run"):
+        return False
+    named = bool(c.get("claude_code_named")) or (run_marker.his_words_for_task(c) and names_claude_code(c.get("task_owner_request")))
+    return named or claude_offer.needs_code_worker(goal)
 
 
 def prompt_for(goal: str, project: Dict[str, Any], test_command: str) -> str:

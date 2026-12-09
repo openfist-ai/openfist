@@ -844,3 +844,87 @@ class PermissionPhraseIntakeTests(AgentLoopHarness):
         self.assertEqual((goal, want), ("fix the bug in the parser", "anthropic"))
         self.assertIsNone(MOD.permissions.parse_request("using Claude, fix the bug in the parser"))
         self.assertIsNone(MOD.permissions.parse_request("fix the failing test using Claude"))
+
+
+class UnattendedRunTests(AgentLoopHarness):
+    """10au D3R (runs 661/662, 703-708, 728): under "always", the first real night's bench reached Claude Code and the
+    cloud on his key. Driven through run_agent exactly as /api/agent calls it, with the runner as the only way out: a
+    marked run (the bench, a schedule, a task) never sends `cloud_complete` or `claude_code_run`; his simple request at
+    the window stays on the local road too; a change the local road cannot make still reaches Claude Code."""
+
+    SPEND = {"cloud_complete", "claude_code_run"}
+    REPO_GOAL = "fix the bug in the lamp project: its test fails"
+
+    def setUp(self):
+        super().setUp()
+        saved = MOD.DEFAULT_AGENT_FAST_PATHS_ENABLED
+        MOD.DEFAULT_AGENT_FAST_PATHS_ENABLED = True          # as the service runs
+        self.addCleanup(setattr, MOD, "DEFAULT_AGENT_FAST_PATHS_ENABLED", saved)
+        db = str(MOD.get_memory_db_path())
+        MOD.cloud_lane.set_connected(db, "anthropic")
+        MOD.permissions.set_decision(db, "cloud", "always", "always allow using Claude (full permission granted)")
+        MOD.claude_code_lane.projects.register(db, "lamp", "C:\\work\\lamp")
+        self.addCleanup(self._forget, db)
+        MOD.claude_offer._OFFERED.clear()
+        MOD.claude_offer._GRANTS.clear()
+        real = self.world.run_tool
+
+        def run_tool(tool, args):
+            if tool == "claude_code_status":
+                self.world.tool_calls.append({"tool": tool, "args": args})
+                return {"ok": True, "installed": True, "where": "a fake install"}
+            if tool == "claude_code_run":
+                self.world.tool_calls.append({"tool": tool, "args": args})
+                return {"ok": True, "id": "cc-test", "job": "j1", "branch": "openfist/claude-test", "worktree": "w"}
+            if tool == "cloud_complete":
+                self.world.tool_calls.append({"tool": tool, "args": args})
+                return {"ok": True, "text": '{"action": "respond", "response": "done"}', "model": "claude-test", "bytes_out": 10, "bytes_in": 10}
+            return real(tool, args)
+        self.world.run_tool = run_tool
+
+    @staticmethod
+    def _forget(db):
+        import sqlite3
+        MOD.permissions.clear(db)
+        MOD.cloud_lane.clear_connected(db, "anthropic")
+        con = sqlite3.connect(db)
+        con.execute("DELETE FROM projects WHERE lower(name)='lamp'")
+        con.commit()
+        con.close()
+
+    def spent(self):
+        return [c["tool"] for c in self.world.tool_calls if c["tool"] in self.SPEND]
+
+    def test_a_change_the_local_road_cannot_make_still_reaches_claude_code_at_the_window(self):
+        result = self.run_goal(self.REPO_GOAL)
+        self.assertEqual(self.spent(), ["claude_code_run"], self.world.tools_used())
+        self.assertIn("Claude Code is working on this", str(result.get("final_response") or ""))
+
+    def test_the_bench_never_reaches_claude_code_or_the_cloud(self):
+        for goal in (self.REPO_GOAL, "using Claude, " + self.REPO_GOAL, "ask claude what 2 plus 2 is"):
+            MOD.claude_offer._OFFERED.clear()
+            self.run_goal(goal, unattended="bench")
+            self.assertEqual(self.spent(), [], (goal, self.world.tools_used()))
+
+    def test_a_schedule_and_a_task_never_reach_claude_code_or_the_cloud(self):
+        with MOD.run_marker.marked("schedule"):
+            self.run_goal(self.REPO_GOAL)
+        self.assertEqual(self.spent(), [], self.world.tools_used())
+        MOD.claude_offer._OFFERED.clear()
+        with MOD.observability_scope(task_owner_request="keep the lamp project healthy", unattended="task"):
+            self.run_goal("using Claude, " + self.REPO_GOAL)       # the model-written request names Claude: not his words
+        self.assertEqual(self.spent(), [], self.world.tools_used())
+
+    def test_his_simple_script_request_stays_on_the_local_road_under_always(self):
+        self.run_goal("Write a Python script to C:\\work\\lamp\\bench\\r1\\fib.py that prints the first 10 Fibonacci numbers on one line")
+        self.assertEqual(self.spent(), [], self.world.tools_used())
+        self.assertIn("file_create", self.world.tools_used())
+
+    def test_the_chokepoint_refuses_a_marked_call_and_lets_the_self_change_through(self):
+        with MOD.run_marker.marked("bench"):
+            res = asyncio.run(MOD.owner_lane_execute_tool("cloud_complete", {"provider": "anthropic", "messages": []}))
+        self.assertEqual(res.get("refused"), "unattended")
+        self.assertEqual(self.spent(), [])
+        with MOD.observability_scope(unattended="schedule", self_change=True):
+            asyncio.run(MOD.owner_lane_execute_tool("claude_code_run", {"repo": "C:\\work\\lamp", "prompt": "fix"}))
+        self.assertEqual(self.spent(), ["claude_code_run"])

@@ -337,6 +337,8 @@ def _token() -> str:
 
 
 def api(method: str, path: str, body: Optional[Dict[str, Any]] = None, timeout: float = 600.0) -> Any:
+    if method == "POST" and path == "/api/agent" and body is not None:
+        body = {**body, "unattended": "bench"}   # 10au D3R: the bench's requests stay local, whatever his Claude permission says
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Content-Type": "application/json"}
     if _token():

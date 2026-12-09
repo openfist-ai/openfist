@@ -333,7 +333,7 @@ def test_the_lane_is_wired_at_the_chokepoint_and_never_a_planners():
         body = MAIN[MAIN.index(fn):MAIN.index(fn) + 900]
         # 11fs D2: the lane is read through claude_offer.lane (his words, or an offer he allowed within the budget)
         assert '_cloud = claude_offer.lane(get_observability_context(), str(get_memory_db_path()))' in body and "cloud_lane.chat(owner_ports(), str(_cloud)" in body
-    run = MAIN[MAIN.index("goal, _cloud_want = cloud_lane.split_request(goal)"):MAIN.index("goal, _cloud_want = cloud_lane.split_request(goal)") + 1200]
+    run = MAIN[MAIN.index("goal, _cloud_want = cloud_lane.split_request(goal)"):MAIN.index("goal, _cloud_want = cloud_lane.split_request(goal)") + 1700]   # 10au D3R: the unattended line sits between
     assert 'if str(getattr(payload, "conversation_id", "") or "") == "channel":' in run and "cloud_lane.NOT_FROM_PHONE" in run      # not from the phone
     assert "cloud_lane.resolve_provider(str(get_memory_db_path()), _cloud_want)" in run
     assert "set_observability_context_fields(cloud=_cloud or None, machine=_machine or None" in MAIN   # 11da rides along

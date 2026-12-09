@@ -25,6 +25,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 # category -> (rank, one-line meaning, where the fix usually lives)
 CATEGORIES: Dict[str, Tuple[int, str, str]] = {
     "server_error":        (0, "the service raised an unhandled exception; every other signal in this run is suspect", "openfist_main.py + /api/errors/recent"),
+    "other_lane":          (0, "the run went to Claude Code or the cloud, or was refused on its way there; it says nothing about local settings", "run_marker / claude_offer (10au D3R)"),
     "host_agent_error":    (1, "the host agent returned 5xx or died on the tool call", "host-control-agent"),
     "guard_blocked":       (2, "the typing or document guard refused the action (409)", "guard args: target_process / editor_new_document"),
     "tool_arg_shape":      (3, "the model called a real tool with the wrong argument names", "normalize_host_tool_args + tool docs in the prompt"),
@@ -40,6 +41,9 @@ CATEGORIES: Dict[str, Tuple[int, str, str]] = {
 
 _GUARD_RE = re.compile(r"\b409\b|not opened by OpenFist|dirty a document the user has open", re.I)
 _ARG_RE = re.compile(r"\b(is required|missing (?:required )?(?:arg|argument|parameter)|unexpected keyword|unknown argument)\b", re.I)
+# 10au D3R: a bench run that left the local road (the Claude Code lane's reply, or the unattended net's refusal) is
+# never a finding a setting can answer -- the first night proposed turning fast paths off from exactly such a run.
+_OTHER_LANE_RE = re.compile(r'"reason":\s*"(?:claude_code|cloud)"|refused: unattended work|Claude Code is working on this', re.I)
 _HOST_5XX_RE = re.compile(r"HTTP 5\d\d|Runner unavailable|Connection refused|host agent", re.I)
 
 
@@ -72,6 +76,8 @@ def classify(row: Dict[str, Any]) -> Dict[str, Any]:
 
     if row.get("server_error"):
         return {"category": "server_error", "evidence": str(row["server_error"])[:400]}
+    if _OTHER_LANE_RE.search(blob) or _OTHER_LANE_RE.search(str(row.get("final_response") or "")):
+        return {"category": "other_lane", "evidence": _first_match(_OTHER_LANE_RE, blob + " " + str(row.get("final_response") or ""))}
     if _HOST_5XX_RE.search(blob):
         return {"category": "host_agent_error", "evidence": _first_match(_HOST_5XX_RE, blob)}
     if _GUARD_RE.search(blob):
