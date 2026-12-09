@@ -39,6 +39,8 @@ import model_residency
 import night_presence
 import reliability
 import self_improve
+import skill_gate
+import skill_packs
 
 ACTION = "improve.nightly"
 WORKFLOW = "self.improve"
@@ -56,6 +58,7 @@ _SCHEMA = (
        result_json TEXT)""",
 )
 _COLS = ("id", "armed_at", "started_at", "finished_at", "status", "mode", "pid", "log", "kept", "summary", "note", "result_json")
+GATE_STATES = ("kept", "reverted", "nothing_to_try", "measured")   # the cycle ran to its end while he was away
 DONE_STATES = ("kept", "reverted", "nothing_to_try", "measured", "yielded", "failed", "lost", "skipped", "rolled_back", "undone",
                "nothing_to_undo")
 
@@ -227,6 +230,11 @@ def brief_line(db: Any, now: Optional[datetime] = None) -> str:
         n = nights[0]
         when = "last night" if (_parse(n.get("finished_at") or n.get("armed_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= (now or _now()) - timedelta(hours=20) else str(n.get("finished_at") or n.get("armed_at") or "")[:10]
         line += f". Self-tuning {when}: {n.get('status')}" + (f" ({str(n.get('summary') or n.get('note') or '')[:160]})" if (n.get("summary") or n.get("note")) else "")
+        try:
+            skills = skill_gate.brief_part((json.loads(n.get("result_json") or "{}") or {}).get("skills"))   # 11fr SI2
+        except (TypeError, ValueError):
+            skills = ""
+        line += f". {skills}" if skills else ""
     return line + ". (\"how are you improving\")"
 
 
@@ -429,6 +437,12 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
     state = str(result.get("state") or "failed")
     state = state if state in DONE_STATES else "failed"
     summary = str(result.get("summary") or "")[:400]
+    mode = str(row.get("mode") or "night")
+    if state in GATE_STATES and mode in ("night", "asked", "dry"):   # 11fr SI2: a night that ran to its end checks the skill drafts
+        try:
+            result["skills"] = await skill_gate.gate(db, dry_run=mode == "dry", now=now)
+        except Exception as exc:  # noqa: BLE001 -- the gate never costs the night its result
+            result["skills"] = {"on": [], "off": [], "error": str(exc)[:200]}
     _set(db, row["id"], status=state, finished_at=_iso(now), kept=1 if state == "kept" else 0, summary=summary,
          result_json=json.dumps(result)[:20000])
     base = result.get("baseline") or {}
@@ -495,6 +509,7 @@ _REPORT_RE = re.compile(r"\bhow are you improving\b|\bare you (?:getting better|
                         r"\b(?:your|the) scoreboard\b|\bself[- ]tuning (?:report|status|ledger)\b", re.I)
 _UNDO_RE = re.compile(r"\b(?:undo|roll ?back|revert|take back) (?:the |your )?(?:last|latest|newest) self[- ](?:change|improvement|tuning change)\b", re.I)
 _RUN_RE = re.compile(r"\b(?:run|start|do|kick off) (?:a |the |your )?self[- ]?improvement (?:cycle|night|loop|run)\b|\b(?:improve|tune) yourself now\b", re.I)
+_SKILL_RE = skill_packs.SKILL_SWITCH_RE   # 11fr SI2: one pattern; the skill lanes step aside for it
 _OFF_RE = re.compile(r"\b(?:turn off|stop|disable|pause) (?:the )?(?:nightly )?self[- ]?improvement\b|\bstop improving yourself\b", re.I)
 
 
@@ -502,6 +517,9 @@ def parse_request(goal: str) -> Optional[Dict[str, Any]]:
     text = re.sub(r"\s+", " ", str(goal or "")).strip().rstrip("?!.")
     if not text or len(text) > 200:
         return None
+    m = skill_packs.about_a_skill(text)
+    if m:   # 11fr SI2: his word on a skill the night switched on (or one he wants on)
+        return {"action": "skill", "name": m.group("name").strip(), "on": m.group("verb").lower() in ("turn on", "switch on", "enable")}
     if _UNDO_RE.search(text):
         return {"action": "undo"}
     if _OFF_RE.search(text) and not re.search(r"\b(every|each|nightly at|at \d)\b", text, re.I):
@@ -534,6 +552,8 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
         return _out(False, {}, "No memory database is configured.")
     if what == "unavailable":
         return _out(False, {"unavailable": "run_script"}, "I can't do that on this host: the 'run_script' tool isn't enabled for the service.")
+    if what == "skill":
+        return _out(*skill_switch(db, str(args.get("name") or ""), bool(args.get("on"))))
     if what == "off":
         import scheduler   # lazy: scheduler imports this module
         removed = scheduler.remove_schedule(db, ACTION)
@@ -555,6 +575,24 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
     text = render_scoreboard(scoreboard(db), history(db, limit=5))
     training = training_line(db)
     return _out(True, {"weeks": 4}, text + ("\n\n" + training if training else ""))
+
+
+def skill_switch(db: Any, said: str, on: bool) -> tuple:
+    """11fr SI2: "turn off the skill <name>" -- his word, kept in the drafts' state file, outranks every later night."""
+    p = skill_gate.ports() or {}
+    directory = p.get("draft_dir") or ""
+    name = skill_gate.name_for(directory, said) if directory else ""
+    if not name:
+        known = [r["name"] for r in skill_gate.list_drafts(directory) if r.get("enabled")] if directory else []
+        listed = (" The skills I learned that are on: " + ", ".join(n.replace("_", " ") for n in known[:8]) + ".") if known else ""
+        return False, {"found": False}, f"I have no learned skill called \"{said}\".{listed}"
+    skill_gate.set_enabled(directory, name, on)
+    if callable(p.get("reload")):
+        p["reload"]()
+    ledger.record(db, source="owner", action="skill.switch", target=name, ok=True, summary=("on" if on else "off") + " by his word")
+    words = name.replace("_", " ")
+    return True, {"name": name, "enabled": on}, (f"The skill {words} is on." if on else
+                                                 f"The skill {words} is off, and stays off: no night turns it back on. Say \"turn on the skill {words}\" to bring it back.")
 
 
 # ============================================================================================ the Capabilities panel

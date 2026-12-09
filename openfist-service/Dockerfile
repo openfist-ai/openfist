@@ -100,6 +100,7 @@ COPY vram_broker.py /app/vram_broker.py
 COPY capability_registry.py /app/capability_registry.py
 COPY capability_offer.py /app/capability_offer.py
 COPY skill_packs.py /app/skill_packs.py
+COPY skill_gate.py /app/skill_gate.py
 COPY fast_path_stage.py /app/fast_path_stage.py
 COPY intent_alignment.py /app/intent_alignment.py
 COPY auth_security.py /app/auth_security.py

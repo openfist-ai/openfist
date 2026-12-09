@@ -151,3 +151,6 @@ scripts/bench/results/
 # 10au D3R (2026-12-09): skill drafts are this install's own learning (11ai). They stay in the folder for the owner to
 # read and promote (move one up into skill-packs/), never swept into a commit or the public export.
 skill-packs/drafts/*.json
+# 11fr SI2: the night's verdicts on the drafts and his own on/off for them (never in a draft file, so no night dirties the tree)
+skill-packs/drafts/.gate
+skill-packs/drafts/.gate.tmp

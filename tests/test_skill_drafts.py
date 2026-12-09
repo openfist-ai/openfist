@@ -99,7 +99,7 @@ def test_write_list_enable_and_discard_round_trip(tmp_path):
 
 def test_the_service_writes_drafts_only_from_verified_clean_runs_and_the_owner_flips_them():
     src = (REPO / "openfist-service" / "openfist_main.py").read_text(encoding="utf-8")
-    hook = src.index("_skill_packs.draft_from_run(")
+    hook = src.index("skill_gate.propose(")   # 11fr SI2: the one place a run becomes a draft (one script, or a learned procedure)
     block = src[hook - 3000: hook]
     # Inside the same guarded block that compiles learned skills: verifier accepted, model-sourced,
     # not a fast path (a skill run is already a file).

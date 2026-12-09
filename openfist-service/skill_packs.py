@@ -435,12 +435,23 @@ def platform_key(host_platform: str = "", native_shell: str = "") -> str:
     return "linux"
 
 
+# 11fr SI2: a sentence ABOUT a skill ("turn off the skill disk space system") is his word on that skill, never a run
+# of whichever skill its name happens to trigger. Both lanes (regex and semantic) step aside for it.
+SKILL_SWITCH_RE = re.compile(
+    r"^(?:please\s+)?(?P<verb>turn off|switch off|disable|stop using|turn on|switch on|enable)\s+(?:the\s+)?(?:learned\s+)?skill\s+"
+    r"(?:called\s+|named\s+)?[\"'\u201c]?(?P<name>[A-Za-z0-9][A-Za-z0-9 _.-]{1,60}?)[\"'\u201d]?$", re.IGNORECASE)
+
+
+def about_a_skill(goal: str) -> Optional[re.Match]:
+    return SKILL_SWITCH_RE.match(re.sub(r"\s+", " ", str(goal or "")).strip().rstrip("?!."))
+
+
 def match_skill(goal: str, skills: Dict[str, Skill]) -> Optional[Dict[str, Any]]:
     """The deterministic fast lane: the first enabled skill whose trigger matches the goal.
     Regex triggers are exact and cheap; keyword score breaks ties. Semantic matching (next
     phase) slots in here and must never outrank a regex hit."""
     text = str(goal or "").strip()
-    if not text:
+    if not text or about_a_skill(text):
         return None
     lowered = text.lower()
     best: Optional[Dict[str, Any]] = None
@@ -494,7 +505,7 @@ def skill_vocabulary(skill: Skill) -> set:
 def semantic_candidates(goal: str, skills: Dict[str, Skill], limit: int = SEMANTIC_MAX_CANDIDATES) -> List[Dict[str, Any]]:
     """Skills whose vocabulary overlaps the goal, best first. Empty means: do not spend a model call."""
     text = str(goal or "").strip()
-    if not text or len(text) > SEMANTIC_MAX_GOAL_CHARS:
+    if not text or len(text) > SEMANTIC_MAX_GOAL_CHARS or about_a_skill(text):
         return []
     goal_words = set(_words(text))
     if not goal_words:

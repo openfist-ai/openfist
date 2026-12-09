@@ -503,6 +503,34 @@ class LearnedSkillTests(AgentLoopHarness):
         self.assertEqual(tools, ["app_launch", "ui_find", "ui_set_value"], tools)   # observation steps dropped, id re-anchored
         self.assertTrue(any(pc["type"] == "window_text_contains" for pc in sk["postconditions"]), sk["postconditions"])
 
+    def test_a_verified_multi_step_run_proposes_a_skill_draft_that_asks_first_and_the_bench_never_does(self):
+        """11fr SI2: the learner's multi-step procedure also becomes a skill FILE draft, off until the night checks it;
+        it acts, so it asks first. A bench run's goal is the exam: it never proposes one."""
+        drafts = Path(MOD.SKILL_DRAFT_DIR)   # the harness's own temporary folder: earlier tests' verified runs drafted here too
+        for old in (drafts.glob("*.json") if drafts.is_dir() else []):
+            old.unlink()
+        MOD.load_skill_packs_into_service()
+        before = set()
+        self.run_goal("open notepad and type exactly: draft me", unattended="bench")
+        self.assertEqual({p.name for p in drafts.glob("*.json")} if drafts.is_dir() else set(), before, "a bench run proposed a draft")
+        self.assertEqual(MOD._skills.list_skills(), [], "a bench run taught the learner (the judge's runs never teach)")
+        MOD._SEMANTIC_PLAN_CACHE.clear()   # the same goal at the window plans afresh, as his first time would
+        self.world = FakeWorld()
+        self.llm = ScriptedLLM(self.policy, self.world)
+        MOD.SHARED_HTTP_CLIENT = httpx.AsyncClient(transport=mock_transport(self.world, self.llm))
+        result = self.run_goal("open notepad and type exactly: draft me")
+        written = [t for t in result["trace"] if isinstance(t, dict) and t.get("action") == "skill_draft_written"]
+        self.assertTrue(written, [t.get("action") for t in result["trace"] if isinstance(t, dict)])
+        data = json.loads((drafts / (written[0]["name"] + ".json")).read_text(encoding="utf-8"))
+        self.assertEqual([s["tool"] for s in data["steps"]], ["app_launch", "ui_find", "ui_set_value"])
+        self.assertFalse(data["enabled"])
+        self.assertTrue(data["confirm"] and not data["read_only"])
+        self.assertEqual(data["draft"]["source"], "learned")
+        again = self.run_goal("open notepad and type exactly: draft me")
+        self.assertFalse([t for t in again["trace"] if isinstance(t, dict) and t.get("action") == "skill_draft_written"], "drafted twice")
+        (drafts / (written[0]["name"] + ".json")).unlink()
+        MOD.load_skill_packs_into_service()
+
     def test_second_run_replays_with_zero_model_calls(self):
         self.run_goal("open notepad and type exactly: teach me")
         self.world = FakeWorld()

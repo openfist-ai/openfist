@@ -70,6 +70,7 @@ import capability_offer as _offer
 from vram_broker import Capability as _BrokerCapability, VramBroker as _VramBroker
 import mcp_server as _mcp
 import skill_packs as _skill_packs
+import skill_gate  # 11fr SI2: any verified multi-step run proposes a skill; the night checks it and switches it on
 import fast_path_stage as _fast_path_stage
 import mcp_client as _mcpc
 import credential_gate  # 11v/11bu: the credential boundary at the host edge
@@ -10050,7 +10051,7 @@ def load_skill_packs_into_service() -> Dict[str, Any]:
     # Drafts load beside the shipped skills. A draft never shadows a shipped skill of the same
     # name, and a draft the owner has not enabled is loaded disabled (so it shows on the
     # scoreboard, is not an MCP tool, and never routes).
-    drafts, draft_errors = _skill_packs.load_skill_packs(Path(SKILL_DRAFT_DIR))
+    drafts, draft_errors = skill_gate.load_drafts(Path(SKILL_DRAFT_DIR))   # 11fr SI2: the night's verdicts and his on/off, from drafts/.gate
     for name, draft in drafts.items():
         if name in skills:
             errors.append({"file": f"{_skill_packs.DRAFT_SUBDIR}/{name}.json", "error": f"draft shadows the shipped skill {name!r}; ignored"})
@@ -10145,6 +10146,8 @@ async def match_skill_pack_semantic(goal: str, *, platform: str, host_tools_set:
 
 
 load_skill_packs_into_service()
+skill_gate.configure(lambda: {"draft_dir": SKILL_DRAFT_DIR, "shipped": _skill_packs.load_skill_packs(Path(SKILL_PACK_DIR))[0], "tools": agent_host_tools(), "reload": load_skill_packs_into_service,
+                             "run": lambda wf: execute_host_fast_path_workflow(wf, tool_timeout_seconds=60, run_id="skill-gate")})   # 11fr SI2: the night's skill check
 VRAM_BROKER = _VramBroker(_broker_free_mb, _broker_unload, headroom_mb=VRAM_HEADROOM_MB)
 for _manifest in CAPABILITY_MANIFESTS.values():
     VRAM_BROKER.register(_BrokerCapability(
@@ -16119,17 +16122,16 @@ async def reload_skill_packs() -> Dict[str, Any]:
 @app.get("/api/skill-packs/drafts")
 async def list_skill_drafts() -> Dict[str, Any]:
     """§11ai: skill files the system wrote from its own clean runs, waiting for the owner."""
-    rows = await asyncio.to_thread(_skill_packs.list_drafts, Path(SKILL_DRAFT_DIR))
+    rows = await asyncio.to_thread(skill_gate.list_drafts, Path(SKILL_DRAFT_DIR))   # 11fr SI2: on = his word, else the night's verdict
     return {"count": len(rows), "drafts": rows, "dir": SKILL_DRAFT_DIR}
 
 
 @app.post("/api/skill-packs/drafts/{name}/enable")
 async def enable_skill_draft(name: str, payload: Optional[Dict[str, Any]] = Body(default=None)) -> Dict[str, Any]:
-    """Flip a draft on (or off with {"enabled": false}) and reload. The owner's click is the only
-    thing that turns a draft into a route."""
+    """Flip a draft on (or off with {"enabled": false}) and reload. His click outranks the night's check (11fr SI2)."""
     enabled = bool((payload or {}).get("enabled", True))
     try:
-        data = await asyncio.to_thread(_skill_packs.set_draft_enabled, Path(SKILL_DRAFT_DIR), name, enabled)
+        data = await asyncio.to_thread(skill_gate.set_enabled, Path(SKILL_DRAFT_DIR), name, enabled)   # 11fr SI2: his word, kept in drafts/.gate, outranks the night
     except _skill_packs.SkillError as exc:
         raise HTTPException(status_code=404 if "no draft" in str(exc) else 400, detail=str(exc)) from exc
     reloaded = await asyncio.to_thread(load_skill_packs_into_service)
@@ -18868,6 +18870,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             and isinstance(verifier_result, dict)
             and bool(verifier_result.get("accepted", False))
             and str(verifier_result.get("source") or "") == "model"
+            and run_marker.kind(get_observability_context()) != "bench"   # 11fr SI2: the judge's runs never teach (req 3, no teaching to the test)
         ):
             try:
                 learned = _skills.learn_from_run(goal, trace, task_class=task_class, run_id=str(run_id))
@@ -18883,17 +18886,15 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                         str(((runner_capability_snapshot or {}).get("host_control") or {}).get("detail", {}).get("platform") or ""),
                         str(((runner_capability_snapshot or {}).get("host_control") or {}).get("detail", {}).get("native_shell") or ""),
                     ) if isinstance(runner_capability_snapshot, dict) else "windows"
-                    _taken = set(SKILL_PACKS)
-                    if Path(SKILL_DRAFT_DIR).is_dir():
-                        _taken |= {p.stem for p in Path(SKILL_DRAFT_DIR).glob("*.json")}
-                    _draft = _skill_packs.draft_from_run(goal, trace, _draft_platform, run_id=str(run_id), taken_names=_taken)
+                    _draft = skill_gate.propose(goal, trace, learned, _draft_platform, directory=Path(SKILL_DRAFT_DIR), shipped=dict(SKILL_PACKS),
+                                                run_id=str(run_id), marker=run_marker.kind(get_observability_context()))   # 11fr SI2: one script (11ai) or a learned multi-step procedure; never from the bench
                     if _draft is not None:
                         _draft_path = _skill_packs.write_draft(Path(SKILL_DRAFT_DIR), _draft)
                         trace.append({"step": len(trace) + 1, "action": "skill_draft_written", "name": _draft["name"],
                                       "file": str(_draft_path), "read_only": _draft["read_only"], "enabled": False})
                         metrics_increment("skill_drafts_written_total", 1)
                         emit_agent_event(run_id=run_id, event_type="skill_draft",
-                                         text=f"I wrote a draft skill '{_draft['name']}' from this run. It is off until you enable it (Capabilities → Skill drafts).",
+                                         text=f"I wrote a draft skill '{_draft['name']}' from this run. Tonight's check switches it on if it passes (Capabilities → Skill drafts).",
                                          metadata={"name": _draft["name"], "file": str(_draft_path)})
                         load_skill_packs_into_service()
                 except Exception as _draft_exc:  # noqa: BLE001
