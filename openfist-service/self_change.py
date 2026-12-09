@@ -332,9 +332,12 @@ async def start(db: Any, ports: Any, now: Optional[datetime] = None, *, dry_run:
         open_n = len(_rows(db, "WHERE status='open'"))
         why = (f"no change request has failed {NIGHTS_RUNNING} nights in a row yet ({open_n} open)" if open_n else
                "no change requests: every failure the night saw was answered by a setting, or nothing failed every repeat")
-        if dry_run:
-            ledger.record(db, source="self", action="self.change", target="dry run", ok=True, summary=f"dry run: {why}")
-        return {"state": "none", "summary": why, "guards": [], "request": None}
+        checks: List[Dict[str, Any]] = []
+        if dry_run:   # what a build would face tonight, so the dry run proves the guards even with nothing to build
+            checks, _ = await guards(db, ports, now, stop_at_first=False)
+            ledger.record(db, source="self", action="self.change", target="dry run", ok=True, summary=f"dry run: {why}",
+                          detail={"guards": checks})
+        return {"state": "none", "summary": why, "guards": checks, "request": None}
     req = reqs[0]
     checks, need = await guards(db, ports, now, stop_at_first=not dry_run)
     project = need.get("project") or own_project(db) or {"name": project_name(), "folder": ""}
@@ -406,11 +409,13 @@ def report_line(db: Any) -> str:
 
 
 def render_dry_run(out: Dict[str, Any]) -> str:
+    guard_lines = [f"  {'yes' if c['ok'] else 'no '} {c['guard']}: {c['said']}" for c in out.get("guards") or []]
     if out.get("state") != "dry_run":
-        return f"Dry run: {out.get('summary')}. Nothing was started."
+        return "\n".join([f"Dry run: {out.get('summary')}."] + (["What a build would face now:"] + guard_lines if guard_lines else [])
+                         + ["Nothing was started."])
     req = out.get("request") or {}
     lines = [f"Dry run -- request {req.get('id')} ({req.get('signature')}), failing {req.get('streak')} nights in a row: "
              + ", ".join(req.get("tasks") or []) + ".", "Guards:"]
-    lines += [f"  {'yes' if c['ok'] else 'no '} {c['guard']}: {c['said']}" for c in out.get("guards") or []]
+    lines += guard_lines
     lines += [f"Verdict: {out.get('summary')}.", SHIP_PLAN, "Nothing was started: no Claude Code, no git, no restart, no spend."]
     return "\n".join(lines)

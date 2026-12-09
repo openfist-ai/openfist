@@ -336,9 +336,15 @@ def test_the_dry_run_changes_nothing(db):
     assert "Nothing was started" in text and "no  night" in text
 
 
-def test_the_dry_run_with_no_requests_says_so(db):
-    out = run(SC.start(db, Ports(db), DAY, dry_run=True))
+def test_the_dry_run_with_no_requests_says_so_and_still_shows_the_guards(db):
+    ports = Ports(db)
+    out = run(SC.start(db, ports, DAY, dry_run=True))
     assert out["state"] == "none" and "no change requests" in out["summary"]
+    assert [c["guard"] for c in out["guards"]][-1] == "quiet host", "every guard answers, so the dry run proves them live"
+    assert {c[1] for c in ports.calls} <= {"claude_code_status", "job_list"} and SC._rows(db) == []
+    text = SC.render_dry_run(out)
+    assert "What a build would face now:" in text and "Nothing was started." in text
+    assert run(SC.start(db, Ports(db), NIGHT))["guards"] == [], "a real night with nothing ready asks the host nothing"
 
 
 # --------------------------------------------------------------------------- the night and his words
