@@ -369,10 +369,10 @@ def _clean_label(label: str) -> str:
 
 
 def bench_command(full: bool = False, label: str = "nightly") -> str:
-    """One line that is the same in PowerShell and bash: single-quoted globs, forward slashes, `python` on PATH."""
+    """One line that is the same in PowerShell and bash: single-quoted globs, forward slashes, OpenFist's own Python."""
     only = " ".join(f"'{g}'" for g in (BENCH_FULL if full else BENCH_HANDS_OFF))
     skip = "" if full else " --skip " + " ".join(f"'{g}'" for g in BENCH_SKIP_HANDS_OFF)
-    return f"python {BENCH_SCRIPT} --repeats 1 --agent-timeout 180 --label {_clean_label(label)} --only {only}{skip}"
+    return self_improve.host_python(f"{BENCH_SCRIPT} --repeats 1 --agent-timeout 180 --label {_clean_label(label)} --only {only}{skip}")
 
 
 def parse_log(text: str) -> Dict[str, Any]:

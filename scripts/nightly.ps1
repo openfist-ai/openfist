@@ -37,7 +37,8 @@ $log = Join-Path $evaluation "nightly-$ts.log"
 Start-Transcript -Path $log -Force | Out-Null
 
 function Step($msg) { Write-Host ""; Write-Host "==== $msg ====" -ForegroundColor Cyan }
-function Py { param([string[]]$Arguments) & python @Arguments; return $LASTEXITCODE }
+# 11ga PU1b: every script runs on OpenFist's own Python (scripts/pyruntime.py run), the one the pre-push suite runs on
+function Py { param([string[]]$Arguments) & python -B "scripts\pyruntime.py" run @Arguments; return $LASTEXITCODE }
 
 $sections = @("# OpenFist nightly - $ts", "")
 
@@ -97,7 +98,7 @@ foreach ($pair in @(@("Fixed suite", $fixedResults), @("Regression suite", $regR
     if (-not $file) { continue }
     $sections += "## $name"
     $sections += ""
-    $sections += (& python "scripts\bench\triage.py" $file.FullName) -join "`n"
+    $sections += (& python -B "scripts\pyruntime.py" run "scripts\bench\triage.py" $file.FullName) -join "`n"
     $sections += ""
 }
 
@@ -123,7 +124,7 @@ if ($genResults) {
 # .env.selfimprove, bench + held-out again, the gate, and kept values written to the marked block in .env.
 if (-not $SkipSelfImprove) {
     Step "6/6 Self-improvement cycle"
-    $cycleOut = & python "scripts\selfimprove\loop.py" "cycle"
+    $cycleOut = & python -B "scripts\pyruntime.py" run "scripts\selfimprove\loop.py" "cycle"
     Write-Host ($cycleOut -join "`n")
     $sections += "## Self-improvement"
     $sections += ""

@@ -421,8 +421,8 @@ def ship_command(req: Dict[str, Any], dry_run: bool = False) -> str:
     branch = str(req.get("branch") or "")
     if not SHIP_BRANCH_RE.match(branch):
         raise ValueError(f"not a Claude Code lane branch: {branch[:80]!r}")
-    return (f"python scripts/selfimprove/loop.py ship-change --branch {branch} --request {int(req['id'])}"
-            + (" --dry-run" if dry_run else ""))
+    return self_improve.host_python(f"scripts/selfimprove/loop.py ship-change --branch {branch} --request {int(req['id'])}"
+                                    + (" --dry-run" if dry_run else ""))
 
 
 def ship_holds(db: Any) -> List[str]:

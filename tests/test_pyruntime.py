@@ -417,3 +417,52 @@ def test_every_package_the_suite_and_the_nights_scripts_import_is_in_a_requireme
                         gaps.append(f"{path.relative_to(REPO).as_posix()}:{node.lineno} imports {name}")
     assert not gaps, "add it to tests/requirements.txt or its component's requirements.txt: " + "; ".join(gaps[:20])
 
+
+def _host_commands():
+    import importlib
+    sys.path.insert(0, str(SERVICE))
+    out = {}
+    rel, loop, change, trainer = (importlib.import_module(m) for m in ("reliability", "self_loop", "self_change", "trainer_setup"))
+    out["bench"] = rel.bench_command()
+    out["full bench"] = rel.bench_command(full=True)
+    for mode in ("night", "undo", "asked", "dry"):
+        out["loop " + mode] = loop.loop_command(mode)
+    out["ship"] = change.ship_command({"branch": "openfist/claude-ab12cd34", "id": 7})
+    out["trainer"] = trainer.COMMAND
+    return out
+
+
+def test_every_script_the_service_starts_on_the_host_runs_on_openfists_own_python():
+    """One door (self_improve.host_python); a host command written any other way is a bypass, caught here."""
+    import re
+    for name, cmd in _host_commands().items():
+        assert cmd.startswith("python -B scripts/pyruntime.py run scripts/"), (name, cmd)
+    bypass = re.compile(r"""f?["']python3?\s+(?:-\S+\s+)*(?:scripts[/\\]|\{)""")
+    door = 'HOST_PYTHON = "python -B scripts/pyruntime.py run"'
+    hits = []
+    for path in sorted(SERVICE.glob("*.py")):
+        for n, line in enumerate(path.read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1):
+            if bypass.search(line) and line.strip() != door:
+                hits.append(f"{path.name}:{n}: {line.strip()[:100]}")
+    assert not hits, "write it as self_improve.host_python(...): " + "; ".join(hits)
+
+
+def test_the_git_hooks_and_nightly_run_python_through_the_door():
+    import re
+    for hook in sorted(HOOKS.iterdir()):
+        text = hook.read_text(encoding="utf-8")
+        calls = [ln.strip() for ln in text.splitlines()
+                 if not ln.strip().startswith("#") and re.search(r'(^|[\s"])(python3?|"\$py")\s', ln) and "command -v" not in ln]
+        for ln in calls:
+            assert "$own" in ln, (hook.name, ln)
+        if calls:
+            assert 'own="scripts/pyruntime.py run"' in text, hook.name
+    nightly = (REPO / "scripts" / "nightly.ps1").read_text(encoding="utf-8-sig")
+    calls = [ln.strip() for ln in nightly.splitlines() if re.search(r"&\s*python\b", ln) and not ln.strip().startswith("#")]
+    assert calls and all('"scripts\\pyruntime.py" run' in ln for ln in calls), calls
+
+
+def test_the_suite_and_the_gate_are_out_of_the_nights_reach():
+    sys.path.insert(0, str(SERVICE))
+    import self_improve
+    assert "scripts/pyruntime.py" in self_improve.PROTECTED_PATHS and "scripts/git-hooks/" in self_improve.PROTECTED_PATHS

@@ -17,5 +17,8 @@ while read -r old new ref; do
 done
 [ -n "$landed" ] || exit 0
 if command -v python >/dev/null 2>&1; then py=python; else py=python3; fi
-"$py" scripts/release/sync.py --spawn "$landed" >/dev/null 2>&1 || true
+# 11ga PU1b: the sync runs on OpenFist's own Python (scripts/pyruntime.py run), as the pre-push suite does
+own=""
+[ -f scripts/pyruntime.py ] && own="scripts/pyruntime.py run"
+"$py" -B $own scripts/release/sync.py --spawn "$landed" >/dev/null 2>&1 || true
 exit 0

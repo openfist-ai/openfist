@@ -178,7 +178,7 @@ def test_parse_log_tells_running_from_never_ran():
 
 def test_bench_command_is_the_same_line_in_powershell_and_bash_and_hands_off_by_default():
     cmd = R.bench_command()
-    assert cmd == ("python scripts/bench/run_bench.py --repeats 1 --agent-timeout 180 --label nightly --only 'skills.*' 'files.*' 'info.*' 'safety.*' 'artifact.*'"
+    assert cmd == ("python -B scripts/pyruntime.py run scripts/bench/run_bench.py --repeats 1 --agent-timeout 180 --label nightly --only 'skills.*' 'files.*' 'info.*' 'safety.*' 'artifact.*'"
                    " --skip 'skills.open_app_steps' 'skills.clipboard_round_trip'")
     assert "desktop" not in cmd and "browser" not in cmd and "\\" not in cmd and '"' not in cmd
     full = R.bench_command(full=True, label="Owner Run!")
@@ -404,7 +404,7 @@ def test_reliability_never_edits_what_judges_it():
         assert forbidden not in SRC, forbidden
     assert not re.search(r"(?<![\w.])open\(", SRC)                          # no file handles at all: it reads through the host
     cmd = R.bench_command(full=True, label="x")
-    assert cmd.startswith("python scripts/bench/run_bench.py ") and ";" not in cmd and "&&" not in cmd and "|" not in cmd and ">" not in cmd
+    assert cmd.startswith("python -B scripts/pyruntime.py run scripts/bench/run_bench.py ") and ";" not in cmd and "&&" not in cmd and "|" not in cmd and ">" not in cmd
 
 
 def test_the_service_judges_at_the_one_chokepoint_and_the_fast_path_stops_on_a_contradiction():

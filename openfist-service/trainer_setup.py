@@ -17,9 +17,10 @@ import time
 from typing import Any, Dict, List, Optional
 
 import distill
+import self_improve
 
 RESULT_MARK = "=== openfist trainer: "
-COMMAND = "python scripts/train/trainer.py install"
+COMMAND = self_improve.host_python("scripts/train/trainer.py install")   # 11ga PU1b: on OpenFist's own Python
 LABEL = "trainer install"
 HOLD = "name:trainer"
 HOSTS = ("github.com", "download.pytorch.org", "pypi.org", "files.pythonhosted.org")

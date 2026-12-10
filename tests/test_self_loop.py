@@ -349,7 +349,7 @@ def test_the_night_starts_the_cycle_detached_when_he_is_away_and_reads_its_resul
     ports = Ports(db)
     assert run(S.tick(db, ports, now=NOW))["state"] == "running"
     tool, args = [c for c in ports.calls if c[0] == "job_start"][0]
-    assert args["holds"] == ["name:self-improve"] and args["script"] == "python scripts/selfimprove/loop.py cycle"
+    assert args["holds"] == ["name:self-improve"] and args["script"] == "python -B scripts/pyruntime.py run scripts/selfimprove/loop.py cycle"
     assert run(S.tick(db, ports, now=NOW + timedelta(minutes=5)))["state"] == "running"
     result = {"state": "kept", "summary": "OPENFIST_AGENT_VERIFIER_SAMPLES 3->5: kept", "cycle": 1,
               "outcomes": [{"run_id": "77", "task": "files.x", "passed": True}, {"run_id": "78", "task": "files.y", "passed": False}],

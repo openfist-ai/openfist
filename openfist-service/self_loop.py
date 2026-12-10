@@ -363,7 +363,7 @@ def _safe_reason(text: str) -> str:
 
 def loop_command(mode: str, rollback_reason: str = "", dry_run: bool = False) -> str:
     """One line that is the same in PowerShell and bash (reliability.bench_command's rule)."""
-    cmd = f"python {LOOP_SCRIPT} " + ("undo" if mode == "undo" else "cycle")
+    cmd = self_improve.host_python(f"{LOOP_SCRIPT} " + ("undo" if mode == "undo" else "cycle"))
     if mode == "undo":
         cmd += " --reason 'the owner asked'"
     elif rollback_reason:

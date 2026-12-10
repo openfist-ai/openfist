@@ -57,7 +57,21 @@ PROTECTED_PATHS: Tuple[str, ...] = (
     "openfist-service/credential_gate.py",
     "openfist-service/skill_gate.py",
     "openfist-service/self_change.py",
+    # 11ga PU1b: which Python the suite and the night's scripts run on, and the pre-push gate itself
+    "scripts/pyruntime.py",
+    "scripts/git-hooks/",
 )
+
+# 11ga PU1b: every script the service starts on the host runs on OpenFist's own Python. `python` on PATH (any Python,
+# the owner's included) starts scripts/pyruntime.py, which runs the script on the interpreter the production agent runs
+# on, or on itself when there is none -- the same choice the pre-push suite makes. One line, the same in PowerShell and
+# bash. tests/test_pyruntime.py fails on a host command in the service that says `python scripts/...` without it.
+HOST_PYTHON = "python -B scripts/pyruntime.py run"
+
+
+def host_python(script_and_args: str) -> str:
+    """The host command line that runs `script_and_args` (a repo-relative script and its arguments) on OpenFist's own Python."""
+    return f"{HOST_PYTHON} {script_and_args}"
 
 # The hands-off bench (11ce): no task that opens or closes a program or writes the owner's clipboard. One definition,
 # read by reliability.py (the nightly bench) and scripts/selfimprove/loop.py (the night cycle), so both judge the same set.

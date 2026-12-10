@@ -197,7 +197,7 @@ def test_a_changed_tree_a_failure_or_a_narrowed_run_never_earns_a_skip(tmp_path)
 
 def test_the_hook_asks_for_the_cache_and_still_runs_the_whole_suite():
     hook = (REPO / "scripts" / "git-hooks" / "pre-push").read_text(encoding="utf-8")
-    assert "OPENFIST_PREPUSH=1 python -B -m pytest tests/ -x" in hook and "exit 1" in hook
+    assert "OPENFIST_PREPUSH=1 python -B $own -B -m pytest tests/ -x" in hook and "exit 1" in hook   # 11ga PU1b: own Python
     installed = REPO / ".git" / "hooks" / "pre-push"
     if installed.exists() and "OPENFIST_PREPUSH" not in installed.read_text(encoding="utf-8", errors="replace"):
         pytest.skip("this clone's installed hook predates P4-E5 (copy scripts/git-hooks/pre-push into .git/hooks)")

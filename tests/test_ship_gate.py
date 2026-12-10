@@ -389,7 +389,7 @@ def test_the_gate_starts_detached_under_the_nights_hold_and_the_repos(db):
     assert out["state"] == "running"
     (tool, args), = [c for c in ports.calls if c[0] == "job_start"]
     rid = SC._rows(db)[0]["id"]
-    assert args["script"] == f"python scripts/selfimprove/loop.py ship-change --branch {BRANCH} --request {rid}"
+    assert args["script"] == f"python -B scripts/pyruntime.py run scripts/selfimprove/loop.py ship-change --branch {BRANCH} --request {rid}"
     assert args["label"] == SC.SHIP_LABEL and args["holds"] == ["name:self-improve", "repo:R:\\repo"] and args["on_busy"] == "refuse"
     assert S.busy_guard.is_own({"label": SC.SHIP_LABEL, "holds": args["holds"]}), "its own restarts never wait on itself"
 

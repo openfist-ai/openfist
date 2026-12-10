@@ -4,11 +4,15 @@
 # (tests/test_release_gate.py, 11fk): a commit the clean repo's export would refuse is stopped here, before it is pushed.
 # Mirrors the CI command: python -B -m pytest tests/ -x --tb=short -q
 # If any test fails the push is blocked.
+# 11ga PU1b: the suite runs on OpenFist's own Python, the one the night's scripts run on: `python` (any) starts
+# scripts/pyruntime.py, which runs pytest on the production agent's interpreter, or on itself when there is none.
 # P4-E5 (REQUIREMENTS 11ej): OPENFIST_PREPUSH=1 lets tests/conftest.py end the run at once when this exact working
 # tree already passed the full suite in this clone (same python, within 24 h). OPENFIST_GREEN_TREES=off forces a run.
 
 echo "=== pre-push: running test suite ==="
-OPENFIST_PREPUSH=1 python -B -m pytest tests/ -x --tb=short -q
+own=""
+[ -f scripts/pyruntime.py ] && own="scripts/pyruntime.py run"
+OPENFIST_PREPUSH=1 python -B $own -B -m pytest tests/ -x --tb=short -q
 status=$?
 if [ $status -ne 0 ]; then
     echo ""
