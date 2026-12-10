@@ -39,6 +39,7 @@ from typing import Any, Dict, List, Optional
 
 import busy_guard
 import distill
+import gpu_courtesy
 import ledger
 import model_residency
 import model_trial
@@ -389,6 +390,9 @@ async def _not_ready(db: Any, ports: Any, mode: str, now: datetime) -> str:
     busy = busy_guard.why_busy(listing)
     if busy:
         return busy
+    game = await gpu_courtesy.why_playing_now(db, ports)   # 10bd GW3: his games come first, in every mode
+    if game:
+        return game
     if mode not in ("night", "ship"):      # the ship gate restarts the service too: only while he is away
         return ""
     if now.timestamp() - float(_STATE["asked"]) < ASK_EVERY_S:

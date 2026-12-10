@@ -157,6 +157,7 @@ def night(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(L, "STATE_DIR", tmp_path / "evaluation" / "self-improve")
     monkeypatch.setattr(L, "_health", lambda timeout_s=180.0: True)
     monkeypatch.setattr(L, "_host_call", lambda tool, args: {"ok": True, "jobs": [], "queue": []})
+    monkeypatch.setattr(L, "_beat_state", lambda: {})   # 10bd GW3: never the live beat file
     world = types.SimpleNamespace(root=tmp_path, restarts=[], swaps=[], benches={}, asked=[],
                                   installed={"gemma4:26b": 17 * GIB, "gemma5:27b": 18 * GIB})
 

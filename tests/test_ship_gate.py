@@ -121,6 +121,7 @@ def gate(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(L, "restart", lambda candidate, log: state["restarts"].append(candidate))
     monkeypatch.setattr(L, "wait_for_quiet", lambda log, give_up_s=None, **k: state["quiet"].append(give_up_s))
     monkeypatch.setattr(L, "_host_call", lambda tool, args: {"ok": True, "jobs": [], "queue": []})
+    monkeypatch.setattr(L, "_beat_state", lambda: {})   # 10bd GW3: never the live beat file
     monkeypatch.setattr(L, "heldout_file", lambda now=None: tmp_path / "heldout.json")
     state["git"] = fake
 
@@ -247,7 +248,7 @@ def test_the_dry_run_touches_nothing(gate):
     benches(gate)
     res = gate.go("--dry-run")
     assert res["state"] == "dry_run" and res["dry_run"] and "would merge" in res["summary"]
-    assert [c["check"] for c in res["checks"]] == ["lane branch", "on a branch", "where it writes", "clean tree", "quiet host", "baseline"]
+    assert [c["check"] for c in res["checks"]] == ["lane branch", "on a branch", "where it writes", "clean tree", "quiet host", "his games", "baseline"]
     assert gate.state["git"].writes() == [] and gate.state["rebuilds"] == [] and gate.state["restarts"] == []
     assert gate.state["quiet"] == [] and not gate.ledger_path.exists()
     assert not (gate.root / "evaluation" / "self-improve" / "cycle.lock").exists()
@@ -337,6 +338,8 @@ class Ports:
             return {"ok": True, "result": {"ok": True, "content_base64": base64.b64encode(self.log_text.encode()).decode()}}
         if tool == "owner_presence":
             return {"ok": True, "result": {"ok": True, "level": self.presence}}
+        if tool == "gpu_users":   # 10bd GW3: a quiet card unless a test says otherwise
+            return {"ok": True, "result": {"ok": True, "quick": True, "gpu": {"util": 3.0}, "running": []}}
         raise AssertionError(f"unexpected host tool {tool}")
 
 

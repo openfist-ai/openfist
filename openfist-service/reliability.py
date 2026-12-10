@@ -34,6 +34,7 @@ import sqlite_conn
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+import gpu_courtesy
 import learned_skills
 import ledger
 import self_improve
@@ -588,6 +589,10 @@ async def bench_scheduled(ports: Any, event: Optional[Dict[str, Any]] = None) ->
     db = getattr(ports, "db_path", "") or ""
     if not db:
         return {"ok": False, "summary": "No memory database is configured."}
+    game = await gpu_courtesy.why_playing_now(db, ports)   # 10bd GW3: the scheduled bench waits for his games (one he asks for runs)
+    if game:
+        ledger.record(db, source="bench", action="bench.start", target="nightly", ok=True, summary=f"skipped: {game}"[:300])
+        return {"ok": True, "summary": f"Skipped the scheduled bench: {game}."}
     out = await start(db, ports, full=False, label="nightly")
     return {"ok": bool(out.get("ok")), "summary": str(out.get("summary") or "")}
 

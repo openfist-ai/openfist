@@ -225,6 +225,8 @@ class _Host:
         if tool == "notification_send":
             self.notes.append(args["body"])
             return {"ok": True}
+        if tool == "gpu_users":   # 10bd GW3: a quiet card unless a test says otherwise
+            return {"ok": True, "result": {"ok": True, "quick": True, "gpu": {"util": 3.0}, "running": []}}
         return {"ok": False, "error": f"unexpected {tool}"}
 
 
@@ -346,7 +348,8 @@ def test_bench_scheduled_starts_the_hands_off_set(tmp_path):
     host = _Host(db)
     out = _run(R.bench_scheduled(host))
     assert out["ok"] and "hands-off bench" in out["summary"]
-    assert "desktop" not in host.calls[0][1]["script"]
+    assert host.calls[0][0] == "gpu_users", "10bd GW3: the game check first"
+    assert "desktop" not in [c for c in host.calls if c[0] == "run_script"][0][1]["script"]
 
 
 # ----------------------------------------------------------------------------- phrases and the owner-facing step

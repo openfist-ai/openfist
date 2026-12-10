@@ -310,6 +310,8 @@ class Ports:
             return {"ok": True, "result": {"ok": True, "content_base64": base64.b64encode(self.log_text.encode()).decode()}}
         if tool == "notification_send":
             return {"ok": True}
+        if tool == "gpu_users":   # 10bd GW3: a quiet card unless a test says otherwise
+            return {"ok": True, "result": {"ok": True, "quick": True, "gpu": {"util": 3.0}, "running": []}}
         raise AssertionError(tool)
 
 
@@ -321,6 +323,7 @@ def run(coro):
 def _quiet_host(monkeypatch):
     # 11fz NG1: the cycle asks the host for its jobs before each restart; here nothing else is running
     monkeypatch.setattr(L, "_host_call", lambda tool, args: {"ok": True, "jobs": [], "queue": []})
+    monkeypatch.setattr(L, "_beat_state", lambda: {})   # 10bd GW3: never the live beat file
 
 
 @pytest.fixture()

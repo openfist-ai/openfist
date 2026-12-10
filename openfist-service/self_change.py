@@ -278,6 +278,7 @@ async def guards(db: Any, ports: Any, now: datetime, *, stop_at_first: bool) -> 
     import busy_guard
     import claude_code_lane
     import cloud_lane
+    import gpu_courtesy
     import permissions
     out: List[Dict[str, Any]] = []
     need: Dict[str, Any] = {}
@@ -330,7 +331,10 @@ async def guards(db: Any, ports: Any, now: datetime, *, stop_at_first: bool) -> 
         busy = busy_guard.why_busy(listing)
     except Exception:  # noqa: BLE001
         busy = "the host could not list its jobs"
-    say("quiet host", not busy, busy or "no other host job is running")
+    if not say("quiet host", not busy, busy or "no other host job is running"):
+        return out, need
+    game = await gpu_courtesy.why_playing_now(db, ports)   # 10bd GW3: his games come first
+    say("his games", not game, game or "no program of yours is using the graphics card")
     return out, need
 
 

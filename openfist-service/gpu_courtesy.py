@@ -36,28 +36,18 @@ import sqlite_conn
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
+import busy_guard
 import ledger
 import model_residency
 
 LOGGER = logging.getLogger("openfist.gpu_courtesy")
 WORKFLOW = "gpu.courtesy"
-BUSY_UTIL = 15.0          # the card's load (%) that makes a full look worthwhile
+BUSY_UTIL = busy_guard.BUSY_UTIL   # 10bd GW3: the rule is busy_guard's, one copy for the courtesy, the night, the bench, the queue
 BUSY_POLLS = 2
 CLEAR_POLLS = 3
 FULL_EVERY_SECONDS = 60.0
-APP_VRAM_GB = 1.5         # holding this much while drawing at least APP_VRAM_3D % is a program in use
-APP_VRAM_3D = 5.0
-# Never the owner's program: Windows' own compositor and shell, the VM and the runtimes that hold OpenFist's model,
-# GPU vendor helpers, and browsers (a video in a tab is not a reason to unload; name the browser to make it one).
-IGNORE = {
-    "system", "idle", "csrss", "dwm", "explorer", "searchhost", "searchapp", "startmenuexperiencehost", "shellexperiencehost",
-    "textinputhost", "applicationframehost", "lockapp", "widgets", "taskmgr", "systemsettings", "rundll32",
-    "vmwp", "vmmem", "vmmemwsl", "wslhost", "wslservice", "com.docker.backend", "docker desktop", "ollama", "ollama app",
-    "ollama_llama_server", "llama-server", "python", "pythonw",
-    "nvcontainer", "nvidia share", "nvidia overlay", "nvsphelper64", "nvidia app", "radeonsoftware", "amdrsserv",
-    "chrome", "msedge", "msedgewebview2", "firefox", "brave", "opera", "duckduckgo", "duckduckgo.webview", "chromium",
-    "headless_shell",
-}
+APP_VRAM_GB, APP_VRAM_3D = busy_guard.APP_VRAM_GB, busy_guard.APP_VRAM_3D   # holding memory while drawing is a program in use
+IGNORE = busy_guard.IGNORE   # never the owner's program: Windows' own, the model's holders, browsers he didn't name
 LLM_HOLDERS = ("vmwp", "vmmem", "vmmemwsl", "ollama", "ollama_llama_server", "llama-server")
 _SCHEMA = "CREATE TABLE IF NOT EXISTS gpu_courtesy (key TEXT PRIMARY KEY, value TEXT)"
 STATE: Dict[str, Any] = {"busy": 0, "clear": 0, "last_full": 0.0, "apps": [], "manual": False, "last": "", "lent_at": 0.0, "first": True,
@@ -141,21 +131,9 @@ def _bare(name: str) -> str:
 # ============================================================================================ who is using the card
 def owner_apps(processes: List[Dict[str, Any]], named: List[str]) -> List[Dict[str, Any]]:
     """The owner's programs that should have the card: busy on the 3D or compute engine, holding memory while drawing,
-    or named by him. Never Windows' own, the model's own holders, or a browser he didn't name."""
-    wanted = [_bare(n).lower() for n in named]
-    out = []
-    for p in processes or []:
-        name = _bare(p.get("name") or "")
-        low = name.lower()
-        if not name:
-            continue
-        is_named = any(low == w or low.startswith(w) for w in wanted)
-        if low in IGNORE and not is_named:
-            continue
-        d, c, gb = float(p.get("three_d") or 0), float(p.get("compute") or 0), float(p.get("vram_gb") or 0)
-        if is_named or d >= app_3d_percent() or c >= app_3d_percent() or (gb >= APP_VRAM_GB and d >= APP_VRAM_3D):
-            out.append({**p, "name": name})
-    return out
+    or named by him. Never Windows' own, the model's own holders, or a browser he didn't name (busy_guard.owner_apps,
+    the one rule, at this service's threshold)."""
+    return busy_guard.owner_apps(processes, named, app_3d_percent())
 
 
 def _spelled(running: List[str], named: List[str]) -> List[Dict[str, Any]]:
@@ -395,6 +373,28 @@ async def one_round(db: Any, ports: Any) -> str:
         _BEAT.reset(token)
     await absorb_backstop(db)
     return word
+
+
+async def why_playing_now(db: Any, ports: Any) -> str:
+    """PLAN 10bd GW3: '' when no program of his has the card; else why heavy work (the night, a self change, the
+    scheduled bench) waits, in his words. The card lent, a program he named running, or one of his programs using the
+    card -- whether or not the courtesy is on. A quick look first, the full look only when the card is busy; a look that
+    fails blocks (busy_guard.unknown). Never carries the courtesy's beat: it is not a round of the loop."""
+    lent = model_residency.lent_to()
+    named = named_apps(db) if db else []
+    if lent:
+        return busy_guard.why_playing(lent, None, None, named, app_3d_percent())
+    token = _BEAT.set(None)
+    try:
+        try:
+            quick = await _tool(ports, {"quick": True, "names": named}, 20)
+            full = await _tool(ports, {}, 45) if busy_guard.needs_full_look(quick) else None
+        except Exception as exc:  # noqa: BLE001 -- a host that cannot be asked cannot say he is not playing
+            LOGGER.debug("game check: the host could not be asked: %s", exc)
+            return busy_guard.LOOK_FAILED
+    finally:
+        _BEAT.reset(token)
+    return busy_guard.why_playing("", quick, full, named, app_3d_percent())
 
 
 def round_seconds() -> float:

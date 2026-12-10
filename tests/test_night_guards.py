@@ -66,6 +66,8 @@ class _Ports:
             return {"ok": True, "result": {"ok": True, "jobs": self.jobs, "queue": []}}
         if tool == "owner_presence":
             return {"result": {"level": "away", "idle_seconds": 9000, "playing": False}}
+        if tool == "gpu_users":   # 10bd GW3: a quiet card unless a test says otherwise
+            return {"ok": True, "result": {"ok": True, "quick": True, "gpu": {"util": 3.0}, "running": []}}
         raise AssertionError(tool)
 
 

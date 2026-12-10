@@ -358,13 +358,34 @@ QUIET_GIVE_UP_S = 30 * 60      # before a trial: wait this long for other work, 
 QUIET_POLL_S = 60
 
 
+def _beat_state() -> Dict[str, Any]:
+    """10bd GW3: the last beat the host agent heard from the service's game check (the agent's state file, beside its
+    jobs folder: the same place the agent writes it). {} when there is none."""
+    jobs = os.getenv("OPENFIST_HOST_JOBS_DIR", "") or str(ROOT / "evaluation" / "detached")
+    try:
+        node = json.loads((Path(jobs).parent / "gpu-backstop.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return node if isinstance(node, dict) else {}
+
+
+def host_game_check(call: Optional[Callable[[str, Dict[str, Any]], Any]] = None, state: Optional[Dict[str, Any]] = None,
+                    now: Optional[float] = None) -> str:
+    """10bd GW3: busy_guard's game check, from this machine: the card lent (the last beat, while fresh), a program he
+    named running, or one of his programs using the card. '' = clear; busy_guard.unknown(...) = could not tell."""
+    lent, names, pct = busy_guard.beat_view(_beat_state() if state is None else state, time.time() if now is None else now)
+    return busy_guard.game_check(call or _host_call, lent, names, pct)
+
+
 def wait_for_quiet(log: Callable[[str], None], give_up_s: Optional[float] = None,
                    listing: Callable[[], Any] = lambda: _host_call("job_list", {"running_only": True, "limit": 200}),
-                   sleep: Callable[[float], None] = time.sleep) -> None:
+                   sleep: Callable[[float], None] = time.sleep, game: Optional[Callable[[], str]] = None) -> None:
     """11fz NG1: never restart the service while a host job that is not the night's own runs (his other sessions' ship
     and capture jobs, the `$t = 0` chains waiting on them). Before a trial: give up after `give_up_s` (Yielded, nothing
     changed). Before putting the committed settings back: wait as long as it takes for known work; when the host
-    cannot be asked at all, the committed settings go back anyway (unknown blocks a trial, never a restore)."""
+    cannot be asked at all, the committed settings go back anyway (unknown blocks a trial, never a restore).
+    10bd GW3: before a trial his games count as other work (a restore is quick, and the courtesy keeps the model off
+    the card while he plays, so it never waits on a game)."""
     waited, said = 0.0, ""
     while True:
         node = listing()
@@ -372,6 +393,8 @@ def wait_for_quiet(log: Callable[[str], None], give_up_s: Optional[float] = None
             log("could not list the host's jobs; putting the committed settings back anyway")
             return
         why = "the host could not list its jobs" if node is None else busy_guard.why_busy(node)
+        if not why and give_up_s is not None:
+            why = (game or host_game_check)()
         if not why:
             return
         if give_up_s is not None and waited >= give_up_s:
@@ -911,6 +934,9 @@ def cmd_ship_change(args: argparse.Namespace) -> int:
         listing = _host_call("job_list", {"running_only": True, "limit": 200})
         busy = "the host could not list its jobs" if listing is None else busy_guard.why_busy(listing)
         check("quiet host", not busy, busy or "no other host job is running")
+        game = host_game_check()                                        # 10bd GW3: his games come first
+        check("his games", not game, game or "no program of yours is using the graphics card")
+        busy = busy or game
         reuse = night_baseline(base)
         check("baseline", True, "tonight's baseline measured this commit; it is reused" if reuse else
               "no baseline at this commit from tonight: the gate measures one first")
@@ -1044,6 +1070,19 @@ def undo_newest(ledger: si.Ledger, reason: str, log: Callable[[str], None], dry_
     return line, extra
 
 
+def cmd_playing(args: argparse.Namespace) -> int:
+    """10bd GW3: the check the scheduled queue runs at its guard (and anything else on the host that is about to build,
+    run the whole suite, rebuild, restart or push). Exit 0 = no program of his has the card, 1 = one has it, or the card
+    is lent (a game a host job runs, a capture, counts too: that job makes the night wait anyway), 2 = it could not
+    tell. Reads only."""
+    why = host_game_check()
+    if not why:
+        print("clear: no program of yours is using the graphics card")
+        return 0
+    print(("unknown: " if busy_guard.unknown(why) else "in use: ") + why)
+    return 2 if busy_guard.unknown(why) else 1
+
+
 def main(argv: Optional[Iterable[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="One bounded self-improvement cycle.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1091,6 +1130,9 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     m = sub.add_parser("models", help="11fr SI5: what the next night would do about the main model (reads only)")
     m.add_argument("--ledger", default=str(DEFAULT_LEDGER))
     m.set_defaults(func=cmd_models)
+
+    pl = sub.add_parser("playing", help="10bd GW3: is a program of the owner's using the graphics card? exit 0 no, 1 yes, 2 unknown (reads only)")
+    pl.set_defaults(func=cmd_playing)
 
     s = sub.add_parser("status", help="what the loop has changed so far, and why")
     s.add_argument("--ledger", default=str(DEFAULT_LEDGER))

@@ -70,6 +70,8 @@ class Ports:
             return {"ok": True, "result": {"ok": True, "jobs": list(self.jobs), "queue": []}}
         if tool == "file_fetch":
             return {"ok": True, "result": {"ok": True, "content_base64": base64.b64encode(getattr(self, "log_text", "").encode()).decode()}}
+        if tool == "gpu_users":   # 10bd GW3: a quiet card unless a test says otherwise
+            return {"ok": True, "result": {"ok": True, "quick": True, "gpu": {"util": 3.0}, "running": []}}
         raise AssertionError(f"unexpected host tool {tool}")
 
     async def execute_owner_tool(self, tool, args, timeout_seconds=None):
@@ -327,11 +329,11 @@ def test_the_dry_run_changes_nothing(db):
     out = run(SC.start(db, ports, DAY, dry_run=True))
     assert out["state"] == "dry_run" and out["request"]["signature"] == "wrong_content:files"
     names = [c["guard"] for c in out["guards"]]
-    assert names == ["on", "night", "one a night", "his permission", "project", "Claude Code", "quiet host"], "every guard answers"
+    assert names == ["on", "night", "one a night", "his permission", "project", "Claude Code", "quiet host", "his games"], "every guard answers"
     assert not [c for c in out["guards"] if c["guard"] == "night"][0]["ok"]
     assert "would wait" in out["summary"] and "Ship gate" in out["ship_plan"] and "files.append_line" in out["prompt"]
     assert not ports.owner_calls("claude_code_run"), "no Claude Code"
-    assert {c[1] for c in ports.calls} <= {"claude_code_status", "job_list"}, "reads only"
+    assert {c[1] for c in ports.calls} <= {"claude_code_status", "job_list", "gpu_users"}, "reads only"
     assert SC._rows(db) == before, "no request row touched"
     assert not claude_code_lane.runs(db)
     text = SC.render_dry_run(out)
@@ -342,8 +344,8 @@ def test_the_dry_run_with_no_requests_says_so_and_still_shows_the_guards(db):
     ports = Ports(db)
     out = run(SC.start(db, ports, DAY, dry_run=True))
     assert out["state"] == "none" and "no change requests" in out["summary"]
-    assert [c["guard"] for c in out["guards"]][-1] == "quiet host", "every guard answers, so the dry run proves them live"
-    assert {c[1] for c in ports.calls} <= {"claude_code_status", "job_list"} and SC._rows(db) == []
+    assert [c["guard"] for c in out["guards"]][-1] == "his games", "every guard answers, so the dry run proves them live"
+    assert {c[1] for c in ports.calls} <= {"claude_code_status", "job_list", "gpu_users"} and SC._rows(db) == []
     text = SC.render_dry_run(out)
     assert "What a build would face now:" in text and "Nothing was started." in text
     assert run(SC.start(db, Ports(db), NIGHT))["guards"] == [], "a real night with nothing ready asks the host nothing"
