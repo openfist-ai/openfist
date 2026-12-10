@@ -14533,6 +14533,7 @@ async def health() -> Dict[str, Any]:
             "llm_placement": llm_placement_report(),
         },
         "build": build_fingerprint(),
+        "game_check": gpu_courtesy.health_state(str(get_memory_db_path())),   # 10bd GW2: ok / stale / starting / off
         "host_manipulation": {
             "phases": HOST_MANIPULATION_IMPLEMENTED_PHASES,
             "workflow_registry": HOST_WORKFLOW_REGISTRY,

@@ -83,10 +83,11 @@ def _mcp(body):
 
 
 def test_check_skips_what_the_key_may_not_call_and_passes_the_rest():
-    fake = _Fake({"/health": {"status": "ok", "agent_boot": {"id": "b"}}, "/tools": {"tools": []}, "/mcp": _mcp})
+    fake = _Fake({"/health": {"status": "ok", "agent_boot": {"id": "b"}}, "/health/detail": C.AgentError(403, {"detail": "master"}),
+                  "/tools": {"tools": []}, "/mcp": _mcp})
     ck = C.run_check(fake, say=lambda _line: None)
     got = {name: state for name, state, _ in ck.results}
-    assert got == {"health": "ok", "tools": "ok", "job runs": "skip", "job exit code": "skip", "job kill": "skip",
+    assert got == {"health": "ok", "game check": "ok", "tools": "ok", "job runs": "skip", "job exit code": "skip", "job kill": "skip",
                    "holds + presence": "skip", "file plane": "skip", "changeset": "skip", "service": "skip", "look": "skip", "shell": "skip", "mcp": "ok"}
     assert not ck.failed() and not any(tool for _, _, tool in fake.seen if tool and tool.startswith(("job_", "file_")))
 

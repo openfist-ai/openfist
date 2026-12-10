@@ -61,7 +61,7 @@ IGNORE = {
 LLM_HOLDERS = ("vmwp", "vmmem", "vmmemwsl", "ollama", "ollama_llama_server", "llama-server")
 _SCHEMA = "CREATE TABLE IF NOT EXISTS gpu_courtesy (key TEXT PRIMARY KEY, value TEXT)"
 STATE: Dict[str, Any] = {"busy": 0, "clear": 0, "last_full": 0.0, "apps": [], "manual": False, "last": "", "lent_at": 0.0, "first": True,
-                         "rewarm_at": 0.0}
+                         "rewarm_at": 0.0, "started_at": 0.0, "beat_at": 0.0, "round_at": 0.0}
 _CFG: Dict[str, Any] = {"get_client": None, "api": None, "rewarm": None}
 # 10bd GW1: the beat this round of the loop sends (a context variable, so a look the owner asked for never carries it)
 _BEAT: "contextvars.ContextVar[Optional[Dict[str, Any]]]" = contextvars.ContextVar("gpu_courtesy_beat", default=None)
@@ -182,8 +182,10 @@ async def _tool(ports: Any, args: Dict[str, Any], timeout: int) -> Dict[str, Any
     holder = _BEAT.get()
     if holder is not None:              # 10bd GW1: the round's beat rides its look
         args = {**args, "beat": holder["beat"]}
-        holder["sent"] = True
     raw = await ports.execute_tool(tool="gpu_users", args=args, timeout_seconds=timeout)
+    if holder is not None:              # GW2: the heartbeat is stamped when the host has heard it
+        holder["sent"] = True
+        STATE["beat_at"] = time.time()
     _NOTES.extend(_notes_in(raw))
     inner = ports.unwrap(raw) if getattr(ports, "unwrap", None) else raw
     inner = inner if isinstance(inner, dict) else {}
@@ -378,7 +380,12 @@ async def one_round(db: Any, ports: Any) -> str:
     holder: Dict[str, Any] = {"beat": beat_args(db), "sent": False}
     token = _BEAT.set(holder)
     try:
-        word = await check(db, ports)
+        try:                            # GW2: a look never hangs the loop; a round that runs out of time sends no beat
+            word = await asyncio.wait_for(check(db, ports), timeout=round_seconds())
+        except asyncio.TimeoutError:
+            LOGGER.warning("gpu courtesy: a look took longer than %.0f s; this round sends no beat", round_seconds())
+            return "timed out"
+        STATE["round_at"] = time.time()
         if not holder["sent"]:
             try:
                 await _tool(ports, {"quick": True, "names": []}, 10)
@@ -388,6 +395,33 @@ async def one_round(db: Any, ports: Any) -> str:
         _BEAT.reset(token)
     await absorb_backstop(db)
     return word
+
+
+def round_seconds() -> float:
+    """GW2: the longest one round may take (a full look is 45 s at most, a lend's unload about 50 s)."""
+    return max(90.0, 2.0 * poll_seconds())
+
+
+def stale_seconds() -> float:
+    """GW2: no beat heard for this long = the game check is stale (the host agent's backstop window)."""
+    return max(120.0, 3.0 * poll_seconds())
+
+
+def health_state(db: Any, now: Optional[float] = None) -> Dict[str, Any]:
+    """GW2: the game check's state for /health -- ok, stale, starting or off -- and how long ago the host last heard it."""
+    now = time.time() if now is None else now
+    try:
+        if not enabled(db):
+            return {"state": "off", "last": STATE.get("last") or ""}
+    except Exception:  # noqa: BLE001 -- /health never waits on this
+        return {"state": "unknown"}
+    at, started = float(STATE.get("beat_at") or 0.0), float(STATE.get("started_at") or 0.0)
+    if at:
+        state = "ok" if now - at < stale_seconds() else "stale"
+    else:
+        state = "starting" if started and now - started < stale_seconds() else "stale"
+    return {"state": state, "last_beat_s": int(now - at) if at else None, "last": STATE.get("last") or "",
+            "lent_to": model_residency.lent_to(), "stale_after_s": int(stale_seconds())}
 
 
 async def absorb_backstop(db: Any) -> int:
@@ -409,6 +443,7 @@ async def absorb_backstop(db: Any) -> int:
 
 async def run_forever(db_path: Any, ports_factory: Callable[[], Any], stop: asyncio.Event) -> None:
     """The courtesy loop, started once at service start-up."""
+    STATE["started_at"] = time.time()
     while not stop.is_set():
         try:
             STATE["last"] = await one_round(db_path, ports_factory())

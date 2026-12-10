@@ -138,6 +138,19 @@ def _refused(fn: Callable[[], Any], statuses: Tuple[int, ...]) -> int:
     raise AssertionError(f"accepted; expected a refusal ({statuses})")
 
 
+def game_check_line(health: Dict[str, Any]) -> str:
+    """PLAN 10bd GW2: the game check as the agent hears it (the service's GPU courtesy beats); stale fails the check."""
+    g = health.get("game_check") if isinstance(health.get("game_check"), dict) else None
+    if g is None:
+        return "this agent does not report it (older than PLAN 10bd GW2)"
+    state = str(g.get("state") or "none")
+    _expect(state != "stale", f"stale: the service's game check has not been heard for {g.get('beat_s')} s (window {g.get('window_s')} s); "
+                              f"the backstop is {g.get('backstop')}")
+    if state == "none":
+        return "no stack has sent a game check here"
+    return f"{state}: heard {g.get('beat_s')} s ago, courtesy {g.get('courtesy')}, backstop {g.get('backstop')}"
+
+
 def run_check(client: Client, *, keys: bool = False, scratch: str = "", say: Callable[[str], None] = print) -> Check:
     ck = Check(client, say)
 
@@ -147,6 +160,15 @@ def run_check(client: Client, *, keys: bool = False, scratch: str = "", say: Cal
         boot = h.get("agent_boot") or {}
         return f"version {h.get('version')}, boot {boot.get('id')} since {boot.get('started')}"
     ck.step("health", health)
+
+    def game_check() -> str:                                   # PLAN 10bd GW2: the full report (the master key's)
+        try:
+            return game_check_line(client.request("GET", "/health/detail"))
+        except AgentError as exc:
+            if exc.status in (401, 403):
+                return "not read: the agent's full report needs the master key"
+            raise
+    ck.step("game check", game_check)
 
     def tools() -> str:
         listed = client.tools()["tools"]

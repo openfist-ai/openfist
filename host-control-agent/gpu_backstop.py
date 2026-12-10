@@ -161,6 +161,29 @@ class Backstop:
                 self.state["notes"] = (list(notes) + list(self.state.get("notes") or []))[-MAX_NOTES:]
                 self._save()
 
+    def status(self) -> Dict[str, Any]:
+        """PLAN 10bd GW2: what this agent last heard from the game check, for /health and `openfist_client check`.
+        none = no stack has ever beaten here; waiting = the agent restarted and the loop has not beaten yet (a window)."""
+        now = self.clock()
+        with self.lock:
+            st = dict(self.state)
+        backstop = "on" if self.enabled() else "off"
+        if not st.get("at"):
+            return {"state": "none", "backstop": backstop}
+        at = float(st.get("at") or 0.0)
+        window = max(WINDOW_SECONDS, 3.0 * _num(st.get("every"), 20.0, 5.0, 3600.0))
+        if st.get("courtesy") != "on":
+            state = "off"
+        elif now - at < window:
+            state = "ok"
+        elif at < self.boot and now - self.boot < window:
+            state = "waiting"
+        else:
+            state = "stale"
+        return {"state": state, "beat_s": int(now - at), "window_s": int(window), "courtesy": st.get("courtesy"),
+                "lent": st.get("lent") or "", "backstop": backstop, "last": self.last,
+                "notes_waiting": len(st.get("notes") or [])}
+
     # ------------------------------------------------------------------ the look
     def enabled(self) -> bool:
         return str(self.env("OPENFIST_GPU_BACKSTOP", "on") or "on").strip().lower() not in OFF

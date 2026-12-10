@@ -6138,6 +6138,7 @@ def health_detail() -> Dict[str, Any]:
         "api_key_required": bool(API_KEY),
         "locked": "" if API_KEY else "no key: this agent answers only this machine (S2)",
         "source_freshness": source_freshness(),
+        "game_check": gpu_backstop.BACKSTOP.status(),     # 10bd GW2: the courtesy's beats as this agent hears them
         "browser": {"engine": OPENFIST_BROWSER_ENGINE,
                     "choice": _browser_choice_from_env(),
                     "target": resolve_browser_target()["id"],
