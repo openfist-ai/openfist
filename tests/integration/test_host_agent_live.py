@@ -42,6 +42,19 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _open_to_the_signed_in_user(folder: Path) -> None:
+    """Python 3.12.4 and later make mkdir(mode=0o700) private on Windows (SYSTEM, Administrators and the owner only), and
+    pytest makes its temp folders that way; a scoped key's job runs as the standard user, none of the three, so it could
+    not enter its own root or read its own script. Found 2026-12-10 when the suite moved to OpenFist's own Python 3.13
+    (PLAN 10bc PU1b); 3.9 ignored the mode. Folders made under this one inherit the grant."""
+    if not IS_WINDOWS:
+        return
+    who = (os.environ.get("USERDOMAIN", "") + "\\" + os.environ.get("USERNAME", "")).lstrip("\\")
+    done = subprocess.run(["icacls", str(folder), "/grant", who + ":(OI)(CI)F", "/Q"], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, creationflags=0x08000000)
+    assert done.returncode == 0, done.stdout.decode("utf-8", "replace")
+
+
 class Agent:
     def __init__(self, url: str, root: Path, log: Path, proc: subprocess.Popen) -> None:
         self.url, self.root, self.log, self.proc = url, root, log, proc
@@ -71,6 +84,7 @@ class Agent:
 @pytest.fixture(scope="module")
 def agent(tmp_path_factory):
     root = tmp_path_factory.mktemp("agent-root")
+    _open_to_the_signed_in_user(root)
     (root / "host-files").mkdir()
     bin_dir = root / "bin"
     bin_dir.mkdir()

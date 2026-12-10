@@ -1,0 +1,4 @@
+# The suite's own packages (11ga PU1b). OpenFist's own Python (scripts/pyruntime.py build) installs these with the host
+# agent's, the service's and the runner's requirements, because the suite loads all three; tests/test_pyruntime.py fails
+# on an import in tests/, the service, the runner or scripts/ that none of those files provides.
+pytest>=7.0

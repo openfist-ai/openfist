@@ -20,8 +20,15 @@ PC's python at its next start. Commands (one result line, RESULT_MARK + JSON):
     python scripts/pyruntime.py build      # the interpreter and its environment, checked; staging runs it, production not yet
     python scripts/pyruntime.py activate   # the production agent runs on it from its next start (the one before is kept)
     python scripts/pyruntime.py rollback   # back to the one before, or to the PC's python when there is none
-    python scripts/pyruntime.py prove      # the full test suite on it, recorded (the pre-push hook moves in PU1b)
+    python scripts/pyruntime.py prove      # the full test suite on it, recorded
     python scripts/pyruntime.py status
+    python scripts/pyruntime.py run <args> # PU1b: <args> on OpenFist's own Python (the pre-push hook, the night's scripts)
+
+`run` is the door everything else OpenFist runs on the host with "python" moves to, all in one step once the full suite
+is green on OpenFist's own Python (PLAN 10bc PU1b): the pre-push suite, the night's scripts the service starts (loop.py,
+the bench, ship-change), nightly.ps1 and the release sync. It runs <args> on the interpreter the production agent runs
+on (agent-python.txt, checked the way the start scripts check it) or, when there is none, on the Python that started it,
+so the suite runs on the Python the night's scripts run on.
 """
 from __future__ import annotations
 
@@ -29,6 +36,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -37,7 +45,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 REPO = Path(__file__).resolve().parents[1]
 AGENT_DIR = REPO / "host-control-agent"
 sys.path.insert(0, str(AGENT_DIR))
-from quiet_spawn import quiet_run  # noqa: E402  -- 11r: nothing OpenFist runs flashes a window
+from quiet_spawn import quiet_popen, quiet_run  # noqa: E402  -- 11r: nothing OpenFist runs flashes a window
 import deps_check  # noqa: E402  -- the start scripts' own "what is missing" reading
 
 ROOT = REPO / ".openfist-python"
@@ -48,12 +56,19 @@ RESULT_MARK = "=== openfist python: "
 # The newest minor every package the agent pins has wheels for (pydantic 2.11.7's core has none for 3.14 yet). PU2
 # moves the patch on its own; a new minor waits for the package locks (PU3) to allow it.
 MINOR = "3.13"
-EXTRA = ("pytest",)   # `prove` runs the suite on it
+# PU1b: the suite (and the night's scripts) load the service's and the runner's modules too, so the environment has their
+# packages and the tests' own (pytest). tests/test_pyruntime.py fails on an import in tests/, the service, the runner or
+# scripts/ that none of these files (or the agent's) provides.
+SUITE = (REPO / "openfist-service" / "requirements.txt", REPO / "openfist-runner" / "requirements.txt",
+         REPO / "tests" / "requirements.txt")
 # Where the downloads come from: uv's CPython builds (python-build-standalone, on GitHub) and the Python package index.
 HOSTS = ("github.com", "pypi.org", "files.pythonhosted.org")
 OPT_IN = "python:runtime"
 REASON = "the owner's words 2026-12-09: a Python auto-updater built into OpenFist (REQUIREMENTS 11ga)"
 IMPORT_CHECK = "import fastapi, uvicorn, pydantic, httpx, playwright, zeroconf, websockets, pypdf, PIL"
+# What start-host-control.ps1/.sh ask of the pointer's interpreter before they run the agent on it; own_python() asks
+# the same, so the agent, the suite and the night's scripts choose alike.
+START_CHECK = "import fastapi, uvicorn, pydantic"
 
 Run = Callable[..., Any]
 
@@ -143,12 +158,31 @@ def _version(run: Run, python: str) -> str:
     return out[-1].strip() if getattr(res, "returncode", 1) == 0 and out else ""
 
 
-def check(env_dir: Path, run: Run = quiet_run, requirements: Optional[Path] = None) -> Dict[str, Any]:
-    """Nothing the agent lists is missing, and its packages import."""
+def _files(requirements: Optional[Path], suite: Optional[Sequence[Path]]) -> List[Path]:
+    """The agent's requirements and the suite's, the ones that exist (a checkout without the service has none of its)."""
+    first = requirements or (AGENT_DIR / "requirements.txt")
+    return [first] + [f for f in (SUITE if suite is None else suite) if Path(f).is_file()]
+
+
+def install_args(requirements: Optional[Path] = None, suite: Optional[Sequence[Path]] = None,
+                 windows: bool = os.name == "nt") -> List[str]:
+    """Every requirement for this platform, once each, in file order."""
+    out: List[str] = []
+    for f in _files(requirements, suite):
+        for req in requirement_args(f, windows):
+            if req not in out:
+                out.append(req)
+    return out
+
+
+def check(env_dir: Path, run: Run = quiet_run, requirements: Optional[Path] = None,
+          suite: Optional[Sequence[Path]] = None) -> Dict[str, Any]:
+    """Nothing the agent or the suite lists is missing, and the agent's packages import."""
     py = str(env_python(env_dir))
-    reqs = requirements or (AGENT_DIR / "requirements.txt")
-    res = run([py, str(AGENT_DIR / "deps_check.py"), str(reqs)], capture_output=True, text=True, timeout=120)
-    missing = [ln.strip() for ln in (getattr(res, "stdout", "") or "").splitlines() if ln.strip()]
+    missing: List[str] = []
+    for reqs in _files(requirements, suite):
+        res = run([py, str(AGENT_DIR / "deps_check.py"), str(reqs)], capture_output=True, text=True, timeout=120)
+        missing += [ln.strip() for ln in (getattr(res, "stdout", "") or "").splitlines() if ln.strip() and ln.strip() not in missing]
     imp = run([py, "-c", IMPORT_CHECK], capture_output=True, text=True, timeout=300)
     ok = not missing and getattr(imp, "returncode", 1) == 0
     out: Dict[str, Any] = {"ok": ok, "missing": missing}
@@ -157,7 +191,8 @@ def check(env_dir: Path, run: Run = quiet_run, requirements: Optional[Path] = No
     return out
 
 
-def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requirements: Optional[Path] = None) -> Dict[str, Any]:
+def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requirements: Optional[Path] = None,
+          suite: Optional[Sequence[Path]] = None) -> Dict[str, Any]:
     """Get the interpreter, build and check its environment. Never touches the active one or the PC's own Python."""
     t0 = time.time()
     reqs = requirements or (AGENT_DIR / "requirements.txt")
@@ -202,13 +237,13 @@ def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requireme
             return {**base, "state": "failed", "why": "uv venv: " + _tail(res)}
     # every build brings the environment up to the requirements as they are now (a package added since is installed;
     # uv leaves what already satisfies them alone)
-    _say("the host agent's packages (from pypi.org, files.pythonhosted.org)")
-    res = run([uv, "pip", "install", "--python", str(env_python(env_dir)), *requirement_args(reqs), *EXTRA],
+    _say("the host agent's and the suite's packages (from pypi.org, files.pythonhosted.org)")
+    res = run([uv, "pip", "install", "--python", str(env_python(env_dir)), *install_args(reqs, suite)],
               capture_output=True, text=True, timeout=3600, env=env)
     if getattr(res, "returncode", 1) != 0:
         return {**base, "state": "failed", "why": "the agent's packages: " + _tail(res), "seconds": round(time.time() - t0)}
     _say("checking it (nothing missing, the agent's packages import)")
-    got = check(env_dir, run, reqs)
+    got = check(env_dir, run, reqs, suite)
     run([uv, "cache", "clean"], capture_output=True, text=True, timeout=600, env=env)
     entry = {"python": Path(env_python(env_dir)).as_posix(), "version": version, "interpreter": Path(interpreter).as_posix(),
              "built": known.get("built") or _now(), "checked": _now(), "check": got}
@@ -256,7 +291,7 @@ def rollback(root: Path = ROOT) -> Dict[str, Any]:
 
 
 def prove(root: Path = ROOT, run: Run = quiet_run, name: Optional[str] = None) -> Dict[str, Any]:
-    """The pre-push hook's own command on this environment; the result is recorded, the hook itself is not moved."""
+    """The pre-push hook's own command on this environment, recorded (the hook itself runs through `run`)."""
     rec = load(root)
     name = name or rec.get("candidate") or rec.get("active")
     entry = rec["envs"].get(name or "") or {}
@@ -278,6 +313,41 @@ def prove(root: Path = ROOT, run: Run = quiet_run, name: Optional[str] = None) -
     return {"command": "prove", "state": "green" if green else "red", "env": name, **suite}
 
 
+def own_python(root: Path = ROOT, run: Run = quiet_run) -> str:
+    """The Python OpenFist's host scripts and the pre-push suite run on: the production agent's (the pointer), when it is
+    there and passes the start scripts' own check; else the Python asking (the PC's, as before PU1)."""
+    try:
+        named = (root / AGENT_POINTER).read_text(encoding="utf-8").strip()
+    except OSError:
+        named = ""
+    if named and Path(named).is_file():
+        try:
+            res = run([named, "-c", START_CHECK], capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            res = None
+        if res is not None and getattr(res, "returncode", 1) == 0:
+            return named
+    return sys.executable
+
+
+def run_on_own(args: Sequence[str], root: Path = ROOT, run: Run = quiet_run, popen: Run = quiet_popen,
+               sink: Any = None) -> int:
+    """`args` on own_python(); its output (stdout and stderr together) passes through as it comes, its exit code is
+    returned. Streamed through a pipe, not inherited: a child started without a window cannot write to its parent's
+    console, and the hook and the job logs must see every line."""
+    py = own_python(root, run)
+    out = sink if sink is not None else getattr(sys.stdout, "buffer", None)   # pythonw has no stdout: read and drop
+    if out is not None:
+        out.write(("[python] " + Path(py).as_posix() + "\n").encode("utf-8"))
+        out.flush()
+    proc = popen([py, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    for chunk in iter(proc.stdout.readline, b""):
+        if out is not None:
+            out.write(chunk)
+            out.flush()
+    return proc.wait()
+
+
 def status(root: Path = ROOT) -> Dict[str, Any]:
     rec = load(root)
     return {"command": "status", "state": "active" if rec.get("active") else "not_active", "active": rec.get("active"),
@@ -287,11 +357,17 @@ def status(root: Path = ROOT) -> Dict[str, Any]:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["run"]:   # everything after "run" is the child's own command line, never parsed here
+        if len(argv) < 2:
+            print("usage: python scripts/pyruntime.py run <script or -m module> [args...]", file=sys.stderr)
+            return 2
+        return run_on_own(argv[1:])
     ap = argparse.ArgumentParser(description="OpenFist's own Python, in .openfist-python")
     ap.add_argument("command", choices=["build", "activate", "rollback", "prove", "status"])
     ap.add_argument("--minor", default=MINOR, help=f"the Python minor version to build (default {MINOR})")
     ap.add_argument("--env", default=None, help="an environment by name (host-<version>) for activate and prove")
-    a = ap.parse_args(list(argv) if argv is not None else None)
+    a = ap.parse_args(argv)
     if a.command == "build":
         out = build(minor=a.minor)
     elif a.command == "activate":

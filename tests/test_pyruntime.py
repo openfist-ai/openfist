@@ -67,7 +67,9 @@ def test_build_gets_the_interpreter_and_an_environment_and_names_it_for_staging_
     assert "--seed" in venv, "pip in the environment: the start scripts install what a later requirement adds"
     pip = next(c for c in steps if c[1:3] == ["pip", "install"])
     assert pip[3:5] == ["--python", str(pyruntime.env_python(root / "envs" / ("host-" + VERSION)))]
-    assert "fastapi==0.116.1" in pip and "pytest" in pip
+    assert "fastapi==0.116.1" in pip and "pytest>=7.0" in pip
+    # PU1b: the suite's packages too (the service's and the runner's), each requirement once
+    assert "python-multipart>=0.0.9" in pip and "python-docx>=1.1" in pip and len(pip) == len(set(pip))
     assert ("uiautomation" in " ".join(pip)) == (os.name == "nt")
     for cmd, kw in run.calls:   # uv only ever uses its own Pythons and this folder
         if cmd[0] == "uv":
@@ -301,3 +303,117 @@ def test_every_package_the_agent_imports_is_in_its_requirements():
                 if dist not in reqs:
                     gaps.append(f"{path.name}:{node.lineno} imports {name}")
     assert not gaps, "add a requirement (or a PROVIDED_BY line naming the requirement that brings it): " + "; ".join(gaps)
+
+
+# --------------------------------------------------------------------------- PU1b: one door to OpenFist's own Python
+
+SCRIPT = REPO / "scripts" / "pyruntime.py"
+SERVICE = REPO / "openfist-service"
+HOOKS = REPO / "scripts" / "git-hooks"
+
+
+def _pointer(root, target):
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "agent-python.txt").write_text(str(target) + "\r\n")
+
+
+@pytest.mark.parametrize("case", ["none", "gone", "broken", "good"])
+def test_own_python_is_the_production_pointer_only_when_it_passes_the_start_scripts_check(tmp_path, case):
+    root, named = tmp_path / ".openfist-python", tmp_path / "own" / "python.exe"
+    named.parent.mkdir()
+    if case != "gone":
+        named.write_text("")
+    if case != "none":
+        _pointer(root, named)
+    asked = []
+
+    def run(cmd, **kw):
+        asked.append(cmd)
+        return SimpleNamespace(returncode=1 if case == "broken" else 0, stdout="", stderr="")
+
+    got = pyruntime.own_python(root, run)
+    assert got == (str(named) if case == "good" else sys.executable)
+    if case in ("good", "broken"):
+        assert asked == [[str(named), "-c", pyruntime.START_CHECK]]
+    else:
+        assert asked == [], "nothing to check: the Python asking runs it"
+
+
+def test_the_start_scripts_check_the_pointer_the_same_way():
+    for text in (PS1, SH):
+        assert pyruntime.START_CHECK in text
+
+
+def test_run_streams_the_childs_output_and_returns_its_exit_code(tmp_path):
+    import io
+    root = tmp_path / ".openfist-python"
+    named = tmp_path / "own" / "python.exe"
+    named.parent.mkdir()
+    named.write_text("")
+    _pointer(root, named)
+    started = []
+
+    def popen(cmd, **kw):
+        started.append((cmd, kw))
+        return SimpleNamespace(stdout=io.BytesIO(b"collected 3 items\n3 passed\n"), wait=lambda: 4)
+
+    sink = io.BytesIO()
+    code = pyruntime.run_on_own(["-B", "-m", "pytest", "tests/"], root, run=lambda cmd, **kw: SimpleNamespace(returncode=0),
+                                popen=popen, sink=sink)
+    assert code == 4
+    cmd, kw = started[0]
+    assert cmd == [str(named), "-B", "-m", "pytest", "tests/"]
+    assert kw["stdout"] == subprocess.PIPE and kw["stderr"] == subprocess.STDOUT and kw["stdin"] == subprocess.DEVNULL
+    assert sink.getvalue().decode() == "[python] " + named.as_posix() + "\ncollected 3 items\n3 passed\n"
+
+
+def test_run_from_the_command_line_passes_every_argument_and_the_exit_code():
+    r = subprocess.run([sys.executable, "-B", str(SCRIPT), "run", "-c", "import sys; print('seen', sys.argv[1:]); sys.exit(4)", "--x", "y"],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=str(REPO))
+    out = r.stdout.decode("utf-8", "replace")
+    assert r.returncode == 4 and "seen ['--x', 'y']" in out and out.startswith("[python] "), out
+    assert pyruntime.main(["run"]) == 2
+
+
+# what the suite imports that comes with another requirement, or by another name
+SUITE_PROVIDED_BY = dict(PROVIDED_BY, docx="python-docx", starlette="fastapi", multipart="python-multipart", _pytest="pytest")
+SUITE_TREES = ("tests", "openfist-service", "openfist-runner", "scripts")
+
+
+def test_every_package_the_suite_and_the_nights_scripts_import_is_in_a_requirement():
+    """The pre-push suite and the night's scripts once ran on whatever the owner's Python had (120 packages); OpenFist's
+    own has only what the requirement files list. A new import without one is caught here, not in the night's log."""
+    import ast
+    local = {p.stem for p in REPO.glob("*.py")}   # openfist_import_stubs and the like, at the root
+    for top in SUITE_TREES + ("host-control-agent", "openfist-voice", "names-service", "native", "plugins", "skill-packs"):
+        base = REPO / top
+        if base.is_dir():
+            local |= {p.stem for p in base.rglob("*.py")} | {p.name for p in base.rglob("*") if p.is_dir()}
+    reqs = {name.lower() for f in pyruntime._files(None, None)
+            for name, _ in pyruntime.deps_check.requirements(f.read_text(encoding="utf-8"), True)}
+    gaps = []
+    for top in SUITE_TREES:
+        for path in sorted((REPO / top).rglob("*.py")):
+            if {"__pycache__", "host-files", "node_modules", "vendor"} & set(path.parts):
+                continue
+            try:
+                tree = ast.parse(path.read_text(encoding="utf-8-sig", errors="replace"))
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names = [a.name.split(".")[0] for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                    names = [node.module.split(".")[0]]
+                else:
+                    continue
+                for name in names:
+                    if name in local or _is_stdlib(name):
+                        continue
+                    dist = SUITE_PROVIDED_BY.get(name, name.lower())
+                    if dist is None and name in SUITE_PROVIDED_BY:
+                        continue
+                    if dist not in reqs:
+                        gaps.append(f"{path.relative_to(REPO).as_posix()}:{node.lineno} imports {name}")
+    assert not gaps, "add it to tests/requirements.txt or its component's requirements.txt: " + "; ".join(gaps[:20])
+
