@@ -107,6 +107,38 @@ def test_no_uv_on_the_pc_puts_uv_in_its_own_folder_after_an_egress_line(tmp_path
     assert json.loads((root / "egress.jsonl").read_text().splitlines()[0])["host"] == "pypi.org"
 
 
+def test_interpreter_alone_gets_a_minor_in_its_folder_after_one_egress_line(root):
+    """PU1c: the one way OpenFist gets an interpreter of its own; the installer makes the image venv from it."""
+    seen = []
+    fake = FakeRun(root, version="3.12.11")
+
+    def run(cmd, **kw):
+        seen.append(((root / "egress.jsonl").read_text().count("\n") if (root / "egress.jsonl").exists() else 0, list(cmd)))
+        return fake(cmd, **kw)
+
+    out = pyruntime.interpreter(root, run, minor="3.12")
+    assert out["state"] == "ready" and out["version"] == "3.12.11" and out["interpreter"] == Path(fake.interpreter).as_posix()
+    assert seen[0] == (1, ["uv", "python", "install", "3.12"]), "the download host is written down before the download"
+    line = json.loads((root / "egress.jsonl").read_text().splitlines()[0])
+    assert line["host"] == "github.com" and line["opt_in"] == "python:runtime" and line["credentials"] is False
+    assert not (root / "envs").exists() and not (root / "staging-python.txt").exists(), "no environment, no pointer"
+    assert pyruntime.load(root).get("active") is None
+
+
+def test_interpreter_refuses_one_outside_its_folder_or_of_another_minor(root, tmp_path):
+    out = pyruntime.interpreter(root, FakeRun(root, interpreter=str(tmp_path / "elsewhere" / "python.exe")), minor="3.12")
+    assert out["state"] == "failed" and "its own Python" in out["why"]
+    out = pyruntime.interpreter(root, FakeRun(root, version="3.13.9"), minor="3.12")
+    assert out["state"] == "failed" and "not 3.12.x" in out["why"]
+
+
+def test_build_gets_its_interpreter_through_the_one_door():
+    src = (REPO / "scripts" / "pyruntime.py").read_text(encoding="utf-8")
+    body = src[src.index("def build("):src.index("def activate(")]
+    assert "interpreter(root, run, minor" in body and '"python", "install"' not in body, \
+        "build asks interpreter() for its Python; uv's install and find live in one place"
+
+
 @pytest.mark.parametrize("fail", ["python install", "venv", "pip install"])
 def test_a_failed_step_names_itself_and_moves_no_pointer(root, fail):
     out = pyruntime.build(root, FakeRun(root, fail=fail))

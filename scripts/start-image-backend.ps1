@@ -65,6 +65,15 @@ function Find-Python {
     # before trusting the launcher, and skip 2.x and beta builds.
     $candidates = @()
 
+    # 11ga PU1c: OpenFist's own interpreters first (uv's CPython builds in .openfist-python\python, which install.py
+    # makes .venv-image from); the version check below still keeps only the minors torch's CUDA index has wheels for.
+    $managed = Join-Path $rootDir ".openfist-python\python"
+    if (Test-Path $managed) {
+        Get-ChildItem $managed -Directory -Filter "cpython-3.*" -ErrorAction SilentlyContinue |
+            Sort-Object { try { [version](($_.Name -split '-')[1]) } catch { [version]"0.0" } } -Descending |
+            ForEach-Object { $candidates += (Join-Path $_.FullName "python.exe") }
+    }
+
     $onPath = (Get-Command python -ErrorAction SilentlyContinue).Source
     if ($onPath) { $candidates += $onPath }
 

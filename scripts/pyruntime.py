@@ -22,6 +22,7 @@ PC's python at its next start. Commands (one result line, RESULT_MARK + JSON):
     python scripts/pyruntime.py rollback   # back to the one before, or to the PC's python when there is none
     python scripts/pyruntime.py prove      # the full test suite on it, recorded
     python scripts/pyruntime.py status
+    python scripts/pyruntime.py interpreter --minor 3.12   # PU1c: uv's CPython of that minor in this folder, no environment
     python scripts/pyruntime.py run <args> # PU1b: <args> on OpenFist's own Python (the pre-push hook, the night's scripts)
 
 `run` is the door everything else OpenFist runs on the host with "python" moves to, all in one step once the full suite
@@ -40,7 +41,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 REPO = Path(__file__).resolve().parents[1]
 AGENT_DIR = REPO / "host-control-agent"
@@ -191,6 +192,52 @@ def check(env_dir: Path, run: Run = quiet_run, requirements: Optional[Path] = No
     return out
 
 
+def get_uv(root: Path = ROOT, run: Run = quiet_run) -> Tuple[Optional[str], str]:
+    """uv, and "" -- or None and why. When the PC has none, uv itself goes into this folder: the PC's Python gains nothing."""
+    uv = find_uv(root)
+    if uv:
+        return uv, ""
+    root.mkdir(parents=True, exist_ok=True)
+    egress(root, "pypi.org", REASON + " (uv, the installer)")
+    _say("getting uv (the installer) from the Python package index")
+    res = run([sys.executable, "-m", "pip", "install", "--quiet", "--target", str(root / "tools"), "uv"],
+              capture_output=True, text=True, timeout=900)
+    uv = find_uv(root)
+    if getattr(res, "returncode", 1) != 0 or not uv:
+        return None, "could not get uv: " + _tail(res)
+    return uv, ""
+
+
+def interpreter(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, uv: Optional[str] = None,
+                logged: bool = False) -> Dict[str, Any]:
+    """uv's CPython `minor` in this folder, installed when it is missing, and checked: it is inside this folder and says
+    it is `minor`. The one way OpenFist gets an interpreter of its own: the host environments (`build`) and the venvs
+    the installer makes beside them (PU1c: the service's and the runner's from the active environment's interpreter, the
+    image's from the newest minor torch's index has wheels for). `logged`: the caller wrote the egress lines already."""
+    base: Dict[str, Any] = {"command": "interpreter", "minor": minor}
+    root.mkdir(parents=True, exist_ok=True)
+    if not uv:
+        uv, why = get_uv(root, run)
+        if not uv:
+            return {**base, "state": "failed", "why": why}
+    if not logged:   # before anything comes down: where it comes from, and on whose word
+        egress(root, "github.com")
+    env = uv_env(root)
+    _say(f"Python {minor} (uv's build, from github.com)")
+    res = run([uv, "python", "install", minor], capture_output=True, text=True, timeout=1800, env=env, cwd=str(root))
+    if getattr(res, "returncode", 1) != 0:
+        return {**base, "state": "failed", "why": f"uv python install {minor}: " + _tail(res)}
+    res = run([uv, "python", "find", minor], capture_output=True, text=True, timeout=120, env=env, cwd=str(root))
+    found = [ln.strip() for ln in (getattr(res, "stdout", "") or "").splitlines() if ln.strip()]
+    path = found[-1] if getattr(res, "returncode", 1) == 0 and found else ""
+    if not path or not _inside(path, root):
+        return {**base, "state": "failed", "why": f"uv did not find its own Python {minor} in {root.name} (got {path or 'nothing'})"}
+    version = _version(run, path)
+    if not version.startswith(minor + "."):
+        return {**base, "state": "failed", "why": f"the Python uv installed says {version or 'nothing'}, not {minor}.x"}
+    return {**base, "state": "ready", "interpreter": Path(path).as_posix(), "version": version}
+
+
 def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requirements: Optional[Path] = None,
           suite: Optional[Sequence[Path]] = None) -> Dict[str, Any]:
     """Get the interpreter, build and check its environment. Never touches the active one or the PC's own Python."""
@@ -198,30 +245,16 @@ def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requireme
     reqs = requirements or (AGENT_DIR / "requirements.txt")
     base: Dict[str, Any] = {"command": "build", "minor": minor}
     root.mkdir(parents=True, exist_ok=True)
-    uv = find_uv(root)
-    if not uv:   # uv itself, into this folder: the PC's Python gains nothing
-        egress(root, "pypi.org", REASON + " (uv, the installer)")
-        _say("getting uv (the installer) from the Python package index")
-        res = run([sys.executable, "-m", "pip", "install", "--quiet", "--target", str(root / "tools"), "uv"],
-                  capture_output=True, text=True, timeout=900)
-        uv = find_uv(root)
-        if getattr(res, "returncode", 1) != 0 or not uv:
-            return {**base, "state": "failed", "why": "could not get uv: " + _tail(res)}
+    uv, why = get_uv(root, run)
+    if not uv:
+        return {**base, "state": "failed", "why": why}
     env = uv_env(root)
     for host in HOSTS:   # before anything comes down: where it comes from, and on whose word
         egress(root, host)
-    _say(f"Python {minor} (uv's build, from github.com)")
-    res = run([uv, "python", "install", minor], capture_output=True, text=True, timeout=1800, env=env, cwd=str(root))
-    if getattr(res, "returncode", 1) != 0:
-        return {**base, "state": "failed", "why": f"uv python install {minor}: " + _tail(res)}
-    res = run([uv, "python", "find", minor], capture_output=True, text=True, timeout=120, env=env, cwd=str(root))
-    found = [ln.strip() for ln in (getattr(res, "stdout", "") or "").splitlines() if ln.strip()]
-    interpreter = found[-1] if getattr(res, "returncode", 1) == 0 and found else ""
-    if not interpreter or not _inside(interpreter, root):
-        return {**base, "state": "failed", "why": f"uv did not find its own Python {minor} in {root.name} (got {interpreter or 'nothing'})"}
-    version = _version(run, interpreter)
-    if not version.startswith(minor + "."):
-        return {**base, "state": "failed", "why": f"the Python uv installed says {version or 'nothing'}, not {minor}.x"}
+    got = interpreter(root, run, minor, uv=uv, logged=True)
+    if got.get("state") != "ready":
+        return {**base, "state": "failed", "why": got.get("why")}
+    interpreter_path, version = str(got["interpreter"]), str(got["version"])
     name = f"host-{version}"
     env_dir = root / "envs" / name
     rec = load(root)
@@ -232,7 +265,7 @@ def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requireme
                 return {**base, "state": "failed", "why": f"{name} is active but broken; roll back first"}
             shutil.rmtree(str(env_dir), ignore_errors=True)
         _say(f"the environment {name}")
-        res = run([uv, "venv", "--seed", "--python", interpreter, str(env_dir)], capture_output=True, text=True, timeout=600, env=env)
+        res = run([uv, "venv", "--seed", "--python", interpreter_path, str(env_dir)], capture_output=True, text=True, timeout=600, env=env)
         if getattr(res, "returncode", 1) != 0 or not env_python(env_dir).is_file():
             return {**base, "state": "failed", "why": "uv venv: " + _tail(res)}
     # every build brings the environment up to the requirements as they are now (a package added since is installed;
@@ -245,7 +278,7 @@ def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requireme
     _say("checking it (nothing missing, the agent's packages import)")
     got = check(env_dir, run, reqs, suite)
     run([uv, "cache", "clean"], capture_output=True, text=True, timeout=600, env=env)
-    entry = {"python": Path(env_python(env_dir)).as_posix(), "version": version, "interpreter": Path(interpreter).as_posix(),
+    entry = {"python": Path(env_python(env_dir)).as_posix(), "version": version, "interpreter": Path(interpreter_path).as_posix(),
              "built": known.get("built") or _now(), "checked": _now(), "check": got}
     rec = load(root)
     rec["envs"][name] = {**known, **entry}
@@ -364,7 +397,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
         return run_on_own(argv[1:])
     ap = argparse.ArgumentParser(description="OpenFist's own Python, in .openfist-python")
-    ap.add_argument("command", choices=["build", "activate", "rollback", "prove", "status"])
+    ap.add_argument("command", choices=["build", "activate", "rollback", "prove", "status", "interpreter"])
     ap.add_argument("--minor", default=MINOR, help=f"the Python minor version to build (default {MINOR})")
     ap.add_argument("--env", default=None, help="an environment by name (host-<version>) for activate and prove")
     a = ap.parse_args(argv)
@@ -376,10 +409,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         out = rollback()
     elif a.command == "prove":
         out = prove(name=a.env)
+    elif a.command == "interpreter":
+        out = interpreter(minor=a.minor)
     else:
         out = status()
     print(RESULT_MARK + json.dumps(out), flush=True)
-    return 0 if out.get("state") in ("built", "active", "rolled_back", "green", "not_active") else 1
+    return 0 if out.get("state") in ("built", "active", "rolled_back", "green", "not_active", "ready") else 1
 
 
 if __name__ == "__main__":

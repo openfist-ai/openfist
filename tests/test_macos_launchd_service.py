@@ -92,6 +92,7 @@ def test_the_installer_registers_launchd_after_the_venv_on_a_mac(monkeypatch, tm
     calls = []
     monkeypatch.setattr(install, "IS_MAC", True)
     monkeypatch.setattr(install, "IS_WINDOWS", False)
+    monkeypatch.setattr(install, "own_python_environment", lambda *a, **k: None)   # PU1c: no real build in a test
     monkeypatch.setattr(install, "ensure_venv", lambda *a, **k: tmp_path / "python")
     monkeypatch.setattr(install, "pip_install", lambda *a, **k: install.subprocess.CompletedProcess([], 0, "", ""))
     monkeypatch.setattr(install, "run", lambda cmd, **k: calls.append(list(cmd)) or install.subprocess.CompletedProcess(cmd, 0, "", ""))

@@ -655,6 +655,92 @@ def pip_install(python: Path, packages: Sequence[str], timeout: int = 3600) -> s
     return run([str(python), "-m", "pip", "install", "--quiet", *packages], timeout=timeout)
 
 
+# ----------------------------------------------------------------------------- OpenFist's own Python (11ga, PLAN 10bc PU1c)
+
+# The image venv's minor: torch's CUDA index (cu121) has no wheels past 3.12 -- the same reason start-image-backend.ps1
+# accepts only 3.9-3.12. The service's and the runner's venvs use the active environment's interpreter (the suite runs
+# their code on it every push).
+IMAGE_MINOR = "3.12"
+
+
+def _pyruntime() -> Any:
+    """scripts/pyruntime.py: OpenFist's own Python (build / activate / interpreter)."""
+    scripts = str(REPO / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import pyruntime  # noqa: WPS433  -- loaded when used: a checkout without the agent's folder never needs it
+    return pyruntime
+
+
+def own_python_environment(report: Report, runtime: Any = None) -> Optional[Path]:
+    """PU1c: the host agent's environment on a new machine is OpenFist's own Python, built and checked by
+    scripts/pyruntime.py, and made the production agent's when none is yet (or the one named is gone), so the start
+    scripts run it from the agent's first start and nothing goes into the PC's Python. A working active one is kept: a
+    newer build waits for the night's proof (PU2) and the staging agent runs it. None when it cannot be had (no uv, no
+    way to github.com): the caller falls back to .venv-host from the PC's Python, as before PU1c."""
+    try:
+        pr = runtime if runtime is not None else _pyruntime()
+    except Exception as exc:  # pylint: disable=broad-except
+        report.add("openfist python", Report.WARN, f"scripts/pyruntime.py did not load ({exc}); the agent's venv comes "
+                   "from the PC's Python (.venv-host)")
+        return None
+    say("OpenFist's own Python (uv's CPython, into .openfist-python; the PC's Python is not changed)")
+    built = pr.build()
+    if built.get("state") != "built":
+        report.add("openfist python", Report.WARN, f"{str(built.get('why') or 'not built')[:200]} -- the agent's venv comes "
+                   "from the PC's Python instead (.venv-host); re-running the installer tries again")
+        return None
+    rec = pr.load()
+    entry = rec.get("envs", {}).get(rec.get("active") or "") or {}
+    if not entry.get("python") or not Path(str(entry["python"])).is_file():
+        done = pr.activate(name=built.get("env"))
+        if done.get("state") != "active":
+            report.add("openfist python", Report.WARN, f"{done.get('why')} -- the agent's venv comes from the PC's Python")
+            return None
+        rec = pr.load()
+        entry = rec.get("envs", {}).get(rec.get("active") or "") or {}
+    active = str(rec.get("active") or "")
+    kept = "" if active == built.get("env") else f"; {built.get('env')} built, the staging agent runs it until it is proven"
+    report.add("openfist python", Report.OK, f"{active} is the agent's (Python {entry.get('version')}){kept}")
+    return Path(str(entry.get("python")))
+
+
+def agent_environment(base_python: str, report: Report, runtime: Any = None) -> Optional[Path]:
+    """The interpreter the host agent runs on: OpenFist's own (PU1c), else .venv-host from the PC's Python."""
+    own = own_python_environment(report, runtime)
+    if own is not None:
+        return own
+    return ensure_venv(REPO / ".venv-host", base_python, report, "host agent venv")
+
+
+def new_venv_base(venv_dir: Path, base_python: str, report: Report, minor: Optional[str] = None,
+                  runtime: Any = None) -> str:
+    """PU1c: the interpreter a NEW .venv-service / .venv-runner / .venv-image is made from: OpenFist's own -- the active
+    environment's interpreter, or uv's CPython `minor` when the venv's packages need another minor -- else the PC's
+    Python. A venv that exists is repaired in place on whatever made it; moving one is the updater's (PLAN 10bc PU2).
+    Every venv the installer makes, other than the .venv-host fallback, gets its base here
+    (tests/test_pu1c_install.py fails on one that does not)."""
+    if venv_python(venv_dir).is_file():
+        return base_python
+    try:
+        pr = runtime if runtime is not None else _pyruntime()
+        if minor:
+            got = pr.interpreter(minor=minor)
+            path = str(got.get("interpreter") or "") if got.get("state") == "ready" else ""
+            why = "" if path else str(got.get("why") or "")
+        else:
+            rec = pr.load()
+            entry = rec.get("envs", {}).get(rec.get("active") or "") or {}
+            path, why = str(entry.get("interpreter") or ""), "no active environment"
+    except Exception as exc:  # pylint: disable=broad-except
+        path, why = "", str(exc)
+    if path and Path(path).is_file():
+        say(f"{venv_dir.name} from OpenFist's own Python ({path})")
+        return path
+    report.add(venv_dir.name, Report.WARN, f"made from the PC's Python: OpenFist's own was not there ({why[:160]})")
+    return base_python
+
+
 # ----------------------------------------------------------------------------- downloads
 
 def download_resumable(url: str, dest: Path, min_bytes: int, report: Report,
@@ -1020,12 +1106,13 @@ def supervise_mac_agent(report: Report) -> bool:
 # ----------------------------------------------------------------------------- host agent
 
 def install_host_agent(base_python: str, env: Dict[str, str], report: Report,
-                       start: bool, supervised: bool = False) -> None:
+                       start: bool, supervised: bool = False, python: Optional[Path] = None) -> None:
     agent_dir = REPO / "host-control-agent"
     if not (agent_dir / "host_control_main.py").is_file():
         report.add("host agent", Report.SKIP, "not present in this checkout")
         return
-    python = ensure_venv(REPO / ".venv-host", base_python, report, "host agent venv")
+    if python is None:   # main() prepares it before the tasks start the agent (PU1c); a direct call gets it here
+        python = agent_environment(base_python, report)
     if python is None:
         return
     say("installing host control agent dependencies")
@@ -1122,7 +1209,8 @@ def install_native_fallback_venvs(base_python: str, report: Report) -> None:
         report.add("native service venv", Report.SKIP, "service not present in this checkout")
         return
 
-    python = ensure_venv(REPO / ".venv-service", base_python, report, "native service venv")
+    venv = REPO / ".venv-service"
+    python = ensure_venv(venv, new_venv_base(venv, base_python, report), report, "native service venv")
     if python is not None:
         packages = _requirements_list(service_dir / "requirements.txt")
         done = pip_install(python, packages) if packages else None
@@ -1132,7 +1220,8 @@ def install_native_fallback_venvs(base_python: str, report: Report) -> None:
             report.add("native service deps", Report.OK, f"{len(packages)} packages (.venv-service)")
 
     if (runner_dir / "runner_main.py").is_file():
-        python = ensure_venv(REPO / ".venv-runner", base_python, report, "native runner venv")
+        venv = REPO / ".venv-runner"
+        python = ensure_venv(venv, new_venv_base(venv, base_python, report), report, "native runner venv")
         if python is not None:
             packages = _requirements_list(runner_dir / "requirements.txt")
             done = pip_install(python, packages) if packages else None
@@ -1188,7 +1277,8 @@ def install_image_backend(base_python: str, env: Dict[str, str], info: Dict[str,
                    "OPENFIST_IMAGE_ALLOW_CPU=1 in .env to install it anyway -- minutes per image.")
         return
 
-    python = ensure_venv(REPO / ".venv-image", base_python, report, "image venv")
+    venv = REPO / ".venv-image"
+    python = ensure_venv(venv, new_venv_base(venv, base_python, report, minor=IMAGE_MINOR), report, "image venv")
     if python is None:
         return
 
@@ -2434,9 +2524,9 @@ def join_fleet(args: Any, info: Dict[str, Any], report: Report, base_python: Opt
     env.update(updates)
     venv_python: Optional[Path] = None
     if base_python:
-        venv_python = ensure_venv(REPO / ".venv-host", base_python, report, "host agent venv")
+        venv_python = agent_environment(base_python, report)   # PU1c: OpenFist's own Python, else .venv-host
         if venv_python is not None and not args.no_start:
-            install_host_agent(base_python, env, report, start=False)
+            install_host_agent(base_python, env, report, start=False, python=venv_python)
     front, advertised_fp = resolve_stack(str(args.join), venv_python, report)
     if not front:
         return 1
@@ -2489,7 +2579,7 @@ def join_fleet(args: Any, info: Dict[str, Any], report: Report, base_python: Opt
     report.add("fleet", Report.OK, f"joined {front} as {name} ({profile}); the stack {'can reach this machine' if body.get('reachable') else 'could NOT reach this machine yet: ' + str(body.get('reach_detail') or '')}")
     if not args.no_start and venv_python is not None:
         supervised = supervise_native_services(report, start=True, env=env, agent_only=True)
-        install_host_agent(base_python or "", env, report, start=True, supervised=supervised)
+        install_host_agent(base_python or "", env, report, start=True, supervised=supervised, python=venv_python)
     return 0
 
 
@@ -2604,6 +2694,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     report.add("python", Report.OK, f"{base_python} ({'.'.join(str(p) for p in _python_version(base_python) or ())})")
 
+    # PU1c (11ga): the agent's environment is OpenFist's own Python, made BEFORE the tasks are registered, so the
+    # agent's task finds it at its first start (the start scripts read .openfist-python's pointer) and nothing is
+    # pip-installed into the PC's Python.
+    agent_python: Optional[Path] = None
+    if not args.skip_host_agent and (REPO / "host-control-agent" / "host_control_main.py").is_file():
+        agent_python = agent_environment(base_python, report)
+
     # §11q: the tasks are registered from wherever this checkout lives; after a move they are
     # re-registered here first (the native front included, with a Caddyfile rendered for THIS
     # directory), and the services below are then started by their tasks, not by us.
@@ -2626,7 +2723,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.skip_host_agent:
         report.add("host agent", Report.SKIP, "--skip-host-agent")
     else:
-        install_host_agent(base_python, env, report, start=not args.no_start, supervised=supervised)
+        install_host_agent(base_python, env, report, start=not args.no_start, supervised=supervised,
+                           python=agent_python)
         if not args.skip_native_fallback:
             install_native_fallback_venvs(base_python, report)
         else:
