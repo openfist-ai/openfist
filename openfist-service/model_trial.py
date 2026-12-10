@@ -18,6 +18,10 @@ either set, not more than 1.25x the bench's time, and a task newly passing or 15
 .env block, so "undo the last self change" and the real-runs probation work as for any setting. A candidate not on this
 PC is never downloaded by the night (10-20 GB is his call): the night names it and a tray note says how to get it.
 
+PLAN 10bd GW4, the owner 2026-12-10: model switches have two modes, "automatic and user approves ... What I want is
+automatic". OPENFIST_MODEL_SWITCH=auto (the default) keeps a winner by itself, as above; =ask holds a winner for his OK:
+the night records the win but keeps nothing, and a tray note says how to switch (or how to let it switch by itself).
+
 No web framework here: the host's night driver (scripts/selfimprove/loop.py, Python 3.9) imports this module.
 """
 from __future__ import annotations
@@ -27,6 +31,8 @@ import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 KNOB = "OLLAMA_MODEL"
+SWITCH_KEY = "OPENFIST_MODEL_SWITCH"
+_ASK_WORDS = {"ask", "approve", "approves", "approval", "manual", "user", "user approves", "you approve"}
 SIZE_MIN = 0.6
 SIZE_MAX = 1.25
 _GIB = float(1 << 30)
@@ -152,6 +158,33 @@ def read_catalog(text: str) -> List[Dict[str, Any]]:
         return []
     models = data.get("models") if isinstance(data, dict) else data
     return [m for m in models or [] if isinstance(m, dict)]
+
+
+def switch_mode(value: Any) -> str:
+    """10bd GW4: "ask" when he chose to approve model switches, else "auto" (his choice, and the default)."""
+    return "ask" if str(value if value is not None else "").strip().lower() in _ASK_WORDS else "auto"
+
+
+def held_for_ok(verdict: Dict[str, Any], mode: str) -> Dict[str, Any]:
+    """10bd GW4: the gate's verdict on a model night, as the switch mode lets it stand. In "ask" mode a winner is not
+    kept: the verdict says it won and waits for his OK (`awaiting_ok`); a loser, or "auto" mode, is unchanged."""
+    if mode != "ask" or not verdict.get("keep"):
+        return verdict
+    return {**verdict, "keep": False, "awaiting_ok": True,
+            "reason": f"won the bench ({verdict.get('reason') or 'kept by the gate'}); waiting for your OK ({SWITCH_KEY}=ask)"}
+
+
+def awaiting_text(result: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """10bd GW4: (title, detail) of the tray note for a model that won a night and waits for his OK, or None."""
+    verdict = result.get("verdict") if isinstance(result, dict) else None
+    model = result.get("model") if isinstance(result, dict) else None
+    if not isinstance(verdict, dict) or not verdict.get("awaiting_ok") or not isinstance(model, dict) or not model.get("try"):
+        return None
+    to, main = str(model.get("try")), str(model.get("main") or "the main model")
+    return ("A newer model won last night's bench and waits for your OK",
+            f"{to} passed everything {main} passed on the night's bench and was not slower. You chose to approve model "
+            f"switches ({SWITCH_KEY}=ask), so nothing changed: to switch, make {to} the main model in Settings -> Models. "
+            f"To let me keep a winner by myself, set {SWITCH_KEY}=auto.")
 
 
 def tray_text(p: Dict[str, Any]) -> Optional[Tuple[str, str, str]]:

@@ -701,13 +701,16 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         state["outcomes"] = bench_outcomes(base_fixed, cand_fixed)   # a candidate's runs are judged by the same code
         judge = si.gate_model if model.get("try") else si.gate_cycle   # 11fr SI5: a model also answers for its time
         verdict = judge(base_fixed, cand_fixed, base_held, cand_held)
+        if model.get("try"):   # 10bd GW4: a winner is kept by itself (auto, his choice) or waits for his OK (ask)
+            verdict = model_trial.held_for_ok(verdict, model_trial.switch_mode(
+                _dotenv_value(model_trial.SWITCH_KEY) or os.getenv(model_trial.SWITCH_KEY)))
         entry = ledger.record(proposals, verdict, settings, candidate, refused, label=f"night {_now()[:10]}")
         entry["kind"] = "settings"                    # the .env block keeps it and undoes it, a model as any setting
         entry["evidence"] = {"baseline": state["baseline"], "candidate": state["candidate"]}
         if model.get("try"):
             entry["model"] = {"from": model["main"], "to": model["try"], "seconds": verdict.get("seconds")}
         ledger.save()
-        state["verdict"] = {k: verdict.get(k) for k in ("keep", "reason", "fixed", "regressions", "heldout", "seconds")}
+        state["verdict"] = {k: verdict.get(k) for k in ("keep", "reason", "fixed", "regressions", "heldout", "seconds", "awaiting_ok")}
         state["cycle"] = entry["cycle"]
         state["kept_values"] = _commit_block(ledger, log)
         trial = False

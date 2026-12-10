@@ -308,3 +308,56 @@ def test_a_waiting_model_gets_one_tray_note_and_a_kept_one_says_it_switched(tmp_
     out = asyncio.run(S.collect(db, Ports("[t]\n" + S.RESULT_MARK + json.dumps(result) + "\n"), row, now=now))
     assert out["state"] == "kept"
     assert any(t["title"] == "I switched my main model after a bench night" for t in ledger.tray_items(str(db)))
+
+
+# --------------------------------------------------------------------------- 10bd GW4: two modes, automatic his choice
+@pytest.mark.parametrize("value,mode", [(None, "auto"), ("", "auto"), ("auto", "auto"), ("automatic", "auto"),
+                                        ("ask", "ask"), (" Approve ", "ask"), ("user approves", "ask"), ("bogus", "auto")])
+def test_model_switches_are_automatic_unless_he_chose_to_approve_them(value, mode):
+    assert M.switch_mode(value) == mode
+
+
+def test_in_ask_mode_a_winning_model_is_recorded_and_waits_for_his_ok(night):
+    with open(night.root / ".env", "a", encoding="utf-8", newline="") as fh:
+        fh.write("OPENFIST_MODEL_SWITCH=ask\r\n")
+    night.benches.update({"si-base": rep({"a": False, "b": True}, wall=4.0), "si-heldout": rep({"h": True}, wall=4.0),
+                          "si-cand": rep({"a": False, "b": True}, wall=3.0), "si-cand-heldout": rep({"h": True}, wall=3.0)})
+    code, res = night.go()
+    assert res["state"] == "reverted" and res["verdict"]["awaiting_ok"] is True and "waiting for your OK" in res["summary"]
+    assert raw(night.root / ".env") == ENV + "OPENFIST_MODEL_SWITCH=ask\r\n", "nothing kept: his file as it was"
+    assert night.swaps[-1] == ("gemma5:27b", ""), "the winner leaves the card until he says"
+    led = si.Ledger.load(night.root / "ledger.json")
+    assert led.entries[0]["model"]["to"] == "gemma5:27b" and not led.entries[0]["verdict"]["keep"]
+    title, detail = M.awaiting_text(res)
+    assert "waits for your OK" in title and "gemma5:27b" in detail and "OPENFIST_MODEL_SWITCH=auto" in detail
+    assert M.held_for_ok({"keep": False, "reason": "reverted: slower"}, "ask") == {"keep": False, "reason": "reverted: slower"}
+    assert M.held_for_ok({"keep": True, "reason": "kept"}, "auto") == {"keep": True, "reason": "kept"}
+
+
+def test_the_service_opens_one_note_for_a_winner_that_waits(tmp_path, monkeypatch):
+    import ledger
+    import self_loop as S
+    db = tmp_path / "of.db"
+
+    class Ports:
+        def __init__(self, text):
+            self.text = text
+
+        async def execute_tool(self, tool, args, timeout_seconds=None):
+            if tool == "file_fetch":
+                return {"ok": True, "result": {"ok": True, "content_base64": base64.b64encode(self.text.encode()).decode()}}
+            return {"ok": True, "result": {"ok": True, "jobs": [], "queue": []}}
+
+    now = datetime(2026, 12, 10, 11, 0, tzinfo=timezone.utc)
+    result = {"state": "reverted", "summary": "OLLAMA_MODEL gemma4:26b->gemma5:27b: won the bench (kept: ...); waiting for your OK",
+              "cycle": 1, "model": {"main": "gemma4:26b", "try": "gemma5:27b", "waiting": []},
+              "verdict": {"keep": False, "awaiting_ok": True, "reason": "won the bench"},
+              "baseline": {"fixed": {"passed": 1, "total": 1, "per_class": {}, "failed": []}, "heldout": {"passed": 1, "total": 1}}}
+    monkeypatch.setattr(S.skill_gate, "gate", lambda *a, **k: asyncio.sleep(0, result={"on": [], "off": []}))
+    monkeypatch.setattr(S.self_change, "after_night", lambda *a, **k: asyncio.sleep(0, result={}))
+    row = {"id": 0, "mode": "asked", "log": "x.log", "started_at": S._iso(now - timedelta(minutes=30))}
+    out = asyncio.run(S.collect(db, Ports("[t]\n" + S.RESULT_MARK + json.dumps(result) + "\n"), row, now=now))
+    assert out["state"] == "reverted"
+    titles = [t["title"] for t in ledger.tray_items(str(db))]
+    assert titles == ["A newer model won last night's bench and waits for your OK"]
+    assert M.awaiting_text({**result, "verdict": {"keep": False}}) is None, "a plain loser opens no note"

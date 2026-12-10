@@ -508,6 +508,7 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
     if mode == "night":
         model_note(db, result.get("model"))   # 11fr SI5: a newer model the night could not bench without his download
     switched = bool((result.get("model") or {}).get("try"))
+    held = model_trial.awaiting_text(result) if state == "reverted" else None   # 10bd GW4: a winner waits for his OK
     if mode == "ship":
         pass                              # after_ship opened its own note, in its own words
     elif state == "kept":
@@ -515,6 +516,8 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
                          detail=summary, say="how are you improving", source="self")
     elif state in ("rolled_back", "undone"):
         ledger.tray_open(db, "note", "I took back a self change", detail=summary, say="how are you improving", source="self")
+    elif held:
+        ledger.tray_open(db, "note", held[0], detail=held[1], say="how are you improving", source="self")
     elif state == "failed":
         ledger.tray_open(db, "check_failed", "The self-improvement night failed", detail=summary, say="how are you improving", source="self")
     return {"ok": state != "failed", "state": state, "summary": summary}
