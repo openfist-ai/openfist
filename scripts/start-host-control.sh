@@ -21,6 +21,28 @@ fi
 
 cd "${AGENT_DIR}"
 
+# 11ga PU1: the agent runs on OpenFist's own Python (scripts/pyruntime.py) once one is built and active: the pointer file
+# names its interpreter, and --staging runs the newest one built, so it is tried before production runs it. A named
+# interpreter that is missing, or that cannot import the agent's packages, falls back to the PC's python: the agent
+# always comes up. Keep start-host-control.ps1's choice identical.
+PY="python"
+RUNTIME_DIR="${ROOT_DIR}/.openfist-python"
+POINTER="${RUNTIME_DIR}/agent-python.txt"
+if [[ "${STAGING}" == "true" && -f "${RUNTIME_DIR}/staging-python.txt" ]]; then POINTER="${RUNTIME_DIR}/staging-python.txt"; fi
+if [[ -f "${POINTER}" ]]; then
+  NAMED="$(head -n 1 "${POINTER}" | tr -d '\r')"
+  if [[ -n "${NAMED}" && -x "${NAMED}" ]]; then
+    if "${NAMED}" -c "import fastapi, uvicorn, pydantic" >/dev/null 2>&1; then
+      PY="${NAMED}"
+    else
+      echo "[warn] OpenFist's Python (${NAMED}) cannot import the agent's packages; starting on the PC's python"
+    fi
+  else
+    echo "[warn] ${POINTER} names a Python that is not there; starting on the PC's python"
+  fi
+fi
+echo "[info] Python: ${PY}"
+
 # W2.0: --staging runs a SECOND agent from this tree on 8092 (own jobs folder and log under evaluation/staging, no LAN
 # beacon, no address note) so new agent code can be tried without restarting the production agent on 8091.
 PORT="8091"
@@ -56,7 +78,7 @@ fi
 
 if [[ "${INSTALL_DEPS}" == "true" ]]; then
   echo "[step] Installing host-control-agent dependencies..."
-  python -m pip install -r requirements.txt
+  "${PY}" -m pip install -r requirements.txt
 fi
 
 # ---------- auto-defaults for OPENFIST_HOST_ALLOWED_PATHS ----------
@@ -90,18 +112,18 @@ fi
 
 # 11da / 11fk.6: every dependency added after the install (zeroconf, pypdf ...) installs itself on the next start -- no manual
 # step. deps_check.py prints what this Python lacks; only those are installed (pinned packages are never moved).
-missing_deps="$(python deps_check.py requirements.txt 2>/dev/null || true)"
+missing_deps="$("${PY}" deps_check.py requirements.txt 2>/dev/null || true)"
 if [[ -n "${missing_deps}" ]]; then
   echo "[step] Installing new host-control-agent dependencies: $(echo ${missing_deps})"
   # shellcheck disable=SC2086 -- one requirement per word, as deps_check.py prints them
-  python -m pip install -q ${missing_deps} >/dev/null 2>&1 || echo "[warn] could not install: $(echo ${missing_deps}); the agent starts without them"
+  "${PY}" -m pip install -q ${missing_deps} >/dev/null 2>&1 || echo "[warn] could not install: $(echo ${missing_deps}); the agent starts without them"
 fi
 
 # Ensure the selected Playwright browser binary is installed
 echo "[step] Ensuring Playwright ${OPENFIST_BROWSER_ENGINE} browser is installed..."
-python -m playwright install "${OPENFIST_BROWSER_ENGINE}" 2>/dev/null || true
+"${PY}" -m playwright install "${OPENFIST_BROWSER_ENGINE}" 2>/dev/null || true
 
 echo "[info] Starting Open Fist host-control-agent on http://localhost:${PORT}$([[ "${STAGING}" == "true" ]] && echo ' (staging)')"
 echo "[info] Press Ctrl+C to stop."
 
-python host_control_main.py
+"${PY}" host_control_main.py

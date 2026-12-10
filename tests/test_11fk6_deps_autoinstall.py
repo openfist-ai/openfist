@@ -54,10 +54,11 @@ def test_both_start_scripts_install_exactly_the_missing_ones():
     ps1 = (REPO / "scripts" / "start-host-control.ps1").read_text(encoding="utf-8-sig")
     sh = (REPO / "scripts" / "start-host-control.sh").read_text(encoding="utf-8")
     block = ps1.split("11fk.6", 1)[1].split("Ensuring Playwright", 1)[0]
-    assert "python deps_check.py requirements.txt" in block and "python -m pip install -q @missingDeps" in block
+    # 11ga PU1: $py / ${PY} is the interpreter the agent runs on (OpenFist's own Python, else the PC's python)
+    assert "& $py deps_check.py requirements.txt" in block and "& $py -m pip install -q @missingDeps" in block
     assert "-r requirements.txt 2>&1" not in block, "never the whole file: pinned packages stay where the agent runs them"
     sh_block = sh.split("11fk.6", 1)[1].split("Playwright", 1)[0]
-    assert 'python -m pip install -q ${missing_deps}' in sh_block and "-r requirements.txt" not in sh_block.split("deps_check.py", 1)[1]
+    assert '"${PY}" -m pip install -q ${missing_deps}' in sh_block and "-r requirements.txt" not in sh_block.split("deps_check.py", 1)[1]
 
 
 @pytest.mark.skipif(os.name == "nt" or not Path("/bin/bash").exists(), reason="runs the shell script's block with a fake python")
@@ -72,7 +73,7 @@ def test_the_shell_block_runs_pip_for_what_is_missing(tmp_path):
                     encoding="utf-8")
     fake.chmod(0o755)
     script = tmp_path / "block.sh"
-    script.write_text("set -euo pipefail\n" + sh[start:end], encoding="utf-8")
+    script.write_text("set -euo pipefail\nPY=python\n" + sh[start:end], encoding="utf-8")
     r = subprocess.run(["/bin/bash", str(script)], cwd=str(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                        env=dict(os.environ, PATH=str(fake.parent) + os.pathsep + os.environ.get("PATH", "")))
     assert r.returncode == 0, r.stdout

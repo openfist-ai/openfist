@@ -605,7 +605,7 @@ def test_the_host_agent_has_the_beacon_the_ears_and_both_launchers_carry_the_key
     sh = (REPO / "scripts" / "start-host-control.sh").read_text(encoding="utf-8")
     for key in ("OPENFIST_FLEET_NAME", "OPENFIST_FLEET_STACK", "OPENFIST_FLEET_ADVERTISE", "OPENFIST_TLS_DOMAIN", "OPENFIST_TLS_PORT"):
         assert key in ps1 and key in sh, key
-    assert "python deps_check.py requirements.txt" in ps1 and "python deps_check.py requirements.txt" in sh   # 11fk.6: any new dependency installs itself on the next start
+    assert "& $py deps_check.py requirements.txt" in ps1 and '"${PY}" deps_check.py requirements.txt' in sh   # 11fk.6: any new dependency installs itself on the next start
     svc = (REPO / "scripts" / "install-services.ps1").read_text(encoding="utf-8-sig")
     assert "[switch]$AgentOnly" in svc and 'Where-Object { $_.Name -eq "OpenFist Host Control" }' in svc
     assert "#OPENFIST_FLEET_STACK=" in (REPO / ".env.example").read_text(encoding="utf-8")

@@ -419,10 +419,17 @@ def pick_manager(manager: str) -> str:
     return "winget" if _windows() else "brew"
 
 
+def owner_python() -> str:
+    """The owner's Python: the one on his PATH; the agent's own interpreter only when his PATH has none."""
+    return shutil.which("python") or shutil.which("python3") or sys.executable or "python"
+
+
 def package_argv(manager: str, action: str, name: str = "", version: str = "") -> List[str]:
     """The program and its arguments for one package act -- an argv list, never a shell line."""
     n, v = name.strip(), version.strip()
-    py = [sys.executable or "python", "-m", "pip"]
+    # 11ga PU1: the agent may run on OpenFist's own Python; "install X with pip" means the owner's Python, the one his
+    # PATH names, never the agent's own environment (which only scripts/pyruntime.py changes)
+    py = [owner_python(), "-m", "pip"]
     wid = ["--id", n, "-e"] if re.fullmatch(r"[A-Za-z0-9][\w+\-]*\.[\w.+\-]+", n) else [n]     # "VideoLAN.VLC" is an id; "vlc" is a name winget resolves
     table: Dict[str, Dict[str, List[str]]] = {
         "winget": {"search": ["winget", "search", n, "--accept-source-agreements"], "list": ["winget", "list", "--accept-source-agreements"] + (["--query", n] if n else []),

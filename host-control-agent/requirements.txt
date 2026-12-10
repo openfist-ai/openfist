@@ -9,3 +9,6 @@ zeroconf==0.148.0
 # 11fm: the community Discord's gateway connection
 websockets==13.1
 pypdf>=4.0
+# 11ga PU1: screenshots (pyautogui's pyscreeze), file_tools, ui_automation and watch_run import PIL; it was only ever on
+# the owner's own Python by chance. tests/test_pyruntime.py fails on any agent import no requirement provides.
+Pillow>=10.0

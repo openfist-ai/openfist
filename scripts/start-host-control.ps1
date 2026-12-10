@@ -66,9 +66,32 @@ if (-not (Test-Path $agentDir)) {
 
 Set-Location $agentDir
 
+# 11ga PU1: the agent runs on OpenFist's own Python (scripts\pyruntime.py) once one is built and active: the pointer file
+# names its interpreter, and -Staging runs the newest one built, so it is tried before production runs it. A named
+# interpreter that is missing, or that cannot import the agent's packages, falls back to the PC's python: the agent
+# always comes up. Keep start-host-control.sh's choice identical.
+$py = "python"
+$runtimeDir = Join-Path $rootDir ".openfist-python"
+$pointer = Join-Path $runtimeDir "agent-python.txt"
+if ($Staging -and (Test-Path (Join-Path $runtimeDir "staging-python.txt"))) { $pointer = Join-Path $runtimeDir "staging-python.txt" }
+if (Test-Path $pointer) {
+    $named = "$(Get-Content -LiteralPath $pointer -TotalCount 1)".Trim()
+    if ($named -and (Test-Path -LiteralPath $named)) {
+        $eapBefore = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        $importsOk = $false
+        try { & $named -c "import fastapi, uvicorn, pydantic" 2>&1 | Out-Null; $importsOk = ($LASTEXITCODE -eq 0) } catch { $importsOk = $false }
+        $ErrorActionPreference = $eapBefore
+        if ($importsOk) { $py = $named } else { Write-Host "[warn] OpenFist's Python ($named) cannot import the agent's packages; starting on the PC's python" }
+    } else {
+        Write-Host "[warn] $pointer names a Python that is not there; starting on the PC's python"
+    }
+}
+Write-Host "[info] Python: $py"
+
 if ($InstallDeps) {
     Write-Host "[step] Installing host-control-agent dependencies..."
-    python -m pip install -r requirements.txt
+    & $py -m pip install -r requirements.txt
     if ($LASTEXITCODE -ne 0) {
         throw "Failed installing host-control-agent dependencies."
     }
@@ -167,14 +190,14 @@ $ErrorActionPreference = "Continue"
 # search ...) installs itself on the next start -- no manual step. deps_check.py prints what this Python lacks, and only
 # those are installed (pinned packages the agent runs on are never moved). Keep start-host-control.sh's check identical.
 $missingDeps = @()
-try { $missingDeps = @(python deps_check.py requirements.txt 2>$null | Where-Object { $_ -and $_.Trim() }) } catch { }
+try { $missingDeps = @(& $py deps_check.py requirements.txt 2>$null | Where-Object { $_ -and $_.Trim() }) } catch { }
 if ($missingDeps.Count -gt 0) {
     Write-Host "[step] Installing new host-control-agent dependencies: $($missingDeps -join ', ')"
-    try { python -m pip install -q @missingDeps 2>&1 | Out-Null } catch { Write-Host "[warn] pip install: $_" }
+    try { & $py -m pip install -q @missingDeps 2>&1 | Out-Null } catch { Write-Host "[warn] pip install: $_" }
     if ($LASTEXITCODE -ne 0) { Write-Host "[warn] could not install $($missingDeps -join ', ') (pip exit $LASTEXITCODE); the agent starts without them" }
 }
 Write-Host "[step] Ensuring Playwright $($env:OPENFIST_BROWSER_ENGINE) browser is installed..."
-try { python -m playwright install $env:OPENFIST_BROWSER_ENGINE 2>&1 | Out-Null } catch { Write-Host "[warn] playwright install: $_" }
+try { & $py -m playwright install $env:OPENFIST_BROWSER_ENGINE 2>&1 | Out-Null } catch { Write-Host "[warn] playwright install: $_" }
 
 # Everything the agent prints goes to evaluation\host-control.log as well, so a crash at start-up
 # (import error, port in use) can be read after the fact even when the window was hidden.
@@ -189,10 +212,11 @@ for ($i = 8; $i -ge 1; $i--) {
     if (Test-Path $older) { Move-Item -Force -LiteralPath $older -Destination "$logFile.$($i + 1)" -ErrorAction SilentlyContinue }
 }
 if (Test-Path $logFile) { Move-Item -Force -LiteralPath $logFile -Destination "$logFile.1" -ErrorAction SilentlyContinue }
+"[start] python: $py" | Out-File -FilePath $logFile -Append -Encoding utf8   # 11ga PU1: which Python this boot runs on
 # W1 (F13): PowerShell 5.1 wraps each line a native program writes to stderr as an ErrorRecord ("NativeCommandError"),
 # which made every start look like a crash. The agent sends its stderr lines down stdout; anything that still arrives
 # as a record is written as its plain text.
-python host_control_main.py 2>&1 | ForEach-Object {
+& $py host_control_main.py 2>&1 | ForEach-Object {
     $line = if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" }
     $line | Out-File -FilePath $logFile -Append -Encoding utf8
     $line
