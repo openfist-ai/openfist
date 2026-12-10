@@ -231,8 +231,8 @@ def test_what_happened_between_1015_and_1030_last_night(tmp_path):
 
 
 def sqlite3_conn(db):
-    import sqlite3
-    return sqlite3.connect(str(db))
+    import sqlite_conn
+    return sqlite_conn.connect(str(db))          # its `with` block closes it (10bc PU1b)
 
 
 @pytest.mark.parametrize("words,start,end", [

@@ -8,6 +8,7 @@ exactly one applied company or it becomes a question; the auto-acknowledgement l
 ordinary sentences with the word "email" in them never route here.
 """
 import ast
+import sqlite_conn
 import asyncio
 import io
 import sys
@@ -300,7 +301,7 @@ def test_the_module_never_opens_a_connection_itself():
             imported |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom):
             imported.add((node.module or "").split(".")[0])
-    assert imported == {"html", "re", "sqlite3", "time", "typing", "urllib", "job_apply", "job_discovery", "job_outcomes", "ledger"}
+    assert imported == {"html", "re", "sqlite3", "time", "typing", "urllib", "job_apply", "job_discovery", "job_outcomes", "ledger", "sqlite_conn"}
     attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
     assert not attrs & {"fetch_board", "discover", "chat", "IMAP4_SSL", "urlopen"}
     assert _tools_called(src) == {"browser_session_open", "browser_navigate", "browser_extract", "browser_close"}
@@ -471,7 +472,7 @@ def test_unrelated_mail_is_never_opened_or_stored_and_a_resync_logs_nothing_twic
     asyncio.run(jm.sync_inbox(b, run_id="7"))
     opened = [c[1]["url"] for c in b.calls if c[0] == "browser_navigate"]
     assert not any(u.endswith("19a1b2c3d4e5f603") or u.endswith("19a1b2c3d4e5f606") for u in opened)
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         rows = dict(conn.execute("SELECT msg_id, subject FROM job_mail_seen").fetchall())
         assert rows["19a1b2c3d4e5f606"] == "" and rows["19a1b2c3d4e5f603"] == "" and rows["19a1b2c3d4e5f602"] == "Your application to Acme"
         assert conn.execute("SELECT COUNT(*) FROM job_outcomes").fetchone()[0] == 2
@@ -479,7 +480,7 @@ def test_unrelated_mail_is_never_opened_or_stored_and_a_resync_logs_nothing_twic
     st = asyncio.run(jm.sync_inbox(b2, run_id="7"))
     assert st["skipped"] == 7 and st["read"] == 0 and [c[0] for c in b2.calls].count("browser_navigate") == 1   # nothing re-opened
     assert "Nothing new in Gmail" in st["message"]
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM job_outcomes").fetchone()[0] == 2
 
 

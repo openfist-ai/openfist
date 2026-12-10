@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import sqlite_conn
 from typing import Any, Dict, List, Optional
 
 from env_settings import scrub_env_display
@@ -187,7 +188,7 @@ def recent_conversation_turns(db_path: Any, conversation_id: Optional[str], goal
     if not conv_id:
         return []
     try:
-        with sqlite3.connect(str(db_path)) as conn:
+        with sqlite_conn.connect(str(db_path)) as conn:
             rows = conn.execute(
                 "SELECT role, content FROM messages WHERE conversation_id=? AND role IN ('user','ai_result') "
                 "ORDER BY id DESC LIMIT ?", (conv_id, limit + 1),

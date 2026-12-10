@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import sqlite3
+import sqlite_conn
 import subprocess
 import sys
 from pathlib import Path
@@ -257,7 +258,7 @@ def test_forge_tool_writes_tests_enables_and_ledgers_the_manifest(tmp_path):
                                                    "files": {"tool.py": TOOL, "test_tool.py": TESTS}}, db))
     assert ok and text.startswith("Plugin vcf_to_csv is GREEN (2 test(s) passed) and enabled, pinned to abc123def456")
     assert [c[0] for c in host.calls] == ["forge_write", "forge_test", "forge_enable"]
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         row = c.execute("SELECT source, action, target, ok, detail_json FROM ledger").fetchone()
     assert row[:4] == ("task", "forge_tool", "vcf_to_csv", 1)
     assert json.loads(row[4])["manifest"]["tools"][0]["name"] == "convert", "the manifest is in the ledger"

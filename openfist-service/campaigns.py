@@ -21,6 +21,7 @@ What it buys: one place to ask "what changed across everything I am watching" (`
 next kinds (a procurement feed, housing, the hiring side) add a `kind` value, not a schema.
 """
 import sqlite3
+import sqlite_conn
 from typing import Any, Dict, List
 
 KINDS = ("job", "mod", "feed")   # 11cy: feed -- any RSS / Atom / JSON Feed source the owner names
@@ -160,7 +161,7 @@ def ensure(conn: sqlite3.Connection) -> None:
 
 def overview(db_path: Any) -> List[Dict[str, Any]]:
     """Per kind: active items, events and outcomes -- what is being watched, across every campaign."""
-    with sqlite3.connect(str(db_path), timeout=10) as conn:
+    with sqlite_conn.connect(str(db_path), timeout=10) as conn:
         ensure(conn)
         rows = conn.execute(
             "SELECT k.kind, (SELECT COUNT(*) FROM campaign_items i WHERE i.kind=k.kind AND i.status IN ('active','new')), "

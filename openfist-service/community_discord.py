@@ -24,6 +24,7 @@ import asyncio
 import logging
 import re
 import sqlite3
+import sqlite_conn
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -102,7 +103,7 @@ def _now_iso() -> str:
 
 
 def _conn(db: Any) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db), timeout=30)
+    conn = sqlite_conn.connect(str(db), timeout=30)
     for stmt in _SCHEMA:
         conn.execute(stmt)
     return conn

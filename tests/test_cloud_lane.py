@@ -4,6 +4,7 @@ Per request, never automatic; the key in the host's credential store, typed once
 file; every call a ledger line and an egress entry with what left; not reachable from the phone; never a planner's.
 """
 import asyncio
+import sqlite_conn
 import io
 import json
 import re
@@ -224,7 +225,7 @@ def test_the_ledger_line_says_what_left_and_never_the_prompt(tmp_path):
     cloud = [r for r in rows if r["action"] == "cloud_complete"][0]
     assert cloud["target"] == "anthropic/claude-sonnet-4-5" and cloud["summary"] == "ok, 2,048 B out, 96 B in"
     import sqlite3
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         details = [r[0] for r in conn.execute("SELECT detail_json FROM ledger").fetchall()]
     blob = "\n".join(details)
     assert "my secret plans" not in blob and "<160 chars in 1 messages>" in blob and "sk-ant" not in blob and "***" in blob

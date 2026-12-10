@@ -16,6 +16,7 @@ activity". The brief carries one line per day ("Yesterday: 6 h 10 m active -- ch
 import os
 import re
 import sqlite3
+import sqlite_conn
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -52,7 +53,7 @@ _DOW = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sun
 
 
 def _conn(db_path: Any) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=30)
+    conn = sqlite_conn.connect(str(db_path), timeout=30)
     for stmt in _SCHEMA:
         conn.execute(stmt)
     return conn

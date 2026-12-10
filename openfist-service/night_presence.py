@@ -10,6 +10,7 @@ every 5 minutes, only while a night shift is waiting inside its early window.
 import os
 import re
 import sqlite3
+import sqlite_conn
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -49,7 +50,7 @@ def window_opens(when: datetime, tz: Any) -> datetime:
 def waiting(db_path: Any, now: datetime, tz: Any = timezone.utc) -> List[Dict[str, Any]]:
     """Night shifts not yet started whose time is still ahead and whose early window is open now."""
     try:
-        with sqlite3.connect(str(db_path), timeout=10) as c:
+        with sqlite_conn.connect(str(db_path), timeout=10) as c:
             rows = c.execute("SELECT id, label, next_run FROM schedules WHERE enabled=1 AND cadence='once' AND label LIKE ?",
                              (LABEL + "%",)).fetchall()
     except sqlite3.Error:
@@ -106,7 +107,7 @@ async def maybe_start_early(db_path: Any, ports: Any, tz: Any, now: Optional[dat
     if not is_away(presence):
         return []
     moved = []
-    with sqlite3.connect(str(db_path), timeout=10) as c:
+    with sqlite_conn.connect(str(db_path), timeout=10) as c:
         for r in rows:
             c.execute("UPDATE schedules SET next_run=? WHERE id=? AND enabled=1", (iso(now), r["id"]))
             moved.append(int(r["id"]))

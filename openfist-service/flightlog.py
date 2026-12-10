@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import sqlite_conn
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -78,7 +79,7 @@ def _parse(s: str) -> datetime:
 
 
 def _conn(db: Any) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db), timeout=10)
+    conn = sqlite_conn.connect(str(db), timeout=10)
     for stmt in _SCHEMA:
         conn.execute(stmt)
     return conn

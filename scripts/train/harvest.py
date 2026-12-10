@@ -14,6 +14,7 @@ OPENFIST_LLM_TRAINING_CAPTURE=false turns it off). Transcripts contain whatever 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sqlite3
 import sys
@@ -30,7 +31,7 @@ def load_transcripts(db_path: Path, run_ids: Iterable[str]) -> Dict[str, List[Di
     if not ids:
         return {}
     out: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-    with sqlite3.connect(str(db_path)) as conn:
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:   # read-only: closed, not left to the collector
         conn.row_factory = sqlite3.Row
         marks = ",".join("?" for _ in ids)
         try:

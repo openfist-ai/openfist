@@ -12,6 +12,7 @@ import os
 import platform
 import re
 import sqlite3
+import sqlite_conn
 import time
 import threading
 import traceback
@@ -5244,7 +5245,7 @@ _TOOL_STATS_LOCK = threading.Lock()
 
 
 def ensure_tool_stats_table() -> None:
-    with sqlite3.connect(get_memory_db_path()) as conn:
+    with sqlite_conn.connect(get_memory_db_path()) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS tool_stats (
@@ -5276,7 +5277,7 @@ def _persist_tool_outcome(tool: str, success: bool, duration_ms: float) -> None:
     try:
         ensure_tool_stats_table()
         now = time.time()
-        with sqlite3.connect(get_memory_db_path()) as conn:
+        with sqlite_conn.connect(get_memory_db_path()) as conn:
             for name, row in flush.items():
                 conn.execute(
                     """
@@ -5298,7 +5299,7 @@ def _persist_tool_outcome(tool: str, success: bool, duration_ms: float) -> None:
 def load_tool_stats() -> Dict[str, Dict[str, Any]]:
     try:
         ensure_tool_stats_table()
-        with sqlite3.connect(get_memory_db_path()) as conn:
+        with sqlite_conn.connect(get_memory_db_path()) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute("SELECT * FROM tool_stats").fetchall()
     except Exception:  # noqa: BLE001
@@ -5380,7 +5381,7 @@ def boost_memory_quality(entry_ids: List[int], amount: float = 0.05) -> int:
     if not entry_ids:
         return 0
     boosted = 0
-    with sqlite3.connect(get_memory_db_path()) as conn:
+    with sqlite_conn.connect(get_memory_db_path()) as conn:
         for entry_id in entry_ids:
             conn.execute(
                 "UPDATE memory_entries SET quality = MIN(0.99, quality + ?) WHERE id = ?",
@@ -5398,7 +5399,7 @@ def penalize_memory_quality(entry_ids: List[int], amount: float = 0.03) -> int:
     if not entry_ids:
         return 0
     penalized = 0
-    with sqlite3.connect(get_memory_db_path()) as conn:
+    with sqlite_conn.connect(get_memory_db_path()) as conn:
         for entry_id in entry_ids:
             conn.execute(
                 "UPDATE memory_entries SET quality = MAX(0.05, quality - ?) WHERE id = ?",
@@ -5415,7 +5416,7 @@ def penalize_memory_quality(entry_ids: List[int], amount: float = 0.03) -> int:
 
 def crystallize_episodic_to_stable() -> int:
     """Scan episodic memories for recurring patterns and produce stable facts."""
-    with sqlite3.connect(get_memory_db_path()) as conn:
+    with sqlite_conn.connect(get_memory_db_path()) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """
@@ -7932,7 +7933,7 @@ def ensure_agent_run_history_table(conn: sqlite3.Connection) -> None:
 def persist_agent_run_history(entry: Dict[str, Any]) -> None:
     """Write one finished run's history entry; keep only the newest AGENT_RUN_HISTORY_LIMIT."""
     try:
-        with sqlite3.connect(get_memory_db_path()) as conn:
+        with sqlite_conn.connect(get_memory_db_path()) as conn:
             ensure_agent_run_history_table(conn)
             conn.execute(
                 "INSERT OR REPLACE INTO agent_run_history (run_id, finished_at, goal, status, entry) "
@@ -7961,7 +7962,7 @@ def hydrate_agent_runs_from_db() -> Dict[str, Any]:
     highest = 0
     entries: List[Dict[str, Any]] = []
     try:
-        with sqlite3.connect(get_memory_db_path()) as conn:
+        with sqlite_conn.connect(get_memory_db_path()) as conn:
             ensure_agent_run_history_table(conn)
             for table in ("agent_run_state", "agent_run_history"):
                 try:
@@ -8485,7 +8486,7 @@ def record_llm_call(span: Dict[str, Any]) -> None:
         return
     meta = span.get("metadata") if isinstance(span.get("metadata"), dict) else {}
     try:
-        with sqlite3.connect(get_memory_db_path()) as conn:
+        with sqlite_conn.connect(get_memory_db_path()) as conn:
             ensure_llm_calls_table(conn)
             conn.execute(
                 "INSERT INTO llm_calls (run_id, step, phase, name, status, model, prompt_tokens, completion_tokens, "
@@ -8548,7 +8549,7 @@ def record_llm_transcript(model: str, call_profile: str, messages: Any, payload:
             return
         context = get_observability_context()
         serialized = env_settings.scrub_env_display(json.dumps(messages, ensure_ascii=False))[:LLM_TRANSCRIPT_MAX_CHARS]   # 11fu d
-        with sqlite3.connect(get_memory_db_path()) as conn:
+        with sqlite_conn.connect(get_memory_db_path()) as conn:
             ensure_llm_transcripts_table(conn)
             conn.execute(
                 "INSERT INTO llm_transcripts (run_id, step, call_profile, model, messages, completion) "
@@ -8570,7 +8571,7 @@ _LLM_TRANSCRIPT_PRUNED_AT = 0.0
 
 def summarize_llm_usage(run_id: Optional[str] = None, recent_runs: int = 0) -> Dict[str, Any]:
     """Totals per run (and per phase) from llm_calls. Either one run_id, or the last N runs."""
-    with sqlite3.connect(get_memory_db_path()) as conn:
+    with sqlite_conn.connect(get_memory_db_path()) as conn:
         conn.row_factory = sqlite3.Row
         ensure_llm_calls_table(conn)
         if run_id:
@@ -8623,7 +8624,7 @@ def summarize_llm_usage(run_id: Optional[str] = None, recent_runs: int = 0) -> D
 def ensure_memory_db() -> None:
     db_path = get_memory_db_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         ensure_llm_calls_table(conn)
         ensure_agent_run_history_table(conn)
         conn.execute(
@@ -8737,7 +8738,7 @@ def ensure_memory_db() -> None:
 def ensure_platform_tables() -> None:
     """Create tables for conversations, system presets, config, and providers."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS app_config (
                 key TEXT PRIMARY KEY,
@@ -9064,7 +9065,7 @@ def compact_memory_entries_if_needed(force: bool = False) -> Dict[str, int]:
         return {"compacted": 0, "entries_total": int(OBS_METRICS.get("memory_entries_total", 0) or 0)}
 
     with MEMORY_COMPACTION_LOCK:
-        with sqlite3.connect(get_memory_db_path()) as conn:
+        with sqlite_conn.connect(get_memory_db_path()) as conn:
             total_entries = int(conn.execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0] or 0)
             trigger = max(100, int(DEFAULT_MEMORY_COMPACTION_TRIGGER))
             target = max(50, min(int(DEFAULT_MEMORY_COMPACTION_TARGET), trigger - 1))
@@ -9172,7 +9173,7 @@ def append_memory(
         run_id_int = None
     quality = estimate_memory_quality(kind=kind, content=safe_content, memory_type=inferred_type, meta=safe_meta)
 
-    with sqlite3.connect(get_memory_db_path()) as conn:
+    with sqlite_conn.connect(get_memory_db_path()) as conn:
         conn.execute(
             """
             INSERT INTO memory_entries (
@@ -9266,7 +9267,7 @@ def fetch_memory(
         else float(DEFAULT_MEMORY_RETRIEVAL_MIN_SCORE)
     )
 
-    with sqlite3.connect(get_memory_db_path()) as conn:
+    with sqlite_conn.connect(get_memory_db_path()) as conn:
         conn.row_factory = sqlite3.Row
         where_clauses: List[str] = ["(expires_at = '' OR expires_at > ?)"]
         params: List[Any] = [utc_now_iso()]
@@ -9401,7 +9402,7 @@ def fetch_memory(
 
 
 def clear_memory() -> int:
-    with sqlite3.connect(get_memory_db_path()) as conn:
+    with sqlite_conn.connect(get_memory_db_path()) as conn:
         cursor = conn.execute("DELETE FROM memory_entries")
         conn.commit()
         deleted = int(cursor.rowcount or 0)
@@ -9448,7 +9449,7 @@ def save_agent_run_state(run_id: int, goal: str, status: str, payload: Dict[str,
     now = utc_now_iso()
     history_limit = get_agent_state_history_limit()
 
-    with sqlite3.connect(get_memory_db_path()) as conn:
+    with sqlite_conn.connect(get_memory_db_path()) as conn:
         conn.execute(
             """
             INSERT INTO agent_run_state (run_id, created_at, updated_at, goal, status, payload)
@@ -9492,7 +9493,7 @@ def save_agent_run_state(run_id: int, goal: str, status: str, payload: Dict[str,
 
 
 def load_agent_run_state(run_id: int) -> Optional[Dict[str, Any]]:
-    with sqlite3.connect(get_memory_db_path()) as conn:
+    with sqlite_conn.connect(get_memory_db_path()) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             """
@@ -9521,7 +9522,7 @@ def load_latest_resumable_agent_state(goal_hint: Optional[str] = None) -> Option
 
     sql += " ORDER BY updated_at DESC, run_id DESC LIMIT 1"
 
-    with sqlite3.connect(get_memory_db_path()) as conn:
+    with sqlite_conn.connect(get_memory_db_path()) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(sql, tuple(params)).fetchone()
     return decode_agent_run_state_row(row)
@@ -9540,7 +9541,7 @@ def list_agent_run_states(limit: int = 20, include_completed: bool = False) -> L
     sql += " ORDER BY updated_at DESC, run_id DESC LIMIT ?"
     params.append(safe_limit)
 
-    with sqlite3.connect(get_memory_db_path()) as conn:
+    with sqlite_conn.connect(get_memory_db_path()) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(sql, tuple(params)).fetchall()
 
@@ -11477,7 +11478,7 @@ def _get_active_provider() -> Dict[str, Any]:
     """Return the currently active LLM provider config from the database."""
     try:
         db_path = get_memory_db_path()
-        with sqlite3.connect(db_path) as conn:
+        with sqlite_conn.connect(db_path) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 "SELECT * FROM llm_providers WHERE is_active = 1 ORDER BY id LIMIT 1"
@@ -13996,7 +13997,7 @@ def _verify_password(password: str, stored_hash: str) -> bool:
 
 
 def _auth_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(get_memory_db_path())
+    conn = sqlite_conn.connect(get_memory_db_path())
     conn.row_factory = sqlite3.Row
     auth_security.ensure_tables(conn)
     return conn
@@ -16595,7 +16596,7 @@ async def setup_status() -> Dict[str, Any]:
     """Check if first-run setup has been completed."""
     db_path = get_memory_db_path()
     try:
-        with sqlite3.connect(db_path) as conn:
+        with sqlite_conn.connect(db_path) as conn:
             row = conn.execute("SELECT value FROM app_config WHERE key='setup_completed'").fetchone()
             completed = row is not None and row[0] == "true"
     except Exception:
@@ -16607,7 +16608,7 @@ async def setup_status() -> Dict[str, Any]:
 async def setup_complete(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """Mark first-run setup as completed and save initial preferences."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.execute(
             "INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES ('setup_completed', 'true', ?)",
             (utc_now_iso(),),
@@ -16633,7 +16634,7 @@ async def setup_complete(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
 async def list_conversations(search: Optional[str] = None, limit: int = 50, offset: int = 0) -> Dict[str, Any]:
     """List conversations with optional search."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         if search:
             rows = conn.execute(
@@ -16658,7 +16659,7 @@ async def create_conversation(payload: Dict[str, Any] = Body(...)) -> Dict[str, 
     model = str(payload.get("model", "")).strip()
     db_path = get_memory_db_path()
     now = utc_now_iso()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.execute(
             "INSERT INTO conversations (id, title, created_at, updated_at, system_prompt, model) VALUES (?, ?, ?, ?, ?, ?)",
             (conv_id, title, now, now, system_prompt, model),
@@ -16671,7 +16672,7 @@ async def create_conversation(payload: Dict[str, Any] = Body(...)) -> Dict[str, 
 async def get_conversation(conv_id: str) -> Dict[str, Any]:
     """Get a conversation with all its messages."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         conv = conn.execute("SELECT * FROM conversations WHERE id=?", (conv_id,)).fetchone()
         if not conv:
@@ -16687,7 +16688,7 @@ async def get_conversation(conv_id: str) -> Dict[str, Any]:
 async def update_conversation(conv_id: str, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """Update conversation title, pinned status, etc."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         existing = conn.execute("SELECT id FROM conversations WHERE id=?", (conv_id,)).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Conversation not found")
@@ -16713,7 +16714,7 @@ async def update_conversation(conv_id: str, payload: Dict[str, Any] = Body(...))
 async def delete_conversation(conv_id: str) -> Dict[str, Any]:
     """Delete a conversation and its messages."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.execute("DELETE FROM messages WHERE conversation_id=?", (conv_id,))
         conn.execute("DELETE FROM conversations WHERE id=?", (conv_id,))
         conn.commit()
@@ -16730,7 +16731,7 @@ async def add_message(conv_id: str, payload: Dict[str, Any] = Body(...)) -> Dict
         raise HTTPException(status_code=400, detail="content is required")
     metadata = json.dumps(payload.get("metadata", {}))
     now = utc_now_iso()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         existing = conn.execute("SELECT id FROM conversations WHERE id=?", (conv_id,)).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Conversation not found")
@@ -16757,7 +16758,7 @@ async def edit_message(conv_id: str, msg_id: int, payload: Dict[str, Any] = Body
     if not content:
         raise HTTPException(status_code=400, detail="content is required")
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         existing = conn.execute("SELECT id FROM messages WHERE id=? AND conversation_id=?", (msg_id, conv_id)).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Message not found")
@@ -16771,7 +16772,7 @@ async def edit_message(conv_id: str, msg_id: int, payload: Dict[str, Any] = Body
 async def delete_message(conv_id: str, msg_id: int) -> Dict[str, Any]:
     """Delete a message."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.execute("DELETE FROM messages WHERE id=? AND conversation_id=?", (msg_id, conv_id))
         conn.commit()
     return {"ok": True}
@@ -16781,7 +16782,7 @@ async def delete_message(conv_id: str, msg_id: int) -> Dict[str, Any]:
 async def export_conversations(payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
     """Export all conversations as JSON."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         convs = conn.execute("SELECT * FROM conversations ORDER BY updated_at DESC").fetchall()
         result = []
@@ -16803,7 +16804,7 @@ async def import_conversations(payload: Dict[str, Any] = Body(...)) -> Dict[str,
         raise HTTPException(status_code=400, detail="export must be a list")
     db_path = get_memory_db_path()
     imported = 0
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         for item in items:
             conv = item.get("conversation", {})
             msgs = item.get("messages", [])
@@ -16829,7 +16830,7 @@ async def import_conversations(payload: Dict[str, Any] = Body(...)) -> Dict[str,
 async def list_presets() -> Dict[str, Any]:
     """List all system prompt presets."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute("SELECT * FROM system_presets ORDER BY is_default DESC, name").fetchall()
     return {"presets": [dict(r) for r in rows]}
@@ -16845,7 +16846,7 @@ async def create_preset(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     if not system_prompt:
         raise HTTPException(status_code=400, detail="system_prompt is required")
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         try:
             conn.execute(
                 "INSERT INTO system_presets (name, description, system_prompt, icon, is_default) VALUES (?, ?, ?, ?, ?)",
@@ -16861,7 +16862,7 @@ async def create_preset(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
 async def update_preset(preset_id: int, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """Update a system preset."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         existing = conn.execute("SELECT id FROM system_presets WHERE id=?", (preset_id,)).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Preset not found")
@@ -16887,7 +16888,7 @@ async def update_preset(preset_id: int, payload: Dict[str, Any] = Body(...)) -> 
 async def delete_preset(preset_id: int) -> Dict[str, Any]:
     """Delete a system preset."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.execute("DELETE FROM system_presets WHERE id=?", (preset_id,))
         conn.commit()
     return {"ok": True}
@@ -17163,7 +17164,7 @@ async def running_models() -> Dict[str, Any]:
 async def list_providers() -> Dict[str, Any]:
     """List configured LLM providers."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute("SELECT id, name, display_name, provider_type, api_base_url, is_active, config_json FROM llm_providers ORDER BY id").fetchall()
     # Don't expose API keys in list
@@ -17181,7 +17182,7 @@ async def create_provider(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]
     api_key = str(payload.get("api_key", "")).strip()
     display_name = str(payload.get("display_name", name)).strip()
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         try:
             conn.execute(
                 "INSERT INTO llm_providers (name, display_name, provider_type, api_base_url, api_key, is_active, config_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -17197,7 +17198,7 @@ async def create_provider(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]
 async def update_provider(provider_id: int, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """Update an LLM provider."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         existing = conn.execute("SELECT id FROM llm_providers WHERE id=?", (provider_id,)).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Provider not found")
@@ -17224,7 +17225,7 @@ async def update_provider(provider_id: int, payload: Dict[str, Any] = Body(...))
 async def delete_provider(provider_id: int) -> Dict[str, Any]:
     """Delete an LLM provider."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.execute("DELETE FROM llm_providers WHERE id=?", (provider_id,))
         conn.commit()
     return {"ok": True}
@@ -17578,7 +17579,7 @@ async def plugin_fire_hook(hook_name: str, data: Dict[str, Any]) -> Dict[str, An
 async def list_plugins():
     """List all registered plugins."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute("SELECT * FROM plugins ORDER BY installed_at").fetchall()
     return {"plugins": [dict(r) for r in rows]}
@@ -17597,7 +17598,7 @@ async def install_plugin(payload: Dict[str, Any] = Body(...)):
     hooks = payload.get("hooks", [])
     config = payload.get("config", {})
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         existing = conn.execute("SELECT id FROM plugins WHERE name = ?", (name,)).fetchone()
         if existing:
             conn.execute(
@@ -17617,7 +17618,7 @@ async def install_plugin(payload: Dict[str, Any] = Body(...)):
 async def toggle_plugin(plugin_id: str):
     """Enable/disable a plugin."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         row = conn.execute("SELECT enabled FROM plugins WHERE id = ?", (plugin_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Plugin not found.")
@@ -17631,7 +17632,7 @@ async def toggle_plugin(plugin_id: str):
 async def uninstall_plugin(plugin_id: str):
     """Remove a plugin."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.execute("DELETE FROM plugins WHERE id = ?", (plugin_id,))
         conn.commit()
     # Remove hooks
@@ -17839,7 +17840,7 @@ async def rag_ingest(files: List[UploadFile] = File(...)) -> Dict[str, Any]:
 async def rag_list_documents() -> Dict[str, Any]:
     """List all ingested RAG documents."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT id, filename, chunk_count, created_at FROM rag_documents ORDER BY created_at DESC"
@@ -17851,7 +17852,7 @@ async def rag_list_documents() -> Dict[str, Any]:
 async def rag_delete_document(doc_id: str) -> Dict[str, Any]:
     """Delete a RAG document and its chunks."""
     db_path = get_memory_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with sqlite_conn.connect(db_path) as conn:
         conn.execute("DELETE FROM rag_fts WHERE document_id = ?", (doc_id,))
         conn.execute("DELETE FROM rag_chunks WHERE document_id = ?", (doc_id,))
         conn.execute("DELETE FROM rag_documents WHERE id = ?", (doc_id,))

@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import sqlite_conn
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -47,7 +48,7 @@ def _iso(dt: datetime) -> str:
 
 
 def _conn(db: Any) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db), timeout=10)
+    conn = sqlite_conn.connect(str(db), timeout=10)
     for stmt in _SCHEMA:
         conn.execute(stmt)
     return conn
@@ -145,7 +146,7 @@ def _rows(db: Any, since: str) -> List[Dict[str, Any]]:
 def _calls(db: Any, since_sql: str) -> List[Tuple[Any, ...]]:
     """The model-call telemetry (11db) by call kind: (phase, model, n, avg ms, avg load, avg prefill, avg decode, avg prompt tokens)."""
     try:
-        with sqlite3.connect(str(db), timeout=10) as conn:
+        with sqlite_conn.connect(str(db), timeout=10) as conn:
             return conn.execute("SELECT coalesce(phase, '?'), coalesce(model, '?'), count(*), avg(duration_ms), avg(coalesce(load_ms, 0)), "
                                 "avg(coalesce(prefill_ms, 0)), avg(coalesce(decode_ms, 0)), avg(coalesce(prompt_tokens, 0)) FROM llm_calls "
                                 "WHERE created_at >= ? GROUP BY 1, 2 ORDER BY count(*) DESC", (since_sql,)).fetchall()

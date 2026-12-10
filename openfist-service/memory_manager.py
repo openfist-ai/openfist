@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sqlite3
+import sqlite_conn
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -37,7 +38,7 @@ def ensure_longterm_tables() -> None:
     """Create taught_processes and user_knowledge tables if they don't exist."""
     db_path = _get_db_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(db_path)) as conn:
+    with sqlite_conn.connect(str(db_path)) as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS taught_processes (
@@ -196,7 +197,7 @@ def create_process(
     safe_meta = meta if isinstance(meta, dict) else {}
     now = _utc_now_iso()
 
-    with sqlite3.connect(str(_get_db_path())) as conn:
+    with sqlite_conn.connect(str(_get_db_path())) as conn:
         conn.row_factory = sqlite3.Row
         try:
             conn.execute(
@@ -233,7 +234,7 @@ def update_process(
     meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Update an existing process. Returns the updated process."""
-    with sqlite3.connect(str(_get_db_path())) as conn:
+    with sqlite_conn.connect(str(_get_db_path())) as conn:
         conn.row_factory = sqlite3.Row
         existing = conn.execute(
             "SELECT * FROM taught_processes WHERE id = ?", (process_id,)
@@ -302,7 +303,7 @@ def update_process(
 
 def delete_process(process_id: int) -> bool:
     """Delete a process by ID. Returns True if deleted."""
-    with sqlite3.connect(str(_get_db_path())) as conn:
+    with sqlite_conn.connect(str(_get_db_path())) as conn:
         cursor = conn.execute(
             "DELETE FROM taught_processes WHERE id = ?", (process_id,)
         )
@@ -312,7 +313,7 @@ def delete_process(process_id: int) -> bool:
 
 def get_process(process_id: int) -> Optional[Dict[str, Any]]:
     """Get a single process by ID."""
-    with sqlite3.connect(str(_get_db_path())) as conn:
+    with sqlite_conn.connect(str(_get_db_path())) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT * FROM taught_processes WHERE id = ?", (process_id,)
@@ -322,7 +323,7 @@ def get_process(process_id: int) -> Optional[Dict[str, Any]]:
 
 def get_process_by_name(name: str) -> Optional[Dict[str, Any]]:
     """Get a single process by name."""
-    with sqlite3.connect(str(_get_db_path())) as conn:
+    with sqlite_conn.connect(str(_get_db_path())) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT * FROM taught_processes WHERE name = ?", (name.strip().lower(),)
@@ -348,7 +349,7 @@ def list_processes(
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     params.append(max(1, min(limit, 1000)))
 
-    with sqlite3.connect(str(_get_db_path())) as conn:
+    with sqlite_conn.connect(str(_get_db_path())) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             f"SELECT * FROM taught_processes {where} ORDER BY name ASC LIMIT ?",
@@ -392,7 +393,7 @@ def create_knowledge(
     safe_meta = meta if isinstance(meta, dict) else {}
     now = _utc_now_iso()
 
-    with sqlite3.connect(str(_get_db_path())) as conn:
+    with sqlite_conn.connect(str(_get_db_path())) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute(
             """
@@ -423,7 +424,7 @@ def update_knowledge(
     meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Update an existing knowledge entry."""
-    with sqlite3.connect(str(_get_db_path())) as conn:
+    with sqlite_conn.connect(str(_get_db_path())) as conn:
         conn.row_factory = sqlite3.Row
         existing = conn.execute(
             "SELECT * FROM user_knowledge WHERE id = ?", (knowledge_id,)
@@ -481,7 +482,7 @@ def update_knowledge(
 
 def delete_knowledge(knowledge_id: int) -> bool:
     """Delete a knowledge entry by ID."""
-    with sqlite3.connect(str(_get_db_path())) as conn:
+    with sqlite_conn.connect(str(_get_db_path())) as conn:
         cursor = conn.execute(
             "DELETE FROM user_knowledge WHERE id = ?", (knowledge_id,)
         )
@@ -491,7 +492,7 @@ def delete_knowledge(knowledge_id: int) -> bool:
 
 def get_knowledge(knowledge_id: int) -> Optional[Dict[str, Any]]:
     """Get a single knowledge entry by ID."""
-    with sqlite3.connect(str(_get_db_path())) as conn:
+    with sqlite_conn.connect(str(_get_db_path())) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT * FROM user_knowledge WHERE id = ?", (knowledge_id,)
@@ -517,7 +518,7 @@ def list_knowledge(
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     params.append(max(1, min(1000, limit)))
 
-    with sqlite3.connect(str(_get_db_path())) as conn:
+    with sqlite_conn.connect(str(_get_db_path())) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             f"SELECT * FROM user_knowledge {where} ORDER BY priority DESC, id DESC LIMIT ?",

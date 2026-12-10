@@ -26,6 +26,7 @@ import json
 import os
 import re
 import sqlite3
+import sqlite_conn
 import threading
 import time
 from pathlib import Path
@@ -72,7 +73,7 @@ def _db_path() -> Path:
 def _connect() -> sqlite3.Connection:
     path = _db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10)
+    conn = sqlite_conn.connect(str(path), timeout=10)
     conn.row_factory = sqlite3.Row
     return conn
 

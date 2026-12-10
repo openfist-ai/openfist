@@ -29,6 +29,7 @@ matched a request to DRAW. Recorded below as a known misroute; not fixed here, b
 measures, it does not repair.
 """
 import collections
+import sqlite_conn
 import json
 import re
 import sys
@@ -242,7 +243,7 @@ class ShowEnvTests(FastPathHarness):
         self.assertEqual(sum(self.llm_calls().values()), 0, self.llm_calls())
         self.assertEqual(self.world.tools_used(), [])
         import sqlite3
-        with sqlite3.connect(str(MOD.get_memory_db_path())) as conn:
+        with sqlite_conn.connect(str(MOD.get_memory_db_path())) as conn:
             stored = " ".join(str(r[0]) for r in conn.execute("SELECT entry FROM agent_run_history"))
             stored += " ".join(str(r[0]) for r in conn.execute("SELECT payload FROM agent_run_state"))
         self.assertIn("exactly as written", stored)

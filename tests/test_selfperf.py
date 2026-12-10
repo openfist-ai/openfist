@@ -11,6 +11,7 @@ person reading the telemetry. What these tests hold:
 """
 import asyncio
 import sqlite3
+import sqlite_conn
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -47,7 +48,7 @@ def test_a_run_row_says_where_the_time_went(tmp_path):
              span("ollama_chat", t0 + timedelta(seconds=12), 2000, call_profile="verdict", load_ms=0, prefill_ms=300, decode_ms=50, prompt_tokens=800)]
     trace = [{"action": "run_tool", "tool": "file_search", "tool_result": {"ok": True}}]
     P.record_run(db, 7, 'find "report.pdf" in my documents', "completed", trace, spans, now=NOW)
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         row = c.execute("SELECT shape, route, ok, wall_ms, llm_ms, load_ms, prefill_ms, decode_ms, tool_ms, calls, tools FROM perf_runs").fetchone()
     assert row == ("find <text> in my documents", "planner", 1, 12000.0, 10000.0, 5000.0, 1800.0, 1450.0, 2000.0, 2, 1)
 
@@ -57,7 +58,7 @@ def test_recording_never_raises(tmp_path):
 
 
 def _calls(db, rows):
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("CREATE TABLE IF NOT EXISTS llm_calls (id INTEGER PRIMARY KEY, created_at TEXT, run_id TEXT, step INTEGER, phase TEXT, name TEXT, status TEXT, "
                   "model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, prefill_ms INTEGER, decode_ms INTEGER, load_ms INTEGER, duration_ms REAL)")
         c.executemany("INSERT INTO llm_calls(created_at, phase, name, status, model, prompt_tokens, prefill_ms, decode_ms, load_ms, duration_ms) "
@@ -97,7 +98,7 @@ def test_a_finding_keeps_its_first_number_and_a_fixed_one_is_reported_fixed(tmp_
     at = (NOW - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
     _calls(db, [(at, "verdict", "ollama_chat", "ok", "qwen3:4b", 870, 210, 50, 1600, 2400)] * 40)
     P.review(db, now=NOW)
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("DELETE FROM llm_calls")
     later = (NOW + timedelta(days=20)).strftime("%Y-%m-%d %H:%M:%S")
     _calls(db, [(later, "verdict", "ollama_chat", "ok", "gemma4:26b", 870, 150, 40, 0, 210)] * 40)

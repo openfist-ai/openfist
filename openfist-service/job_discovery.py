@@ -22,6 +22,7 @@ import html as _html
 import json
 import re
 import sqlite3
+import sqlite_conn
 import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
@@ -164,7 +165,7 @@ def _now() -> str:
 
 
 def _conn(db_path: Any) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=10)
+    conn = sqlite_conn.connect(str(db_path), timeout=10)
     campaigns.ensure(conn)                   # the generic tables and the job views over them, first
     for stmt in _SCHEMA:
         conn.execute(stmt)

@@ -6,6 +6,7 @@ records) and never touches the files; a name that matches nothing is said so. Ot
 """
 import asyncio
 import sqlite3
+import sqlite_conn
 import sys
 import types
 from pathlib import Path
@@ -26,7 +27,7 @@ def db(tmp_path):
                       ("C:\\Users\\alex\\Documents\\Recipes\\soup.txt", "leek and potato soup"),
                       ("D:\\contracts\\2024\\acme.docx", "Acme master services agreement")]:
         DK.index_document(path, src, src.split("\\")[-1], text, now_iso="2026-11-30T09:00:00")
-    with sqlite3.connect(path) as conn:          # a meaning row per passage, as semantic search keeps them
+    with sqlite_conn.connect(path) as conn:          # a meaning row per passage, as semantic search keeps them
         conn.execute("CREATE TABLE rag_embeddings (chunk_id INTEGER PRIMARY KEY, document_id TEXT, model TEXT NOT NULL, vec BLOB)")
         conn.execute("INSERT INTO rag_embeddings (document_id, model, vec) SELECT document_id, 'nomic', x'00' FROM rag_chunks")
     return path
@@ -37,7 +38,7 @@ def run(step, db):
 
 
 def _count(db, table, doc_like):
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         if table == "rag_documents":
             return conn.execute("SELECT COUNT(*) FROM rag_documents WHERE metadata_json LIKE ?", (f"%{doc_like}%",)).fetchone()[0]
         return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE document_id IN (SELECT id FROM rag_documents WHERE metadata_json LIKE ?)",
@@ -73,7 +74,7 @@ def test_forgetting_a_folder_takes_every_trace_out_and_leaves_the_rest(db, tmp_p
     assert out["ok"] and out["summary"].startswith("Forgot 2 documents (") and "C:\\Users\\alex\\Documents\\Legal" in out["summary"]
     for table in ("rag_documents", "rag_chunks", "rag_embeddings"):
         assert _count(db, table, "Legal") == 0, table
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM rag_fts WHERE rag_fts MATCH 'arbitration'").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM rag_fts WHERE rag_fts MATCH 'potato'").fetchone()[0] == 1
     assert not DK.search_documents(db, "binding arbitration")

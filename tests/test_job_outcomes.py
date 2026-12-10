@@ -9,6 +9,7 @@ taste. Memory-only -- these tests also prove it never needs a host tool or the n
 import asyncio
 import io
 import sqlite3
+import sqlite_conn
 import sys
 from pathlib import Path
 
@@ -129,7 +130,7 @@ def test_a_hint_that_matches_nothing_is_a_question_not_a_guess(tmp_path):
     _seed(db, SIX)
     r = jo.record_outcome(db, "Nowhere Inc", "offer")
     assert r["ok"] is False and "couldn't match" in r["message"] and "Acme" in r["message"]
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM job_outcomes").fetchone()[0] == 0
 
 
@@ -194,7 +195,7 @@ def test_no_clear_winner_is_said_plainly(tmp_path):
 def test_silence_past_the_bar_earns_a_nudge_and_the_list_shows_every_application(tmp_path):
     db = tmp_path / "m.db"
     _six_with_outcomes(db)
-    with sqlite3.connect(db) as conn:      # Delta applied 20 days ago, Zeta yesterday
+    with sqlite_conn.connect(db) as conn:      # Delta applied 20 days ago, Zeta yesterday
         conn.execute("UPDATE job_applications SET created_at='2026-09-01T00:00:00Z' WHERE company='Delta'")
     rep = jo.report(db)
     assert [r["company"] for r in rep["silent"]] == ["Delta"]
@@ -207,7 +208,7 @@ def test_silence_past_the_bar_earns_a_nudge_and_the_list_shows_every_application
 def test_the_fit_bucket_comes_from_the_discovery_score(tmp_path):
     db = tmp_path / "m.db"
     _six_with_outcomes(db)
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         for co, score in (("acme", 85), ("gamma", 90), ("epsilon", 75), ("betacorp", 40), ("delta", 30), ("zeta", 35)):
             url = conn.execute("SELECT url_norm FROM job_applications WHERE url_norm LIKE ? AND status LIKE 'submitted%'", (f"%/{co}/%",)).fetchone()[0]
             conn.execute("INSERT INTO job_candidates(url, url_norm, company, title, score, status) VALUES(?,?,?,?,?,?)", (url, url, co, "x", score, "applied"))

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sqlite_conn
 import sys
 from pathlib import Path
 
@@ -122,7 +123,7 @@ def test_tb2_connect_trims_disconnect_restores_and_the_baseline_outlives_the_tra
     t.unlink()
     m2 = C.measure(str(repo))
     assert m2["burn"]["before"]["calls"] == 5
-    with sqlite3.connect(str(env["state"] / "claude-context.sqlite")) as conn:
+    with sqlite_conn.connect(str(env["state"] / "claude-context.sqlite")) as conn:
         blob = "\n".join(r[0] for r in conn.execute("SELECT numbers FROM burn_sessions"))
     assert SECRET_TEXT not in blob and "R" * 50 not in blob
     # a reconnect keeps the switch; disconnect takes back only what connect wrote

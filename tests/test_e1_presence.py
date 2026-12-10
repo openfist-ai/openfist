@@ -6,6 +6,7 @@ earlier than that hour, never on "present", "playing" or an unknown idle time, a
 5 minutes, only while a shift is waiting in its window.
 """
 import asyncio
+import sqlite_conn
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -196,7 +197,7 @@ def test_the_brief_says_each_project_on_its_own_line(tmp_path):
     a = task_engine.create(db, "work on the rider app", title="Rider")
     b = task_engine.create(db, "work on comparing lawn mowers", title="Lawn mowers")
     projects.ensure_tables(db)
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("INSERT INTO projects(name, folder, created, updated) VALUES('Rider', 'C:/code/rider', 'x', 'x')")
         c.execute("UPDATE tasks SET project_id=1 WHERE id=?", (a["id"],))
     for t in (a, b):

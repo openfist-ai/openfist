@@ -132,7 +132,8 @@ def test_the_token_is_a_safer_normal_user_at_medium_integrity_and_nothing_here_a
 
 
 @pytest.mark.skipif(not RR.available(), reason="needs an elevated Windows process to have anything to drop")
-def test_on_an_elevated_windows_process_the_restricted_child_is_a_standard_user(tmp_path):
+def test_on_an_elevated_windows_process_the_restricted_child_is_a_standard_user(open_tmp_path):
+    tmp_path = open_tmp_path          # the standard-user child must enter it (private on 3.12.4+)
     import os
     # the Windows whoami by full path: inside git's pre-push hook, Git's own Unix whoami is first on PATH ("extra operand /groups")
     whoami = os.path.join(os.environ.get("SystemRoot", ""), "System32", "whoami.exe")

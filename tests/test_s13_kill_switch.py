@@ -7,6 +7,7 @@ in under 5 s (the wishlist's drill). "resume schedules" turns them back on; "loc
 every scoped key.
 """
 import asyncio
+import sqlite_conn
 import io
 import sys
 from datetime import datetime, timedelta, timezone
@@ -153,7 +154,7 @@ def test_ks1_key_list_keeps_names_and_scopes_never_a_secret(tmp_path):
     ports = Ports(db, [], keys=[leaky])
     out = asyncio.run(K.run_step({"args": {"op": "lockdown"}}, {}, run_id="42", ports=ports))
     import ledger, sqlite3
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         blob = "\n".join(str(r) for r in conn.execute("SELECT summary, detail_json FROM ledger").fetchall())
     for secret in ("SECRETSECRET", "s4lt", "h" * 64, "z" * 64):
         assert secret not in blob and secret not in out["summary"] and secret not in str(out["public"])

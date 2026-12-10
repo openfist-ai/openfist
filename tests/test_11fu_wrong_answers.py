@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sqlite_conn
 import sys
 from pathlib import Path
 
@@ -174,7 +175,7 @@ def test_the_next_prompt_never_carries_the_env(tmp_path):
     env = tmp_path / ".env"
     env.write_bytes(b"OPENFIST_FAKE_TOKEN=tok-1234567890\n")
     db = tmp_path / "m.db"
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, conversation_id TEXT, role TEXT, content TEXT)")
         c.executemany("INSERT INTO messages (conversation_id, role, content) VALUES (?,?,?)",
                       [("c1", "user", "print my .env"), ("c1", "ai_result", env_settings.show_env_answer(env)), ("c1", "user", "thanks, now what?")])

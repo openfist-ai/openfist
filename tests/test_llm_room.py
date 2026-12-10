@@ -16,6 +16,7 @@ import asyncio
 import json
 import os
 import sqlite3
+import sqlite_conn
 import sys
 import tempfile
 from pathlib import Path
@@ -310,7 +311,7 @@ def test_history_keeps_only_the_newest_runs(temp_db):
     for i in range(1, m.AGENT_RUN_HISTORY_LIMIT + 6):
         m.persist_agent_run_history({"run_id": i, "goal": f"g{i}", "status": "completed",
                                      "finished_at": m.utc_now_iso()})
-    with sqlite3.connect(m.get_memory_db_path()) as conn:
+    with sqlite_conn.connect(m.get_memory_db_path()) as conn:
         count = conn.execute("SELECT COUNT(*) FROM agent_run_history").fetchone()[0]
         oldest = conn.execute("SELECT MIN(run_id) FROM agent_run_history").fetchone()[0]
     assert count == m.AGENT_RUN_HISTORY_LIMIT and oldest == 6

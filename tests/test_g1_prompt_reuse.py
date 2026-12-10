@@ -6,6 +6,7 @@ between did not lose it), yet task steps averaged 881 ms on 11-29 -- what a prom
 service now records, for every step, how much it shares with the step before and in which section it first differs.
 """
 import asyncio
+import sqlite_conn
 import io
 import sys
 from pathlib import Path
@@ -90,6 +91,6 @@ def test_the_row_keeps_what_changed_not_only_where(tmp_path):
     b = [{"role": "user", "content": "TASK: x\n\nEARLIER STEPS:\n1. read a page -> ok (3 links)\n2. search -> ok"}]
     PR.observe(db, "task:9", a, 1)
     PR.observe(db, "task:9", b, 2)
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         section, diff = c.execute("SELECT section, diff FROM prompt_reuse").fetchone()
     assert section == "EARLIER STEPS" and "old: '\\n2. search" in diff and "new: ' (3 links)" in diff

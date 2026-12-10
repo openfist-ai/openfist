@@ -15,6 +15,7 @@ could not ask what it had learned, nor take a folder back out. Now:
 import json
 import re
 import sqlite3
+import sqlite_conn
 from typing import Any, Dict, List, Optional
 
 _KINDS = r"(?:folder|directory|documents|docs|files)"
@@ -49,7 +50,7 @@ def compile_doc_memory(goal: str, host_tools_set: set) -> Optional[Dict[str, Any
 
 def learned(db_path: Any) -> List[Dict[str, Any]]:
     try:
-        with sqlite3.connect(str(db_path)) as conn:
+        with sqlite_conn.connect(str(db_path)) as conn:
             rows = conn.execute("SELECT id, filename, chunk_count, created_at, metadata_json FROM rag_documents").fetchall()
     except sqlite3.Error:
         return []
@@ -101,7 +102,7 @@ def forget(db_path: Any, doc_ids: List[str]) -> int:
     if not doc_ids:
         return 0
     marks = ",".join("?" for _ in doc_ids)
-    with sqlite3.connect(str(db_path)) as conn:
+    with sqlite_conn.connect(str(db_path)) as conn:
         passages = conn.execute(f"SELECT COUNT(*) FROM rag_chunks WHERE document_id IN ({marks})", doc_ids).fetchone()[0]
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
         for table in ("rag_embeddings", "rag_fts", "rag_chunks"):

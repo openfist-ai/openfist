@@ -16,6 +16,7 @@ import asyncio
 import base64
 import json
 import sqlite3
+import sqlite_conn
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -275,11 +276,11 @@ def test_the_request_follows_its_run_green_built_red_failed(db):
     always(db)
     two_nights(db, si.unanswered([finding("files.append_line")], []))
     run(SC.start(db, Ports(db), NIGHT))
-    with sqlite3.connect(str(db)) as conn:
+    with sqlite_conn.connect(str(db)) as conn:
         conn.execute("UPDATE claude_code_runs SET status='green', green=1")
     SC.refresh(db)
     assert SC._rows(db)[0]["status"] == "built"
-    with sqlite3.connect(str(db)) as conn:
+    with sqlite_conn.connect(str(db)) as conn:
         conn.execute("UPDATE self_change_requests SET status='building'")
         conn.execute("UPDATE claude_code_runs SET status='red', green=0, summary='tests exit 1'")
     SC.refresh(db)

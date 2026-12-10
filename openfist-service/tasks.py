@@ -39,6 +39,7 @@ import asyncio
 import os
 import re
 import sqlite3
+import sqlite_conn
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -398,7 +399,7 @@ def compile_tasks(goal: str, host_tools_set: set) -> Optional[Dict[str, Any]]:
 def last_chat_goal(db_path: Any) -> str:
     """The owner's last request that was not about tasks ("work on it" means that one)."""
     try:
-        with sqlite3.connect(str(db_path)) as conn:
+        with sqlite_conn.connect(str(db_path)) as conn:
             rows = conn.execute("SELECT goal FROM agent_run_history ORDER BY run_id DESC LIMIT 12").fetchall()
     except sqlite3.Error:
         return ""

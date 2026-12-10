@@ -14,6 +14,7 @@ H4 -- `ssh_run {host, command, timeout}` runs one command on another machine wit
 """
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import re
@@ -26,7 +27,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from pydantic import Field
 
@@ -47,10 +48,17 @@ def configure(db_path: Path, running_jobs: Any) -> None:
     _STATE.update(db=Path(db_path), jobs=running_jobs)
 
 
-def _conn() -> sqlite3.Connection:
+@contextlib.contextmanager
+def _conn() -> Iterator[sqlite3.Connection]:
+    """The S8 table. Its `with` block commits and CLOSES: from Python 3.11 an unclosed connection lives until the
+    garbage collector runs, and on Windows the agent would hold the file between samples (10bc PU1b)."""
     c = sqlite3.connect(str(_STATE["db"]), timeout=5)
-    c.execute(_SCHEMA)
-    return c
+    try:
+        c.execute(_SCHEMA)
+        with c:
+            yield c
+    finally:
+        c.close()
 
 
 # ------------------------------------------------------------------ S8: TCP connections with their owning process

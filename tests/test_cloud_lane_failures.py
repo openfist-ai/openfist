@@ -12,6 +12,7 @@ import io
 import json
 import re
 import sqlite3
+import sqlite_conn
 import sys
 from pathlib import Path
 
@@ -102,7 +103,7 @@ def test_a_retired_model_falls_back_to_the_current_default_once_and_says_so(tmp_
     assert res["message"]["content"] == "Paris."
     assert [a["model"] for _, a in ports.calls] == ["claude-sonnet-4-5", "claude-sonnet-5-5"]   # once, no loop
     assert CL.model_for(ports.db_path, "anthropic") == "claude-sonnet-5-5"                      # stored: the next call goes straight there
-    with sqlite3.connect(ports.db_path) as conn:
+    with sqlite_conn.connect(ports.db_path) as conn:
         row = conn.execute("SELECT run_id, source, action, target, ok, summary FROM ledger WHERE action='cloud.model'").fetchone()
     assert row[:5] == ("77", "cloud", "cloud.model", "anthropic/claude-sonnet-5-5", 1) and "no longer serves claude-sonnet-4-5" in row[5]
     assert [e["allowed"] for e in ports.egress] == [False, True]                                 # both calls are egress lines

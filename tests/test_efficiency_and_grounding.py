@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import sqlite3
+import sqlite_conn
 import sys
 import tempfile
 import time
@@ -175,7 +176,7 @@ class EfficiencyAndGroundingTests(unittest.TestCase):
         self.assertEqual(totals["prompt_tokens"], 1500)
         self.assertEqual(totals["completion_tokens"], 100)
         self.assertEqual(totals["tokens_per_s_decode"], 40.0)
-        with sqlite3.connect(mod.get_memory_db_path()) as conn:
+        with sqlite_conn.connect(mod.get_memory_db_path()) as conn:
             n = conn.execute("SELECT COUNT(*) FROM llm_calls WHERE run_id='run-telemetry-1'").fetchone()[0]
         self.assertEqual(n, 2)
 

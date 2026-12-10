@@ -16,6 +16,7 @@ From the 2026-09-17 22:01 PT chat (run ids 193-205 in agent_run_history):
 """
 import io
 import sqlite3
+import sqlite_conn
 import sys
 from pathlib import Path
 
@@ -123,7 +124,7 @@ def test_web_lookups_still_search():
 
 def _conversation_db(tmp_path, monkeypatch):
     db = tmp_path / "openfist.db"
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         conn.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT, role TEXT, "
                      "content TEXT, created_at TEXT, metadata_json TEXT)")
         rows = [

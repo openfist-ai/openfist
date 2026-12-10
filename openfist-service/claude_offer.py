@@ -33,6 +33,7 @@ import json
 import os
 import re
 import sqlite3
+import sqlite_conn
 from typing import Any, Callable, Dict, List, Optional
 
 import cloud_lane
@@ -116,7 +117,7 @@ def weak_class(db_path: Any, goal_type: Any) -> str:
     if not cls:
         return ""
     try:
-        con = sqlite3.connect(str(db_path))
+        con = sqlite_conn.connect(str(db_path))
         try:
             row = con.execute("SELECT per_class_json FROM bench_runs WHERE status='done' ORDER BY id DESC LIMIT 1").fetchone()
         finally:

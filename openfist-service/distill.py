@@ -31,6 +31,7 @@ import math
 import os
 import re
 import sqlite3
+import sqlite_conn
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -68,7 +69,7 @@ def _now() -> str:
 
 
 def _conn(db: Any) -> sqlite3.Connection:
-    c = sqlite3.connect(str(db), timeout=10)
+    c = sqlite_conn.connect(str(db), timeout=10)
     c.execute(_SCHEMA)
     c.execute(_OUTCOMES)
     c.execute(_META)

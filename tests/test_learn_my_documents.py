@@ -12,6 +12,7 @@ import json
 import base64
 import io
 import sqlite3
+import sqlite_conn
 import sys
 from pathlib import Path
 
@@ -149,7 +150,7 @@ def test_indexing_is_keyed_by_source_path_so_relearning_replaces(tmp_path):
     dk.index_document(db, "C:\\x\\a.pdf", "a.pdf", "first version about Contoso")
     dk.index_document(db, "C:\\x\\a.pdf", "a.pdf", "second version about Initech")
     dk.index_document(db, "C:\\x\\b.pdf", "b.pdf", "unrelated")
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         assert conn.execute("select count(*) from rag_documents").fetchone()[0] == 2
         assert conn.execute("select count(*) from rag_fts").fetchone()[0] == 2
     assert [h["filename"] for h in dk.search_documents(db, "who did I work for at Initech?")] == ["a.pdf"]
@@ -348,7 +349,7 @@ def test_an_index_format_change_re_reads_old_documents(tmp_path):
     db = tmp_path / "openfist.db"
     dk.index_document(db, "C:\\d\\a.txt", "a.txt", "hello", modified="m", size=5)
     assert dk.document_is_current(db, "C:\\d\\a.txt", "m", 5)
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         conn.execute("UPDATE rag_documents SET metadata_json = json_set(metadata_json, '$.index_version', 1)")
     assert not dk.document_is_current(db, "C:\\d\\a.txt", "m", 5), "an older index format is re-read"
 

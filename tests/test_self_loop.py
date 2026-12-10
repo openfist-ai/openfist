@@ -15,6 +15,7 @@ import base64
 import json
 import re
 import sqlite3
+import sqlite_conn
 import sys
 import types
 from datetime import datetime, timedelta, timezone
@@ -249,7 +250,7 @@ def test_a_rollback_night_undoes_the_newest_kept_change(night):
 # --------------------------------------------------------------------------- the service side: SI0
 def db_with_records(tmp_path):
     db = tmp_path / "of.db"
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("CREATE TABLE perf_runs (run_id TEXT PRIMARY KEY, at TEXT, shape TEXT, route TEXT, status TEXT, ok INTEGER, wall_ms REAL, "
                   "llm_ms REAL, load_ms REAL, prefill_ms REAL, decode_ms REAL, tool_ms REAL, calls INTEGER, prompt_tokens INTEGER, tools INTEGER, steps INTEGER)")
         c.execute("CREATE TABLE agent_run_state (run_id INTEGER PRIMARY KEY, payload TEXT)")

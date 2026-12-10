@@ -33,6 +33,7 @@ import json
 import os
 import re
 import sqlite3
+import sqlite_conn
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -86,7 +87,7 @@ def _parse(iso: Any) -> Optional[datetime]:
 
 
 def _conn(db: Any) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db), timeout=10)
+    conn = sqlite_conn.connect(str(db), timeout=10)
     for stmt in _SCHEMA:
         conn.execute(stmt)
     return conn
@@ -173,7 +174,7 @@ def refresh(db: Any) -> None:
     if not building:
         return
     try:
-        conn = sqlite3.connect(str(db), timeout=10)
+        conn = sqlite_conn.connect(str(db), timeout=10)
         try:
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claude_code_runs'").fetchone():
                 return

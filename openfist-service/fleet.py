@@ -29,6 +29,7 @@ import json
 import re
 import secrets
 import sqlite3
+import sqlite_conn
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -93,7 +94,7 @@ def _now() -> str:
 
 
 def _conn(db_path: Any) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=30)
+    conn = sqlite_conn.connect(str(db_path), timeout=30)
     for stmt in _SCHEMA:
         conn.execute(stmt)
     if "mac" not in {r[1] for r in conn.execute("PRAGMA table_info(fleet_members)")}:

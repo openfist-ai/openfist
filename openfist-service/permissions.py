@@ -30,6 +30,7 @@ import asyncio
 import os
 import re
 import sqlite3
+import sqlite_conn
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -62,7 +63,7 @@ _PORTS: Dict[str, Any] = {"factory": None, "timeout": 600.0, "poll": 1.0}
 
 # ============================================================================================ the store
 def _conn(db_path: Any) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=10)
+    conn = sqlite_conn.connect(str(db_path), timeout=10)
     conn.execute(_SCHEMA)
     return conn
 

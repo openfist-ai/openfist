@@ -24,6 +24,7 @@ import math
 import os
 import re
 import sqlite3
+import sqlite_conn
 import time
 from array import array
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -118,7 +119,7 @@ def _ensure(conn: sqlite3.Connection) -> None:
 def pending_chunks(db_path: Any, limit: int = BACKFILL_BATCH, model: str = EMBED_MODEL) -> List[Tuple[int, str, str]]:
     """Chunks with no embedding for this model: (chunk_id, document_id, content), oldest first."""
     try:
-        with sqlite3.connect(str(db_path)) as conn:
+        with sqlite_conn.connect(str(db_path)) as conn:
             _ensure(conn)
             rows = conn.execute(
                 "SELECT c.id, c.document_id, c.content FROM rag_chunks c LEFT JOIN rag_embeddings e ON e.chunk_id = c.id AND e.model = ? "
@@ -130,7 +131,7 @@ def pending_chunks(db_path: Any, limit: int = BACKFILL_BATCH, model: str = EMBED
 
 def counts(db_path: Any, model: str = EMBED_MODEL) -> Dict[str, int]:
     try:
-        with sqlite3.connect(str(db_path)) as conn:
+        with sqlite_conn.connect(str(db_path)) as conn:
             _ensure(conn)
             total = int(conn.execute("SELECT COUNT(*) FROM rag_chunks").fetchone()[0])
             done = int(conn.execute("SELECT COUNT(*) FROM rag_embeddings e JOIN rag_chunks c ON c.id = e.chunk_id WHERE e.model = ?", (model,)).fetchone()[0])
@@ -149,7 +150,7 @@ def backfill_once(db_path: Any, embed: Optional[Callable[[List[str]], List[List[
     todo = pending_chunks(db_path, limit=batch, model=model)
     if not todo:
         try:
-            with sqlite3.connect(str(db_path)) as conn:
+            with sqlite_conn.connect(str(db_path)) as conn:
                 _ensure(conn)
                 conn.execute("DELETE FROM rag_embeddings WHERE chunk_id NOT IN (SELECT id FROM rag_chunks)")
         except sqlite3.Error:
@@ -163,7 +164,7 @@ def backfill_once(db_path: Any, embed: Optional[Callable[[List[str]], List[List[
     if not isinstance(vectors, list) or len(vectors) != len(todo):
         return {"ok": False, "embedded": 0, "reason": f"embedder returned {len(vectors) if isinstance(vectors, list) else 'no'} vectors for {len(todo)} chunks"}
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    with sqlite3.connect(str(db_path)) as conn:
+    with sqlite_conn.connect(str(db_path)) as conn:
         _ensure(conn)
         for (chunk_id, doc_id, _), vec in zip(todo, vectors):
             if not vec:
@@ -201,7 +202,7 @@ def similar_chunks(db_path: Any, question: str, top_k: int = 12, embed: Optional
         return []
     qv = unpack(pack(q[0]))
     try:
-        with sqlite3.connect(str(db_path)) as conn:
+        with sqlite_conn.connect(str(db_path)) as conn:
             _ensure(conn)
             rows = conn.execute(
                 "SELECT e.chunk_id, e.document_id, e.vector, c.content, c.chunk_index, d.filename, d.metadata_json "

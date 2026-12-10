@@ -10,6 +10,7 @@ import base64
 import json
 import re
 import sqlite3
+import sqlite_conn
 import sys
 import types
 from pathlib import Path
@@ -68,7 +69,7 @@ DONE = {"state": "installed", "folder": ".venv-trainer", "python": "3.12", "cuda
 
 
 def _ledger_rows(db):
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         return [r[0] for r in c.execute("SELECT summary FROM ledger WHERE action='trainer.install' ORDER BY id")]
 
 

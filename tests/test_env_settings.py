@@ -46,7 +46,7 @@ def _files(patterns):
     for pattern in patterns:
         if pattern != "*.py":
             for path in REPO.glob(pattern):
-                if path.is_file():
+                if path.is_file() and not path.name.startswith("_"):   # root `_*` is git-ignored scratch, never shipped
                     yield path
 
 

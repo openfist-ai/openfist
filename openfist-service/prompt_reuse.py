@@ -10,6 +10,7 @@ of the same task, and the row says how many characters were shared and in which 
 """
 import re
 import sqlite3
+import sqlite_conn
 import time
 from typing import Any, Dict, List, Optional
 
@@ -64,7 +65,7 @@ def observe(db_path: Any, key: str, messages: List[Dict[str, Any]], step: int) -
             shared = common_prefix(prev, text)
             row = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), key, int(step), len(text), shared,
                    "unchanged" if shared >= len(text) else section_at(text, shared), diff_at(prev, text, shared))
-            with sqlite3.connect(str(db_path), timeout=5) as conn:
+            with sqlite_conn.connect(str(db_path), timeout=5) as conn:
                 conn.execute(_SCHEMA)
                 if "diff" not in {r[1] for r in conn.execute("PRAGMA table_info(prompt_reuse)")}:
                     conn.execute("ALTER TABLE prompt_reuse ADD COLUMN diff TEXT DEFAULT ''")   # 11fj.2.2: what changed, not only where
@@ -80,7 +81,7 @@ def observe(db_path: Any, key: str, messages: List[Dict[str, Any]], step: int) -
 def summary(db_path: Any, since: str = "") -> Dict[str, Any]:
     """Shared fraction per step (average) and the sections where the prompt most often first changed."""
     try:
-        with sqlite3.connect(str(db_path), timeout=5) as conn:
+        with sqlite_conn.connect(str(db_path), timeout=5) as conn:
             conn.execute(_SCHEMA)
             rows = conn.execute("SELECT chars, shared, section FROM prompt_reuse WHERE at >= ? ORDER BY id", (since or "",)).fetchall()
     except (sqlite3.Error, OSError):

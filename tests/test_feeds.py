@@ -4,6 +4,7 @@ The opt-in is the owner naming the URL; the fetch goes nowhere else; items live 
 them; the scheduler polls on the owner's clock and the new ones are the notification.
 """
 import asyncio
+import sqlite_conn
 import io
 import json
 import sys
@@ -113,7 +114,7 @@ def test_items_land_on_the_campaign_tables_and_taste_ranks_them(tmp_path):
     res = F.ingest(db, src, changed)
     assert (res["new"], res["updated"], res["seen"]) == (0, 1, 2)
     import sqlite3
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM campaign_items WHERE kind='feed'").fetchone()[0] == 3
         assert [r[0] for r in conn.execute("SELECT what FROM campaign_events WHERE kind='feed' ORDER BY id").fetchall()] == ["new", "new", "new", "update"]
     assert F.mark_read(db) == 3 and F.unread(db) == []

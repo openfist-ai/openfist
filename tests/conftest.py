@@ -27,6 +27,50 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "host-control-agent"))
 from quiet_spawn import quiet_run  # noqa: E402
 
+
+def _load_sqlite_conn() -> None:
+    """PLAN 10bc PU1b part 2: the service's one door for a short sqlite connection (`sqlite_conn.connect`), importable
+    from every test by name, whatever the test put on sys.path, so a test's own connections close like the service's."""
+    door = REPO / "openfist-service" / "sqlite_conn.py"
+    if "sqlite_conn" in sys.modules or not door.is_file():      # a copy of this file in a test's scratch repo
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sqlite_conn", str(door))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    sys.modules["sqlite_conn"] = module
+
+
+_load_sqlite_conn()
+
+
+def open_to_the_signed_in_user(folder: Path) -> None:
+    """Python 3.12.4 and later make mkdir(mode=0o700) private on Windows (SYSTEM, Administrators and the owner only),
+    and pytest makes its temp folders that way; a standard-user child (the agent's de-elevated token, a scoped key's
+    job) is none of the three, so it could not enter the folder it was handed. Found 2026-12-10 when the suite moved to
+    OpenFist's own Python 3.13 (PLAN 10bc PU1b); 3.9 ignored the mode. Folders made under this one inherit the grant.
+    Elsewhere a no-op."""
+    if os.name != "nt":
+        return
+    who = (os.environ.get("USERDOMAIN", "") + "\\" + os.environ.get("USERNAME", "")).lstrip("\\")
+    done = quiet_run(["icacls", str(folder), "/grant", who + ":(OI)(CI)F", "/Q"], capture_output=True, text=True,
+                     timeout=60)
+    assert done.returncode == 0, (done.stdout or "") + (done.stderr or "")
+
+
+@pytest.fixture(scope="session")
+def open_folder() -> Any:
+    """`open_to_the_signed_in_user`, for a fixture of a wider scope (the live agent's root)."""
+    return open_to_the_signed_in_user
+
+
+@pytest.fixture
+def open_tmp_path(tmp_path: Path) -> Path:
+    """`tmp_path`, opened to the signed-in user: for a test that hands its folder to a standard-user child.
+    `tests/test_newer_python.py` fails on a test that runs the standard-user runner on `tmp_path` without it."""
+    open_to_the_signed_in_user(tmp_path)
+    return tmp_path
+
 GREEN_FILE = "openfist-green.json"
 KEEP = 20
 MAX_AGE_SECONDS = 24 * 3600

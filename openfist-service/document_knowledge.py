@@ -23,6 +23,7 @@ import io
 import json
 import re
 import sqlite3
+import sqlite_conn
 import base64
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
@@ -234,7 +235,7 @@ def document_is_current(db_path: Any, source_path: str, modified: str, size: int
     if not modified:
         return False
     try:
-        with sqlite3.connect(str(db_path)) as conn:
+        with sqlite_conn.connect(str(db_path)) as conn:
             ensure_document_schema(conn)
             row = conn.execute("SELECT metadata_json FROM rag_documents WHERE id = ?", (_document_id_for(source_path),)).fetchone()
     except sqlite3.Error:
@@ -255,7 +256,7 @@ def index_document(db_path: Any, source_path: str, name: str, text: str, mime_ty
     doc_id = _document_id_for(source_path)
     meta = {"source_path": source_path, "chars": len(text), "modified": modified, "size": int(size), "index_version": INDEX_VERSION}
     header = _path_header(source_path)
-    with sqlite3.connect(str(db_path)) as conn:
+    with sqlite_conn.connect(str(db_path)) as conn:
         ensure_document_schema(conn)
         conn.execute("DELETE FROM rag_fts WHERE document_id = ?", (doc_id,))
         conn.execute("DELETE FROM rag_chunks WHERE document_id = ?", (doc_id,))
@@ -296,7 +297,7 @@ def search_documents(db_path: Any, question: str, top_k: int = 6) -> List[Dict[s
     wanted = {t.lower() for t in tokens[:20]}
     fts_query = " OR ".join('"' + t.replace('"', '') + '"' for t in tokens[:20])
     try:
-        with sqlite3.connect(str(db_path)) as conn:
+        with sqlite_conn.connect(str(db_path)) as conn:
             ensure_document_schema(conn)
             rows = conn.execute(
                 """SELECT rag_fts.content, rag_fts.document_id, rag_fts.chunk_id, rag_documents.filename,
@@ -346,7 +347,7 @@ def distinctive_terms(db_path: Any, question: str) -> List[str]:
         return []
     out: List[str] = []
     try:
-        with sqlite3.connect(str(db_path)) as conn:
+        with sqlite_conn.connect(str(db_path)) as conn:
             ensure_document_schema(conn)
             total = int(conn.execute("SELECT COUNT(*) FROM rag_fts").fetchone()[0] or 0)
             if not total:

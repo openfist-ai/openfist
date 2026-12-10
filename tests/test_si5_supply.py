@@ -9,6 +9,7 @@ marking its held-out bench's passes verified (20 runs): the held-out set is the 
 import json
 import re
 import sqlite3
+import sqlite_conn
 import sys
 import time
 from pathlib import Path
@@ -21,7 +22,7 @@ import distill as D  # noqa: E402
 
 
 def _calls(db, run_id, *answers, profile="verdict", created_at=None):
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("CREATE TABLE IF NOT EXISTS llm_transcripts (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, run_id TEXT, step INTEGER, "
                   "call_profile TEXT, model TEXT, messages TEXT NOT NULL, completion TEXT NOT NULL)")
         for i, a in enumerate(answers):
@@ -44,13 +45,13 @@ def test_a_held_out_report_is_never_supply_and_the_door_refuses_one_flagged_held
 
 def test_the_held_out_runs_the_night_marked_before_the_fix_are_set_aside_once_and_kept(tmp_path):
     db = str(tmp_path / "m.db")
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("CREATE TABLE distill_verified (run_id TEXT PRIMARY KEY, source TEXT, at TEXT, note TEXT)")
         c.executemany("INSERT INTO distill_verified VALUES(?,?,?,?)", [
             ("1", "bench", "t", "night bench: gen.file_create.001"), ("2", "bench", "t", "night bench: files.create_with_content"),
             ("3", "bench", "t", "r.json: gen.file_append.002")])
     assert D.verified_runs(db) == {"2": "bench", "3": "bench"}, "the night's held-out passes are the judge's"
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         assert c.execute("SELECT source FROM distill_verified WHERE run_id='1'").fetchone() == (D.QUARANTINED,), "kept, not deleted"
     D.record_outcomes(db, [{"run_id": "9", "task": "gen.train.004", "passed": True}], "bench", note="night bench")
     assert "9" in D.verified_runs(db), "the set-aside runs once: a later generated task that is not held out still counts"
@@ -114,7 +115,7 @@ def test_old_transcripts_of_a_failed_run_with_a_code_outcome_are_kept(tmp_path, 
     for rid in ("f", "p", "x"):
         _calls(db, rid, "PASS", created_at=old)
     assert D.prune_transcripts(db) == 1
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         assert sorted(r[0] for r in c.execute("SELECT run_id FROM llm_transcripts")) == ["f", "p"]
 
 

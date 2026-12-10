@@ -24,6 +24,7 @@ not signed in, the 11v owner door asks HIM to sign in there. The same two reader
 import html as _html
 import re
 import sqlite3
+import sqlite_conn
 import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, urlparse, urlunparse
@@ -311,7 +312,7 @@ def _now() -> str:
 
 
 def _conn(db_path: Any) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=10)
+    conn = sqlite_conn.connect(str(db_path), timeout=10)
     for stmt in _SCHEMA:
         conn.execute(stmt)
     conn.commit()

@@ -9,6 +9,7 @@ G  training capture is on, so transcripts have a size limit: unverified ones go 
 from __future__ import annotations
 
 import sqlite3
+import sqlite_conn
 import sys
 import time
 from pathlib import Path
@@ -152,7 +153,7 @@ def test_the_loop_runs_the_web_lane_for_an_invented_search():
 # ------------------------------------------------------------------------------------------------ G
 def _db(tmp_path):
     db = tmp_path / "t.db"
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         mod.ensure_llm_transcripts_table(c)
         c.execute("CREATE TABLE IF NOT EXISTS distill_verified(run_id TEXT PRIMARY KEY, source TEXT, at TEXT, note TEXT)")
         old = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 40 * 86400))
@@ -172,6 +173,6 @@ def test_old_unverified_transcripts_are_dropped_and_verified_ones_kept(tmp_path,
     db = _db(tmp_path)
     assert distill.keep_days() == 30
     assert distill.prune_transcripts(db) == 1
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         assert sorted(r[0] for r in c.execute("SELECT run_id FROM llm_transcripts")) == ["2", "3"]
     assert distill.prune_transcripts(db) == 0

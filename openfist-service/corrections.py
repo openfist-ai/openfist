@@ -8,6 +8,7 @@ compile step -- no tool runs, nothing on the PC is touched -- and says which are
 """
 import re
 import sqlite3
+import sqlite_conn
 import time
 from typing import Any, Callable, Dict, List, Optional
 
@@ -39,7 +40,7 @@ def configure(compile_route: Callable[[str], str]) -> None:
 
 
 def _conn(db_path: Any) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=10)
+    conn = sqlite_conn.connect(str(db_path), timeout=10)
     conn.execute(_SCHEMA)
     return conn
 

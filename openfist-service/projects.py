@@ -20,6 +20,7 @@ import datetime as _dt
 import json
 import re
 import sqlite3
+import sqlite_conn
 from pathlib import PureWindowsPath, PurePosixPath
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
@@ -173,7 +174,7 @@ def decisions(topic: str, req: str, status: str, limit: int = 12) -> List[str]:
 
 # --------------------------------------------------------------------------- the registry
 def ensure_tables(db_path: Any) -> None:
-    con = sqlite3.connect(str(db_path))
+    con = sqlite_conn.connect(str(db_path))
     try:
         con.execute("CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, folder TEXT NOT NULL, "
                     "created TEXT NOT NULL, updated TEXT NOT NULL)")
@@ -192,7 +193,7 @@ def ensure_tables(db_path: Any) -> None:
 def register(db_path: Any, name: str, folder: str) -> Dict[str, Any]:
     ensure_tables(db_path)
     now = stamp()
-    con = sqlite3.connect(str(db_path))
+    con = sqlite_conn.connect(str(db_path))
     con.row_factory = sqlite3.Row
     try:
         row = con.execute("SELECT * FROM projects WHERE lower(name)=lower(?)", (name,)).fetchone()
@@ -216,7 +217,7 @@ def norm(folder: str) -> str:
 def find(db_path: Any, name: str) -> Optional[Dict[str, Any]]:
     """By name (any case), else by the folder's own name, else a unique prefix."""
     ensure_tables(db_path)
-    con = sqlite3.connect(str(db_path))
+    con = sqlite_conn.connect(str(db_path))
     con.row_factory = sqlite3.Row
     try:
         rows = [dict(r) for r in con.execute("SELECT * FROM projects ORDER BY updated DESC")]
@@ -233,7 +234,7 @@ def find(db_path: Any, name: str) -> Optional[Dict[str, Any]]:
 
 def get_by_id(db_path: Any, pid: int) -> Optional[Dict[str, Any]]:
     ensure_tables(db_path)
-    con = sqlite3.connect(str(db_path))
+    con = sqlite_conn.connect(str(db_path))
     con.row_factory = sqlite3.Row
     try:
         r = con.execute("SELECT * FROM projects WHERE id=?", (int(pid),)).fetchone()
@@ -256,7 +257,7 @@ def set_command(db_path: Any, pid: int, kind: str, command: str) -> Dict[str, st
     if kind not in COMMAND_KINDS:
         raise ValueError(f"a project command is one of {', '.join(COMMAND_KINDS)}")
     ensure_tables(db_path)
-    con = sqlite3.connect(str(db_path))
+    con = sqlite_conn.connect(str(db_path))
     con.row_factory = sqlite3.Row
     try:
         row = con.execute("SELECT * FROM projects WHERE id=?", (int(pid),)).fetchone()
@@ -300,7 +301,7 @@ def mirror_config(old: Optional[str], name: str, cmds: Dict[str, str]) -> str:
 
 def all_projects(db_path: Any) -> List[Dict[str, Any]]:
     ensure_tables(db_path)
-    con = sqlite3.connect(str(db_path))
+    con = sqlite_conn.connect(str(db_path))
     con.row_factory = sqlite3.Row
     try:
         return [dict(r) for r in con.execute("SELECT * FROM projects ORDER BY updated DESC")]
@@ -310,7 +311,7 @@ def all_projects(db_path: Any) -> List[Dict[str, Any]]:
 
 def set_task_project(db_path: Any, task_id: int, project_id: int) -> None:
     ensure_tables(db_path)
-    con = sqlite3.connect(str(db_path))
+    con = sqlite_conn.connect(str(db_path))
     try:
         con.execute("UPDATE tasks SET project_id=? WHERE id=?", (int(project_id), int(task_id)))
         con.commit()
@@ -320,7 +321,7 @@ def set_task_project(db_path: Any, task_id: int, project_id: int) -> None:
 
 def task_project(db_path: Any, task_id: int) -> Optional[Dict[str, Any]]:
     ensure_tables(db_path)
-    con = sqlite3.connect(str(db_path))
+    con = sqlite_conn.connect(str(db_path))
     try:
         row = con.execute("SELECT project_id FROM tasks WHERE id=?", (int(task_id),)).fetchone()
     finally:

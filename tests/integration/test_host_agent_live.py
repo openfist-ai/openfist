@@ -42,19 +42,6 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _open_to_the_signed_in_user(folder: Path) -> None:
-    """Python 3.12.4 and later make mkdir(mode=0o700) private on Windows (SYSTEM, Administrators and the owner only), and
-    pytest makes its temp folders that way; a scoped key's job runs as the standard user, none of the three, so it could
-    not enter its own root or read its own script. Found 2026-12-10 when the suite moved to OpenFist's own Python 3.13
-    (PLAN 10bc PU1b); 3.9 ignored the mode. Folders made under this one inherit the grant."""
-    if not IS_WINDOWS:
-        return
-    who = (os.environ.get("USERDOMAIN", "") + "\\" + os.environ.get("USERNAME", "")).lstrip("\\")
-    done = subprocess.run(["icacls", str(folder), "/grant", who + ":(OI)(CI)F", "/Q"], stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, creationflags=0x08000000)
-    assert done.returncode == 0, done.stdout.decode("utf-8", "replace")
-
-
 class Agent:
     def __init__(self, url: str, root: Path, log: Path, proc: subprocess.Popen) -> None:
         self.url, self.root, self.log, self.proc = url, root, log, proc
@@ -82,9 +69,9 @@ class Agent:
 
 
 @pytest.fixture(scope="module")
-def agent(tmp_path_factory):
+def agent(tmp_path_factory, open_folder):
     root = tmp_path_factory.mktemp("agent-root")
-    _open_to_the_signed_in_user(root)
+    open_folder(root)                      # pytest's folders are private on 3.12.4+; the scoped key's job is a standard user
     (root / "host-files").mkdir()
     bin_dir = root / "bin"
     bin_dir.mkdir()
@@ -849,7 +836,8 @@ def test_a_probe_that_prints_its_marker_and_exits_at_once_still_counts(agent):
         d = agent.call("look_wait", {"id": lid, "timeout": 20})[1]["result"]
         if d.get("done"):
             break
-    assert d.get("ok") is True and d["run"]["marker_seen"] is True and d["run"]["ended_by"] == "exit", d
+    # which comes first, the marker or the exit, is a race the probe's speed decides (3.13 saw "match"): both count it
+    assert d.get("ok") is True and d["run"]["marker_seen"] is True and d["run"]["ended_by"] in ("exit", "match"), d
 
 
 

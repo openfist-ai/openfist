@@ -7,6 +7,7 @@ at a time (a thought the owner sees, a checklist, a note, one action), keeps not
 words as the access level into every call and sub-run, and ends with a report on the panel, the PC and the phone.
 """
 import asyncio
+import sqlite_conn
 import io
 import json
 import sys
@@ -757,7 +758,7 @@ def test_the_decision_reader_forgives_fences_and_rejects_unknown_tools():
 
 def test_start_last_picks_the_last_request_that_was_not_about_tasks(db):
     import sqlite3
-    with sqlite3.connect(str(db)) as conn:
+    with sqlite_conn.connect(str(db)) as conn:
         conn.execute("CREATE TABLE agent_run_history (run_id INTEGER PRIMARY KEY, finished_at TEXT, goal TEXT, status TEXT, entry TEXT)")
         conn.execute("INSERT INTO agent_run_history VALUES (1, 'x', 'find good engineering manager job matches for me', 'completed', '{}')")
         conn.execute("INSERT INTO agent_run_history VALUES (2, 'x', 'what are you working on', 'completed', '{}')")

@@ -32,6 +32,7 @@ import json
 import os
 import re
 import sqlite3
+import sqlite_conn
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -93,7 +94,7 @@ def _parse(iso: Any) -> Optional[datetime]:
 
 
 def _conn(db: Any) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db), timeout=10)
+    conn = sqlite_conn.connect(str(db), timeout=10)
     for stmt in _SCHEMA:
         conn.execute(stmt)
     return conn
@@ -318,7 +319,7 @@ def ensure_schedule(db: Any) -> bool:
     _STATE["seeded"] = True
     import scheduler   # lazy: scheduler imports this module
     try:
-        with sqlite3.connect(str(db), timeout=10) as conn:
+        with sqlite_conn.connect(str(db), timeout=10) as conn:
             if _table(conn, "schedules") and conn.execute("SELECT 1 FROM schedules WHERE action=?", (ACTION,)).fetchone():
                 return False
         scheduler.add_schedule(db, ACTION, "daily", DEFAULT_AT[0], DEFAULT_AT[1], scheduler.configured_timezone()[1])
@@ -342,7 +343,7 @@ def probation(db: Any, now: Optional[datetime] = None) -> Optional[Dict[str, Any
         return None
     now = now or _now()
     try:
-        with sqlite3.connect(str(db), timeout=10) as conn:
+        with sqlite_conn.connect(str(db), timeout=10) as conn:
             if not _table(conn, "perf_runs"):
                 return None
             before = [{"ok": r[0]} for r in conn.execute("SELECT ok FROM perf_runs WHERE at >= ? AND at < ?",

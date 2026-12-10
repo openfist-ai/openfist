@@ -8,6 +8,7 @@ removed or re-pulled by this module -- it reports; the owner decides.
 """
 import re
 import sqlite3
+import sqlite_conn
 import time
 from typing import Any, Dict, List, Optional
 
@@ -15,7 +16,7 @@ _SCHEMA = "CREATE TABLE IF NOT EXISTS model_pins (name TEXT PRIMARY KEY, digest 
 
 
 def _conn(db: Any) -> sqlite3.Connection:
-    c = sqlite3.connect(str(db), timeout=10)
+    c = sqlite_conn.connect(str(db), timeout=10)
     c.execute(_SCHEMA)
     return c
 

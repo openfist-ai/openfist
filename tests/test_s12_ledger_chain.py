@@ -7,6 +7,7 @@ Rows written before the chain existed are chained once, in order, when a new bui
 """
 import asyncio
 import sqlite3
+import sqlite_conn
 import sys
 from pathlib import Path
 
@@ -26,14 +27,14 @@ def test_every_row_chains_to_the_one_before(tmp_path):
     db = _db(tmp_path)
     v = L.verify_chain(db)
     assert v["ok"] and v["rows"] == 5 and v["broken_at"] is None
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         rows = c.execute("SELECT prev_hash, row_hash FROM ledger ORDER BY id").fetchall()
     assert rows[0][0] == L.GENESIS and all(rows[i][0] == rows[i - 1][1] for i in range(1, 5))
 
 
 def test_a_changed_row_is_found(tmp_path):
     db = _db(tmp_path)
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("UPDATE ledger SET summary='nothing happened' WHERE id=3")
     v = L.verify_chain(db)
     assert not v["ok"] and v["broken_at"] == 3 and "changed after it was written" in v["reason"]
@@ -41,7 +42,7 @@ def test_a_changed_row_is_found(tmp_path):
 
 def test_a_deleted_row_is_found(tmp_path):
     db = _db(tmp_path)
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("DELETE FROM ledger WHERE id=2")
     v = L.verify_chain(db)
     assert not v["ok"] and v["broken_at"] == 3 and "changed, removed or moved" in v["reason"]
@@ -50,7 +51,7 @@ def test_a_deleted_row_is_found(tmp_path):
 def test_a_rewritten_hash_does_not_hide_an_edit(tmp_path):
     """Editing a row AND recomputing its own hash still breaks the next row's link."""
     db = _db(tmp_path)
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         prev = c.execute("SELECT row_hash FROM ledger WHERE id=1").fetchone()[0]
         row = c.execute("SELECT at, run_id, source, action, target, ok, summary, detail_json FROM ledger WHERE id=2").fetchone()
         forged = (row[0], row[1], row[2], row[3], row[4], row[5], "forged", row[7])
@@ -61,7 +62,7 @@ def test_a_rewritten_hash_does_not_hide_an_edit(tmp_path):
 
 def test_rows_from_before_the_chain_are_chained_once(tmp_path):
     db = str(tmp_path / "old.db")
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("""CREATE TABLE ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, run_id TEXT, source TEXT,
                      action TEXT, target TEXT, ok INTEGER, summary TEXT, detail_json TEXT)""")
         for i in range(3):
@@ -87,7 +88,7 @@ def test_the_answer(tmp_path):
         db_path = db
     ok = asyncio.run(L.run_step({"args": {"action": "verify"}}, {}, run_id="1", ports=Ports()))
     assert ok["summary"].startswith("The ledger is intact: all 3 rows")
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("UPDATE ledger SET ok=0 WHERE id=2")
     bad = asyncio.run(L.run_step({"args": {"action": "verify"}}, {}, run_id="1", ports=Ports()))
     assert bad["summary"].startswith("The ledger has been changed: row 2 does not match")

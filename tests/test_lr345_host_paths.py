@@ -365,6 +365,7 @@ def test_a_missing_program_is_not_found_not_a_server_error():
 
 
 def test_a_json_parse_failure_says_where_it_broke():
+    import json
     import host_control_main as H
     from fastapi import HTTPException
     text = "[\n" + ",\n".join('{"Id": %d, "ProcessName": "p%d"}' % (i, i) for i in range(40)) + ",\n]"
@@ -372,4 +373,8 @@ def test_a_json_parse_failure_says_where_it_broke():
         H.parse_json_output(text)
     assert info.value.status_code == 502
     detail = str(info.value.detail)
-    assert "line 42" in detail and "p39" in detail                       # where it broke, and what was there
+    try:                                   # the line this Python's json names: 3.9 says 42 (the "]"), 3.13 says 41 (the comma)
+        json.loads(text)
+    except ValueError as exc:
+        where = "line %d" % exc.lineno
+    assert where in detail and "p39" in detail                           # where it broke, and what was there

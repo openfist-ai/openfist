@@ -492,7 +492,8 @@ def test_the_new_modules_import_nothing_heavy():
 
 
 @pytest.mark.skipif(not IS_WINDOWS, reason="the standard-user token exists only on an elevated Windows agent")
-def test_f8_the_standard_user_path_ends_its_tree_on_timeout_too(tmp_path):
+def test_f8_the_standard_user_path_ends_its_tree_on_timeout_too(open_tmp_path):
+    tmp_path = open_tmp_path          # the standard-user child must enter it (private on 3.12.4+)
     import restricted_runner as RR
     if not RR.available():
         pytest.skip("not elevated: there is no lower token to run at")

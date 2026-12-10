@@ -25,6 +25,7 @@ import logging
 import os
 import re
 import sqlite3
+import sqlite_conn
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
@@ -91,7 +92,7 @@ def configure(get_client: Callable[[], Awaitable[Any]], api: Callable[[], str], 
 
 # ============================================================================================ settings
 def _conn(db: Any) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db), timeout=10)
+    conn = sqlite_conn.connect(str(db), timeout=10)
     conn.execute(_SCHEMA)
     return conn
 

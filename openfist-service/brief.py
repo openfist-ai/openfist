@@ -12,6 +12,7 @@ scheduled brief notifies with the headline; the full text is a chat away ("brief
 """
 import re
 import sqlite3
+import sqlite_conn
 import time
 from typing import Any, Dict, List, Optional
 
@@ -38,7 +39,7 @@ def _cutoff(hours: float) -> str:
 
 def _count(db_path: Any, sql: str, params: tuple) -> int:
     try:
-        with sqlite3.connect(str(db_path), timeout=10) as conn:
+        with sqlite_conn.connect(str(db_path), timeout=10) as conn:
             row = conn.execute(sql, params).fetchone()
         return int(row[0] or 0) if row else 0
     except sqlite3.Error:
@@ -47,7 +48,7 @@ def _count(db_path: Any, sql: str, params: tuple) -> int:
 
 def _rows(db_path: Any, sql: str, params: tuple) -> List[tuple]:
     try:
-        with sqlite3.connect(str(db_path), timeout=10) as conn:
+        with sqlite_conn.connect(str(db_path), timeout=10) as conn:
             return conn.execute(sql, params).fetchall()
     except sqlite3.Error:
         return []

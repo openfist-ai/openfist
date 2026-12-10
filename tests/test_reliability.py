@@ -8,6 +8,7 @@ its log, with the pass rate and its trend on the brief. REQUIREMENTS §8: this m
 judges it -- pinned structurally below.
 """
 import ast
+import sqlite_conn
 import asyncio
 import base64
 import io
@@ -283,7 +284,7 @@ def test_a_bench_that_never_ran_or_never_reported_is_said_so(tmp_path):
     host2 = _Host(db, log_text="")
     _run(R.start(db, host2))
     import sqlite3
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         conn.execute("UPDATE bench_runs SET started_at='2020-01-01T00:00:00Z' WHERE status='running'")
     out = _run(R.collect(db, host2))
     assert out["state"] == "lost" and "no verdict after" in out["note"]

@@ -7,6 +7,7 @@ only when it picks the verified answer's action often enough on the held-out pai
 import json
 import re
 import sqlite3
+import sqlite_conn
 import sys
 from pathlib import Path
 
@@ -19,7 +20,7 @@ import task_engine  # noqa: E402
 
 
 def _transcripts(db, run_id, n, profile="task_step", action="web_search"):
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("CREATE TABLE IF NOT EXISTS llm_transcripts (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, run_id TEXT, step INTEGER, "
                   "call_profile TEXT, model TEXT, messages TEXT NOT NULL, completion TEXT NOT NULL)")
         for i in range(n):
@@ -30,7 +31,7 @@ def _transcripts(db, run_id, n, profile="task_step", action="web_search"):
 
 def _committed_task(db, goal="work on the lamp"):
     t = task_engine.create(db, goal)
-    with sqlite3.connect(db) as c:
+    with sqlite_conn.connect(db) as c:
         c.execute("INSERT INTO task_events(task_id, at, kind, text, data_json) VALUES(?,?,?,?,?)",
                   (t["id"], "2026-11-30T01:00:00Z", "result", "Committed abc123def456 on openfist/task-1 (not pushed: the owner decides that).", "{}"))
     return t

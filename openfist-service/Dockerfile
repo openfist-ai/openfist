@@ -112,6 +112,7 @@ COPY model_management.py /app/model_management.py
 COPY mcp_server.py /app/mcp_server.py
 COPY mcp_client.py /app/mcp_client.py
 COPY mcp_trust.py /app/mcp_trust.py
+COPY sqlite_conn.py /app/sqlite_conn.py
 COPY evaluation /app/evaluation
 COPY static /app/static
 COPY logo.jpg /app/logo.jpg

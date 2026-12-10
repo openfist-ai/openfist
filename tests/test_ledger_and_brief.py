@@ -8,6 +8,7 @@ answered; the brief is composed from OpenFist's own records with no model and no
 "nothing left this machine" as a fact.
 """
 import ast
+import sqlite_conn
 import asyncio
 import io
 import sys
@@ -94,7 +95,7 @@ def test_dismiss_expire_and_rendering(tmp_path):
     assert L.tray_dismiss(db) == 1 and L.tray_items(db) == []
     L.tray_open(db, "confirm", "old")
     import sqlite3
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         conn.execute("UPDATE tray SET at='2026-01-01T00:00:00Z'")
     assert L.tray_expire(db) == 1 and L.tray_items(db) == [] and L.tray_items(db, "expired")
     assert L.render_tray([], set()) == "Nothing needs you right now."
@@ -304,7 +305,7 @@ def test_the_brief_needs_no_model_and_no_network():
             elif isinstance(node, ast.ImportFrom):
                 imported.add((node.module or "").split(".")[0])
         # 11ce: reliability supplies the bench history/trend (reads of the memory DB); the brief still calls no host tool. 11fd: hashlib chains the ledger (S12)
-        assert imported <= {"json", "re", "sqlite3", "time", "typing", "hashlib", "task_engine", "credential_gate", "job_outcomes", "ledger", "scheduler", "reliability", "campaigns", "learned_skills", "semantic_index", "activity", "cloud_lane", "fleet", "corrections", "self_loop"}, name   # 11fj.16: the compile step only (no tool, no model); 11fr: self_loop.brief_line reads the DB only
+        assert imported <= {"json", "re", "sqlite3", "time", "typing", "hashlib", "task_engine", "credential_gate", "job_outcomes", "ledger", "scheduler", "reliability", "campaigns", "learned_skills", "semantic_index", "activity", "cloud_lane", "fleet", "corrections", "self_loop", "sqlite_conn"}, name   # 11fj.16: the compile step only (no tool, no model); 11fr: self_loop.brief_line reads the DB only
         attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
         assert not attrs & {"execute_tool", "chat", "urlopen", "IMAP4_SSL", "search_docs"}, name
 
@@ -327,7 +328,7 @@ def test_the_brief_says_what_is_watched_and_what_was_taught(tmp_path, monkeypatc
     import sqlite3
     db = tmp_path / "m.db"
     monkeypatch.setenv("OPENFIST_MEMORY_DB", str(db))
-    with sqlite3.connect(db) as conn:
+    with sqlite_conn.connect(db) as conn:
         C.ensure(conn)
         conn.execute("INSERT INTO campaign_items(kind, key, source, title, status) VALUES('mod','M:/srv|1','M:/srv','Mod One','active')")
         conn.execute("INSERT INTO campaign_outcomes(kind, source, ref, at, outcome) VALUES('mod','M:/srv','logs_a','2026-09-28T00:00:00Z','clean')")

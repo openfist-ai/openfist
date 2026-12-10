@@ -29,6 +29,7 @@ import asyncio
 import os
 import re
 import sqlite3
+import sqlite_conn
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -59,7 +60,7 @@ def max_minutes() -> float:
 
 
 def _conn(db_path: Any) -> sqlite3.Connection:
-    con = sqlite3.connect(str(db_path), timeout=10)
+    con = sqlite_conn.connect(str(db_path), timeout=10)
     con.execute("CREATE TABLE IF NOT EXISTS claude_code_runs(id TEXT PRIMARY KEY, job TEXT, run_id TEXT, project TEXT, repo TEXT, "
                 "branch TEXT, worktree TEXT, request TEXT, budget_usd REAL, started REAL, ended REAL, status TEXT, green INTEGER, "
                 "cost_usd REAL, tests_exit INTEGER, summary TEXT)")

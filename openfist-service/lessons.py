@@ -10,6 +10,7 @@ history, quoted).
 """
 import re
 import sqlite3
+import sqlite_conn
 import time
 from pathlib import PurePath
 from typing import Any, Dict, List, Optional
@@ -32,7 +33,7 @@ def _conn(p: Optional[Dict[str, Any]] = None) -> Optional[sqlite3.Connection]:
     if not db:
         return None
     try:
-        c = sqlite3.connect(str(db), timeout=10)
+        c = sqlite_conn.connect(str(db), timeout=10)
         c.execute(_SCHEMA)
         return c
     except (sqlite3.Error, OSError):
