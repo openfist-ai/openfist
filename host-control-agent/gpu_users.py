@@ -105,10 +105,27 @@ def parse_running(text: str, names: List[str]) -> List[str]:
     return [n for n in dict.fromkeys(want) if any(p == n or p.startswith(n) for p in seen)]
 
 
-def users(args: Optional[Dict[str, Any]] = None, run: Optional[Callable[..., str]] = None) -> Dict[str, Any]:
+def users(args: Optional[Dict[str, Any]] = None, run: Optional[Callable[..., str]] = None, backstop: Any = None) -> Dict[str, Any]:
     """Full: every program using the card (Windows counters, ~5-7 s). quick=true: the card's totals and which of
-    `names` are running (well under a second) -- what a watcher polls between full looks."""
+    `names` are running (well under a second) -- what a watcher polls between full looks. A `beat` (PLAN 10bd GW1: the
+    service's courtesy loop saying it is alive) goes to the backstop (gpu_backstop.py), whose undelivered notes come
+    back as `backstop`."""
     args = dict(args or {})
+    notes = backstop.beat(args.pop("beat", None)) if backstop is not None else None
+    try:
+        out = _look(args, run)
+    except BaseException:
+        if notes:
+            backstop.give_back(notes)
+        raise
+    if notes is not None and isinstance(out, dict):
+        out = {**out, "beat": True}
+        if notes:
+            out["backstop"] = notes
+    return out
+
+
+def _look(args: Dict[str, Any], run: Optional[Callable[..., str]]) -> Dict[str, Any]:
     runner = run or (lambda argv, timeout: quiet_run(argv, capture_output=True, text=True, timeout=timeout, errors="replace").stdout)
     if args.get("quick"):
         names = [str(n) for n in (args.get("names") or [])][:20]

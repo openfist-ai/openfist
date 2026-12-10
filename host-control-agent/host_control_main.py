@@ -50,6 +50,7 @@ import net_probe         # 11ds: the measurements behind "is my internet working
 import log_reads         # 11dt: logs as they grow, the event log for a window (read-only)
 import host_jobs         # 11du: what this PC is doing right now (detached job records)
 import gpu_users         # 11dv: which programs are using the graphics card (so OpenFist can give it back)
+import gpu_backstop      # 10bd GW1: the game check's backstop -- no courtesy beat for 2 min during a game = unload here
 import proc_tree         # W1 (F8): a script and everything it starts, killed as one
 import script_exec       # W1 (F6/F7/F8): one way to run a script -- a file, a tree, output to files, head + tail
 import warm_ps           # A9: a warm PowerShell for small sync scripts (run_script warm: true)
@@ -5915,8 +5916,8 @@ def _dispatch_tool_unlocked(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if tool == "event_log_read":
         return log_reads.event_log(str(args.get("log") or "System"), str(args.get("since") or ""), str(args.get("until") or ""),
                                    int(args.get("max") or 200))
-    if tool == "gpu_users":
-        return gpu_users.users(args)
+    if tool == "gpu_users":                                          # 10bd GW1: only the master key's beat counts
+        return gpu_users.users(args, backstop=gpu_backstop.BACKSTOP if CURRENT_KEY.get().master else None)
     if tool_specs.has(tool):                                          # W2.1: typed tools are validated first
         return call_typed_tool(tool, args)
     if tool == "jobs_list":
@@ -6025,9 +6026,13 @@ def on_startup() -> None:
     threading.Thread(target=_job_upkeep_loop, name="openfist-job-upkeep", daemon=True).start()
     # W2.3: start queued jobs as their holds free up (and the owner allows), about once a second
     threading.Thread(target=_job_pump_loop, name="openfist-job-pump", daemon=True).start()
+    # 10bd GW1: the game check's backstop; its state beside this agent's jobs (a staging agent's is its own, and gets no beats)
+    gpu_backstop.BACKSTOP.bind(JOBS_DIR.parent / "gpu-backstop.json", env=digest_tools.env_value, users=gpu_users.users)
+    gpu_backstop.BACKSTOP.start_in_background(_GPU_BACKSTOP_STOP)
 
 
 _UPKEEP_STOP = threading.Event()
+_GPU_BACKSTOP_STOP = threading.Event()
 
 
 def _job_upkeep_once() -> Dict[str, Any]:
@@ -6055,6 +6060,7 @@ def _job_upkeep_loop() -> None:
 
 def on_shutdown() -> None:
     _UPKEEP_STOP.set()
+    _GPU_BACKSTOP_STOP.set()
     _PUMP_STOP.set()
     WARM_POOL.close()
     shells.close_all()

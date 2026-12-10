@@ -16,10 +16,17 @@ So, every OPENFIST_GPU_COURTESY_POLL_SECONDS (20) while a model is on the card:
   * once that program has closed for three looks, the card is taken back and the main model warmed again.
 The owner can also say "free the GPU" (until he says "take the GPU back"), "what's using my GPU", and "keep your model
 loaded" (courtesy off). Every lend and take-back is in the ledger; there is no pop-up over a game.
+
+PLAN 10bd GW1 (REQUIREMENTS 11gb): on 2026-12-10 this loop stopped calling the host for three hours during his games and
+nobody knew. Every round now carries a beat to the host agent (on the round's look, else on a quick look of its own); the
+host agent unloads the models itself when the beats stop while one of his programs is using the card
+(host-control-agent/gpu_backstop.py), and its note comes back on the next beat: a `gpu.backstop` ledger line, and the
+card is lent so the model waits until the program closes.
 """
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -56,6 +63,9 @@ _SCHEMA = "CREATE TABLE IF NOT EXISTS gpu_courtesy (key TEXT PRIMARY KEY, value 
 STATE: Dict[str, Any] = {"busy": 0, "clear": 0, "last_full": 0.0, "apps": [], "manual": False, "last": "", "lent_at": 0.0, "first": True,
                          "rewarm_at": 0.0}
 _CFG: Dict[str, Any] = {"get_client": None, "api": None, "rewarm": None}
+# 10bd GW1: the beat this round of the loop sends (a context variable, so a look the owner asked for never carries it)
+_BEAT: "contextvars.ContextVar[Optional[Dict[str, Any]]]" = contextvars.ContextVar("gpu_courtesy_beat", default=None)
+_NOTES: List[Dict[str, Any]] = []     # the host agent's backstop notes, written to the ledger after the round
 
 
 def _num(name: str, default: float, low: float) -> float:
@@ -158,8 +168,23 @@ def _label(apps: List[Dict[str, Any]]) -> str:
     return ", ".join(names[:3]) or "your program"
 
 
+def _notes_in(obj: Any, depth: int = 0) -> List[Dict[str, Any]]:
+    """The backstop's notes wherever the answer's wrapping put them (`backstop` beside `gpu`, under one or two `result`s)."""
+    if not isinstance(obj, dict) or depth > 3:
+        return []
+    found = obj.get("backstop")
+    if isinstance(found, list):
+        return [n for n in found if isinstance(n, dict)]
+    return _notes_in(obj.get("result"), depth + 1)
+
+
 async def _tool(ports: Any, args: Dict[str, Any], timeout: int) -> Dict[str, Any]:
+    holder = _BEAT.get()
+    if holder is not None:              # 10bd GW1: the round's beat rides its look
+        args = {**args, "beat": holder["beat"]}
+        holder["sent"] = True
     raw = await ports.execute_tool(tool="gpu_users", args=args, timeout_seconds=timeout)
+    _NOTES.extend(_notes_in(raw))
     inner = ports.unwrap(raw) if getattr(ports, "unwrap", None) else raw
     inner = inner if isinstance(inner, dict) else {}
     if isinstance(inner.get("result"), dict) and ("gpu" in inner["result"] or "processes" in inner["result"]):
@@ -337,11 +362,56 @@ async def _first_look(db: Any, ports: Any, named: List[str], now: float) -> str:
         model_residency.COURTESY["looking"] = False
 
 
+# ============================================================================================ 10bd GW1: the beat
+def beat_args(db: Any) -> Dict[str, Any]:
+    """What the host agent's backstop needs to act as this loop would: on or off, lent and how, how often, his rule."""
+    lent = model_residency.lent_to()
+    on = enabled(db)
+    return {"courtesy": "on" if on else "off", "lent": ("manual" if STATE.get("manual") else "auto") if lent else "",
+            "every": poll_seconds(), "names": named_apps(db) if on else [], "pct": app_3d_percent()}
+
+
+async def one_round(db: Any, ports: Any) -> str:
+    """One look, carrying the round's beat; a round whose look did not call the host sends the beat on a quick look of
+    its own (a quick look is under a tenth of a second, and an agent that predates the beat just answers it). A round
+    that fails sends no beat: a check that keeps failing cannot protect his game, so the backstop should."""
+    holder: Dict[str, Any] = {"beat": beat_args(db), "sent": False}
+    token = _BEAT.set(holder)
+    try:
+        word = await check(db, ports)
+        if not holder["sent"]:
+            try:
+                await _tool(ports, {"quick": True, "names": []}, 10)
+            except Exception as exc:  # noqa: BLE001 -- a host that cannot be reached gets no beat; its backstop decides
+                LOGGER.debug("gpu courtesy: the beat did not reach the host: %s", exc)
+    finally:
+        _BEAT.reset(token)
+    await absorb_backstop(db)
+    return word
+
+
+async def absorb_backstop(db: Any) -> int:
+    """The host agent unloaded the models while this loop was silent: a ledger line per note, and the card lent to the
+    program it saw (unless it is lent already or the courtesy is off), so the model waits until that program closes."""
+    notes = list(_NOTES)
+    del _NOTES[:]
+    for n in notes:
+        apps = [str(a) for a in (n.get("apps") or []) if str(a).strip()]
+        if db:
+            ledger.record(str(db), source="gpu_courtesy", action="gpu.backstop", target=", ".join(apps)[:200], ok=True,
+                          summary=("While my game checks were stalled, the host agent stepped in: " + str(n.get("summary") or ""))[:300])
+        LOGGER.warning("gpu courtesy: the host agent's backstop acted: %s", n.get("summary"))
+    apps = [str(a) for a in ((notes[-1].get("apps") if notes else None) or []) if str(a).strip()]
+    if apps and enabled(db) and not model_residency.lent_to():
+        await lend(db, [{"name": a} for a in apps], why="the host agent had unloaded my model while my checks were stalled")
+    return len(notes)
+
+
 async def run_forever(db_path: Any, ports_factory: Callable[[], Any], stop: asyncio.Event) -> None:
     """The courtesy loop, started once at service start-up."""
     while not stop.is_set():
         try:
-            STATE["last"] = await check(db_path, ports_factory())
+            STATE["last"] = await one_round(db_path, ports_factory())
         except Exception:  # noqa: BLE001
             LOGGER.exception("gpu courtesy check failed")
         try:
