@@ -109,11 +109,38 @@ def lock_file(minor: str = MINOR) -> Path:
     """The host environment's lock for `minor` (it may not exist: a new minor's lock is compiled before it is used)."""
     return LOCKS_DIR / f"host-py{minor}.txt"
 
+
+def _shown(path: Path) -> str:
+    """A lock as the record names it: from the repo when it is in the repo (the committed one), else from this folder's
+    parent (a candidate in .openfist-python)."""
+    for top in (REPO, ROOT.parent):
+        try:
+            return Path(path).resolve().relative_to(top.resolve()).as_posix()
+        except (ValueError, OSError):
+            continue
+    return Path(path).as_posix()
+
 Run = Callable[..., Any]
 
 
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def writable(root: Path) -> None:
+    """Tests are non-destructive: while pytest runs a test, nothing writes OpenFist's own folder (a test gives its own,
+    tmp_path). Found 2026-12-11: a test that drove the night's step with a fake interpreter step reached the real
+    package step, which asked the package index, built an environment in the real .openfist-python and started the whole
+    suite on it. Every writer here asks first: save, egress (written before anything is downloaded), the pointers, a
+    kept proof, discard and prune; scripts/pylocks.py's candidate too."""
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    try:
+        same = Path(root).resolve() == Path(ROOT).resolve()
+    except OSError:
+        same = False
+    if same:
+        raise RuntimeError("a test reached OpenFist's own .openfist-python; give it a folder of its own (tmp_path)")
 
 
 def _say(text: str) -> None:
@@ -202,6 +229,7 @@ def load(root: Path = ROOT) -> Dict[str, Any]:
 
 
 def save(root: Path, rec: Dict[str, Any]) -> None:
+    writable(root)
     root.mkdir(parents=True, exist_ok=True)
     tmp = root / (RECORD + ".tmp")
     tmp.write_text(json.dumps(rec, indent=1), encoding="utf-8")
@@ -210,6 +238,7 @@ def save(root: Path, rec: Dict[str, Any]) -> None:
 
 def _point(root: Path, name: str, python: Optional[str]) -> None:
     """One line, forward slashes (PowerShell and sh both read it); no interpreter = no file."""
+    writable(root)
     path = root / name
     if python:
         path.write_text(Path(python).as_posix() + "\n", encoding="utf-8")
@@ -218,6 +247,7 @@ def _point(root: Path, name: str, python: Optional[str]) -> None:
 
 
 def egress(root: Path, host: str, reason: str = REASON) -> None:
+    writable(root)
     root.mkdir(parents=True, exist_ok=True)
     line = {"at": _now(), "host": host, "tool": "pyruntime", "opt_in": OPT_IN, "reason": reason, "credentials": False}
     with open(root / "egress.jsonl", "a", encoding="utf-8") as f:
@@ -273,6 +303,7 @@ def get_uv(root: Path = ROOT, run: Run = quiet_run) -> Tuple[Optional[str], str]
     uv = find_uv(root)
     if uv:
         return uv, ""
+    writable(root)
     root.mkdir(parents=True, exist_ok=True)
     egress(root, "pypi.org", REASON + " (uv, the installer)")
     _say("getting uv (the installer) from the Python package index")
@@ -295,6 +326,7 @@ def interpreter(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, uv:
     request = version or minor
     install_dir = root / f"python-{version}" if version else root / "python"
     base: Dict[str, Any] = {"command": "interpreter", "minor": minor}
+    writable(root)
     root.mkdir(parents=True, exist_ok=True)
     if not uv:
         uv, why = get_uv(root, run)
@@ -319,12 +351,16 @@ def interpreter(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, uv:
 
 
 def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requirements: Optional[Path] = None,
-          suite: Optional[Sequence[Path]] = None, version: Optional[str] = None) -> Dict[str, Any]:
+          suite: Optional[Sequence[Path]] = None, version: Optional[str] = None, lock: Optional[Path] = None,
+          name: Optional[str] = None, interpreter_path: Optional[str] = None) -> Dict[str, Any]:
     """Get the interpreter, build and check its environment. Never touches the active one or the PC's own Python.
-    PU2: `version`, a patch, in its own folder (interpreter())."""
+    PU2: `version`, a patch, in its own folder (interpreter()). PU3 part 2: the night's package step builds a candidate
+    from a candidate `lock` (never the committed one), under its own `name`, on an interpreter it already has
+    (`interpreter_path`, the active environment's: nothing is downloaded, and only the packages change)."""
     t0 = time.time()
     reqs = requirements or (AGENT_DIR / "requirements.txt")
     base: Dict[str, Any] = {"command": "build", "minor": minor}
+    writable(root)
     root.mkdir(parents=True, exist_ok=True)
     uv, why = get_uv(root, run)
     if not uv:
@@ -332,11 +368,16 @@ def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requireme
     env = uv_env(root)
     for host in PACKAGE_HOSTS:   # before anything comes down: where it comes from, and on whose word
         egress(root, host)
-    got = interpreter(root, run, minor, uv=uv, version=version)
-    if got.get("state") != "ready":
-        return {**base, "state": "failed", "why": got.get("why")}
-    interpreter_path, version = str(got["interpreter"]), str(got["version"])
-    name = f"host-{version}"
+    if interpreter_path:
+        version = _version(run, interpreter_path)
+        if not version.startswith(minor + "."):
+            return {**base, "state": "failed", "why": f"the interpreter {interpreter_path} says {version or 'nothing'}, not {minor}.x"}
+    else:
+        got = interpreter(root, run, minor, uv=uv, version=version)
+        if got.get("state") != "ready":
+            return {**base, "state": "failed", "why": got.get("why")}
+        interpreter_path, version = str(got["interpreter"]), str(got["version"])
+    name = name or f"host-{version}"
     env_dir = root / "envs" / name
     rec = load(root)
     known = rec["envs"].get(name) or {}
@@ -352,9 +393,9 @@ def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requireme
     # every build brings the environment up to the lock as it is now (PU3: exactly its versions; a package added since
     # is installed, one that moved is moved). Only where no lock exists for this minor (a new minor, or a caller's own
     # requirement files) the requirements as written, and the result says so.
-    lock = lock_file(minor) if requirements is None and suite is None else None
+    lock = lock if lock is not None else lock_file(minor) if requirements is None and suite is None else None
     packages = ["-r", str(lock)] if lock is not None and lock.is_file() else install_args(reqs, suite)
-    base["packages"] = (lock.relative_to(REPO).as_posix() if packages[:1] == ["-r"] and lock is not None
+    base["packages"] = (_shown(lock) if packages[:1] == ["-r"] and lock is not None
                         else f"the requirements as written (no lock for {minor})")
     _say("the host agent's and the suite's packages (from pypi.org, files.pythonhosted.org): " + base["packages"])
     res = run([uv, "pip", "install", "--python", str(env_python(env_dir)), *packages],
@@ -365,7 +406,7 @@ def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requireme
     got = check(env_dir, run, reqs, suite)
     run([uv, "cache", "clean"], capture_output=True, text=True, timeout=600, env=env)
     entry = {"python": Path(env_python(env_dir)).as_posix(), "version": version, "interpreter": Path(interpreter_path).as_posix(),
-             "built": known.get("built") or _now(), "checked": _now(), "check": got}
+             "built": known.get("built") or _now(), "checked": _now(), "check": got, "packages": base["packages"]}
     rec = load(root)
     rec["envs"][name] = {**known, **entry}
     if got.get("ok"):
@@ -437,6 +478,7 @@ def keep_proof(root: Path, name: str, label: str, res: Any) -> str:
     """A suite run's whole output, kept in proofs/ (the newest PROOFS_KEEP); its path from `root`, '' when it could not be
     written. Before 2026-12-11 only the summary and the failing names were kept: the night's red of Python 3.13.18 named
     a live test whose traceback was gone with the environment, and the morning could not say why it failed."""
+    writable(root)
     folder = root / "proofs"
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -544,21 +586,31 @@ def own_uv(root: Path = ROOT, run: Run = quiet_run) -> Tuple[Optional[str], str]
     return uv, "could not bring uv up to date (" + _tail(res) + ")" + ("; used the one found" if uv else "")
 
 
+def interpreter_in_use(rec: Dict[str, Any], folder: Path) -> bool:
+    """Does an environment still in the record run on an interpreter inside `folder`? One rule for every removal of an
+    interpreter folder (discard, prune): PU3's package candidates run on the active environment's interpreter, so a
+    candidate's version names a folder that is not its own (found 2026-12-11, before the package step was built: discard
+    removed python-<version> without asking, and a package candidate on a patch would have taken the running interpreter)."""
+    return any(_inside(str(e.get("interpreter") or ""), folder) for e in rec["envs"].values() if e.get("interpreter"))
+
+
 def discard(root: Path, name: str, why: str, failed: Optional[List[str]] = None, red: bool = True) -> Dict[str, Any]:
     """A candidate that did not make it is removed: its environment and the interpreter folder made for it, never an
     environment that is or ever was active (activate marks it). `red` keeps the failure in the record, so the same patch
     waits RED_WAIT_DAYS before another try; a step that failed for another reason (the network) is tried the next night."""
+    writable(root)
     rec = load(root)
     entry = rec["envs"].get(name) or {}
     if not name.startswith("host-") or name in (rec.get("active"), rec.get("previous")) or entry.get("was_active"):
         return {"removed": False, "why": f"{name} is or was active: kept"}
     version = str(entry.get("version") or name[len("host-"):])
     shutil.rmtree(str(root / "envs" / name), ignore_errors=True)
-    if _parts(version):
-        shutil.rmtree(str(root / f"python-{version}"), ignore_errors=True)   # only ever its own folder, never python/
     rec = load(root)
     rec["envs"].pop(name, None)
-    if red:
+    patch = root / f"python-{version}"
+    if _parts(version) and not interpreter_in_use(rec, patch):
+        shutil.rmtree(str(patch), ignore_errors=True)   # only ever its own folder, never python/, never one in use
+    if red and name == f"host-{version}":   # an interpreter candidate: that patch waits (a package candidate keeps its own record)
         rec.setdefault("red", {})[version] = {"at": _now(), "why": str(why)[:300], "failed": list(failed or [])[:5]}
     if rec.get("candidate") == name:
         rec["candidate"] = rec.get("active")
@@ -695,6 +747,8 @@ def prune(root: Path = ROOT, run: Run = quiet_run, dry_run: bool = False, window
     said: connecting Claude Code again in that repo moves its hooks (the night does not: that rotates the repo's key and
     rewrites his .claude files). Never the active one, the one before, the candidate, or python/ (the first minor's
     link, which the installer's venvs may name). `dry_run`: says what would go."""
+    if not dry_run:
+        writable(root)
     rec = load(root)
     active, previous = rec.get("active"), rec.get("previous")
     olds = sorted(n for n in rec["envs"] if n.startswith("host-") and n not in (active, previous, rec.get("candidate")))
@@ -728,8 +782,7 @@ def prune(root: Path = ROOT, run: Run = quiet_run, dry_run: bool = False, window
             continue
         rec = load(root)
         rec["envs"].pop(name, None)
-        others = [str(e.get("interpreter") or "") for e in rec["envs"].values()]
-        if _parts(version) and not any(_inside(i, patch) for i in others if i):
+        if _parts(version) and not interpreter_in_use(rec, patch):
             _remove_dir(patch, windows)
         rec.setdefault("removed", {})[name] = {"at": _now(), "why": f"older than the one before; {active} ran a green week"}
         save(root, rec)

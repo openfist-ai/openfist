@@ -78,6 +78,12 @@ _PY_NOTES = {"switched": ("note", "OpenFist moved to a newer Python after its te
              # the proof (pyruntime.prove) found the same tests red on the Python OpenFist runs now: the code's, not the patch's
              "red_head": ("check_failed", "OpenFist's own tests failed on the Python it runs now; the newer Python waits for a fix"),
              "failed": ("check_failed", "OpenFist's Python update could not run")}
+# 10bc PU3 part 2: the same step's package update (result["packages"]), its own notes in its own words
+_PKG_NOTES = {"updated": ("note", "OpenFist moved its Python packages to newer versions after its tests passed on them"),
+              "red": ("note", "Newer Python packages failed OpenFist's tests; OpenFist keeps the ones it has"),
+              "red_head": ("check_failed", "OpenFist's own tests failed on the packages it runs now; newer ones wait for a fix"),
+              "push_refused": ("check_failed", "A proven package update was not pushed: the pre-push suite refused it"),
+              "failed": ("check_failed", "OpenFist's package update could not run")}
 
 
 def enabled() -> bool:
@@ -336,10 +342,10 @@ def python_due(db: Any, now: Optional[datetime] = None) -> bool:
         return False
 
 
-def python_note(db: Any, state: str, summary: str) -> bool:
+def python_note(db: Any, state: str, summary: str, notes: Optional[Dict[str, Any]] = None) -> bool:
     """10bc PU2: a switch, a red patch and a step that could not run each get one tray note; current, waiting and a
-    yield get none (the history says them)."""
-    said = _PY_NOTES.get(state)
+    yield get none (the history says them). PU3 part 2: the package update's states with `_PKG_NOTES`."""
+    said = (_PY_NOTES if notes is None else notes).get(state)
     if not said:
         return False
     ledger.tray_open(db, said[0], said[1], detail=summary, say="how are you improving", source="self")
@@ -554,6 +560,9 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
         pass                              # after_ship opened its own note, in its own words
     elif mode == "python":                # 10bc PU2: its own notes, in its own words
         python_note(db, state, summary)
+        pk = result.get("packages") if isinstance(result.get("packages"), dict) else {}
+        if pk:                            # 10bc PU3 part 2: the package update the same step ran
+            python_note(db, str(pk.get("state") or ""), str(pk.get("summary") or "")[:400], _PKG_NOTES)
     elif state == "kept":
         ledger.tray_open(db, "note", "I switched my main model after a bench night" if switched else "I tuned myself last night and kept the change",
                          detail=summary, say="how are you improving", source="self")

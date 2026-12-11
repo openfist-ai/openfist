@@ -35,6 +35,12 @@ gate): scripts/pyruntime.py's `update` behind the night's guards -- his games, o
 files -- with one result line like every other night step.
 
     python scripts/selfimprove/loop.py python [--dry-run]
+
+10bc PU3 part 2: the same step then moves the host's Python packages, only on a night the interpreter did not move (one
+change at a time): scripts/pylocks.py's night_step proposes the newest pins the requirements allow and proves them on a
+candidate environment; green = the lock committed alone and pushed (the pre-push suite), the candidate activated, a
+`packages` ledger entry ("undo the last self change" reverts the commit and puts the environment before it back);
+OPENFIST_PACKAGE_UPDATE=false keeps the packages where they are.
 """
 from __future__ import annotations
 
@@ -42,6 +48,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -1032,25 +1039,30 @@ def _entry(ledger: si.Ledger, cycle: Any) -> Dict[str, Any]:
 
 
 def revert_code(entry: Dict[str, Any], log: Callable[[str], None]) -> str:
-    """Undo a kept code entry: `git revert -m 1` of its merge, pushed (the pre-push suite again). Raises with the repo as
-    it was when anything refuses: a dirty tree, a revert that conflicts, or a red push."""
-    merge = str((entry.get("code") or {}).get("merge") or "")
-    if not re.fullmatch(r"[0-9a-f]{7,40}", merge):
-        raise RuntimeError("the ledger entry names no merge commit")
+    """Undo a kept code entry: `git revert -m 1` of its merge, pushed (the pre-push suite again)."""
+    return revert_commit(str((entry.get("code") or {}).get("merge") or ""), log, merge=True)
+
+
+def revert_commit(commit: str, log: Callable[[str], None], merge: bool = False) -> str:
+    """One way a kept commit is taken back (a code change's merge, a package update's commit): `git revert` of it, pushed
+    (the pre-push suite again). Raises with the repo as it was when anything refuses: a dirty tree, a revert that
+    conflicts, or a red push."""
+    if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        raise RuntimeError("the ledger entry names no " + ("merge commit" if merge else "commit"))
     dirty = dirty_files()
     if dirty:
         raise RuntimeError(f"the working folder has uncommitted changes ({', '.join(dirty[:3])}); nothing was undone")
     wait_for_quiet(log, give_up_s=QUIET_GIVE_UP_S)
-    res = git("revert", "--no-edit", "-m", "1", merge)
+    res = git("revert", "--no-edit", *(("-m", "1") if merge else ()), commit)
     if res.returncode != 0:
         git("revert", "--abort")
-        raise RuntimeError(f"git revert of {merge[:9]} did not apply cleanly ({_git_tail(res, 200)}); nothing was undone")
+        raise RuntimeError(f"git revert of {commit[:9]} did not apply cleanly ({_git_tail(res, 200)}); nothing was undone")
     revert = head()
     ok, tail = push(log)
     if not ok:
         git("reset", "--keep", "HEAD~1")
         raise RuntimeError(f"the pre-push suite was red on the revert ({tail}); nothing was undone")
-    log(f"reverted {merge[:9]} as {revert[:9]}")
+    log(f"reverted {commit[:9]} as {revert[:9]}")
     return revert
 
 
@@ -1072,6 +1084,13 @@ def undo_newest(ledger: si.Ledger, reason: str, log: Callable[[str], None], dry_
         extra["revert"] = revert_code(entry, log)
         ledger.save()
         rebuild(log)
+    elif extra["kind"] == "packages":     # 10bc PU3 part 2: the lock back in git, the environment before it active again
+        pk = entry.get("packages") or {}
+        extra["revert"] = revert_commit(str(pk.get("commit") or ""), log)
+        ledger.save()
+        back = _pylocks().env_back(str(pk.get("previous") or ""))
+        extra["env"] = back.get("env") or back.get("why")
+        log(f"the host environment: {extra['env']}")
     else:
         ledger.save()
         extra["kept_values"] = _commit_block(ledger, log)
@@ -1131,7 +1150,100 @@ def cmd_python(args: argparse.Namespace) -> int:
     log(str(out.get("summary") or out.get("state")))
     egress = out.pop("egress", None) or []   # PU2b: the run's egress lines, at the top where the service looks for them
     state.update(state=str(out.get("state") or "failed"), summary=str(out.get("summary") or "")[:400], python=out, egress=egress)
+    if str(out.get("state")) in PACKAGES_AFTER and packages_enabled():   # PU3 part 2: one change a night
+        try:
+            pk = packages_step(log, bool(args.dry_run), str(args.ledger))
+        except Exception as exc:  # noqa: BLE001 -- the interpreter step's result stands
+            pk = {"command": "packages", "state": "failed", "summary": f"{type(exc).__name__}: {exc}"[:400]}
+        log("packages: " + str(pk.get("summary") or pk.get("state")))
+        egress += pk.pop("egress", None) or []
+        state["packages"] = pk
     return _finish(state, PY_STATE)
+
+
+# --------------------------------------------------------------------------- 10bc PU3 part 2: the host's packages
+PACKAGES_AFTER = ("current", "waiting", "dry_run")   # the interpreter did not move tonight (or a dry run): packages may
+PACKAGE_KEY = "OPENFIST_PACKAGE_UPDATE"
+
+
+def packages_enabled() -> bool:
+    """On by default (11ga: autonomous by default); OPENFIST_PACKAGE_UPDATE=false keeps the packages where they are."""
+    value = _dotenv_value(PACKAGE_KEY) or os.getenv(PACKAGE_KEY) or "true"
+    return value.strip().lower() not in ("0", "off", "false", "no")
+
+
+def _pylocks() -> Any:
+    """scripts/pylocks.py, a protected path (what moves a dependency is out of the night's and SI4's reach)."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import pylocks  # noqa: WPS433
+    return pylocks
+
+
+def _message(changed: List[str], env: str, suite: str) -> Tuple[str, str]:
+    title = f"Package update (10bc PU3, the night's package step): {len(changed)} host package(s) moved"
+    body = ("Proven before it was committed: the pre-push suite was green on " + env + " (" + str(suite or "") + "), built "
+            "from this lock on the interpreter in use.\n\n" + "\n".join(changed[:60]) +
+            ("\n..." if len(changed) > 60 else "") + "\n\nUndo: \"undo the last self change\" reverts this commit and "
+            "puts the environment before it back.")
+    return title, body
+
+
+def packages_step(log: Callable[[str], None], dry_run: bool, ledger_path: str) -> Dict[str, Any]:
+    """The night's package step: pylocks.night_step proves a candidate; a proven one is committed (the host lock alone),
+    pushed through the pre-push suite and activated, with a `packages` ledger entry. Anything that refuses puts the
+    recorded HEAD and the lock back and removes the candidate environment (never the active one)."""
+    pl = _pylocks()
+    py = pl.pyruntime
+    out = pl.night_step(dry_run=dry_run)
+    if out.get("state") != "proven":
+        return out
+    name, d, changed = str(out["env"]), str(out["digest"]), list(out.get("changed") or [])
+    lock_rel = pl.lock_path(pl.entry("host")).relative_to(ROOT).as_posix()
+
+    def drop(st: str, why: str) -> Dict[str, Any]:
+        py.discard(py.ROOT, name, why, red=False)
+        shutil.rmtree(str(py.ROOT / pl.CANDIDATE_DIR), ignore_errors=True)
+        return {**out, "state": st, "summary": why[:400]}
+    try:
+        wait_for_quiet(log, give_up_s=QUIET_GIVE_UP_S)
+    except Yielded as why:
+        return drop("yielded", f"stopped before the commit: {why}; the packages are where they were")
+    dirty, base = dirty_files(), head()
+    if dirty or not base:
+        return drop("waiting", "tracked files have uncommitted changes (" + ", ".join(dirty[:3]) + "); the packages wait"
+                    if dirty else "git could not say which commit is checked out; the packages wait")
+    lock = ROOT / lock_rel
+    before = lock.read_bytes()
+    lock.write_bytes(Path(str(out["lock"])).read_bytes())
+    title, body = _message(changed, name, str(out.get("suite") or ""))
+    res = git("commit", "-q", "-m", title, "-m", body, "--", lock_rel)
+    if res.returncode != 0:
+        lock.write_bytes(before)
+        return drop("failed", f"git commit of {lock_rel} was refused ({_git_tail(res, 200)}); the packages are where they were")
+    commit = head()
+    log(f"committed {lock_rel} as {commit[:9]}")
+    ok, tail = push(log)
+    if not ok:
+        res = git("reset", "--keep", base)
+        stuck = "" if res.returncode == 0 else f"; could not put {base[:9]} back ({_git_tail(res, 200)})"
+        pl.held_head(py.ROOT, d, base, tail)
+        return drop("push_refused", f"the pre-push suite refused the push ({tail}); {base[:9]} is back, the packages wait "
+                                    f"until the code changes{stuck}")
+    act = py.activate(py.ROOT, name)
+    sync = py.release_sync(quiet_run, act.get("python"))
+    shutil.rmtree(str(py.ROOT / pl.CANDIDATE_DIR), ignore_errors=True)
+    ledger = si.Ledger.load(Path(ledger_path))
+    verdict = {"keep": True, "reason": f"{len(changed)} host package(s) moved; the suite was green on {name} ({out.get('suite')})"[:300]}
+    entry = ledger.record([], verdict, {}, {}, [], label=f"packages {_now()[:10]}")
+    entry["kind"] = "packages"
+    entry["packages"] = {"commit": commit, "base": base, "lock": lock_rel, "env": name, "previous": act.get("previous"),
+                         "digest": d, "changed": changed[:60], "pushed": True}
+    ledger.save()
+    return {**out, "state": "updated", "commit": commit, "previous": act.get("previous"), "release_sync": sync,
+            "cycle": entry["cycle"],
+            "summary": (f"{len(changed)} host package(s) moved ({', '.join(changed[:4])}{', ...' if len(changed) > 4 else ''}): "
+                        f"green on {name}, committed {commit[:9]} and pushed; the night's scripts and the pre-push suite "
+                        f"run on it now, the host agent from a quiet minute; \"undo the last self change\" takes it back")[:400]}
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
@@ -1187,6 +1299,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
 
     py = sub.add_parser("python", help="10bc PU2: the night's Python step (the newest patch, proven by the suite, switched to only on green)")
     py.add_argument("--dry-run", action="store_true", help="say what it would do; no guard waits, no download")
+    py.add_argument("--ledger", default=str(DEFAULT_LEDGER), help="PU3 part 2: where a package update is recorded")
     py.set_defaults(func=cmd_python)
 
     s = sub.add_parser("status", help="what the loop has changed so far, and why")

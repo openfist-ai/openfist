@@ -399,6 +399,12 @@ def night(tmp_path, monkeypatch, capsys):
             return {"state": "switched", "summary": "Python 3.13.15 -> 3.13.16"}
     monkeypatch.setattr(L, "_pyruntime", lambda: FakeRuntime)
 
+    class FakeLocks:   # PU3 part 2: the package step that follows an unmoved interpreter is the night's too, never the real one
+        @staticmethod
+        def night_step(dry_run=False):
+            return {"command": "packages", "state": "current", "summary": "every pin is the newest", "egress": []}
+    monkeypatch.setattr(L, "_pylocks", lambda: FakeLocks)
+
     def go(*argv):
         code = L.main(["python", *argv])
         line = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith(L.RESULT_MARK)][-1]

@@ -20,6 +20,12 @@ no hashes (the release gate reads long hex as secret-shaped). Its first line say
                                                # only when a requirement demands it, or with --upgrade); --prefer seeds a
                                                # lock that does not exist yet from a `pip freeze` (what runs today)
 
+PU3 part 2, the night's package step (scripts/selfimprove/loop.py python runs it on a night the interpreter did not move):
+`night_step` compiles the host lock with --upgrade into .openfist-python/locks-candidate/ (never the lock itself), builds a
+candidate environment from it on the interpreter the active environment runs (host-<version>-<digest>), proves it with
+pyruntime.prove, and hands a green one to loop.py, which commits the lock alone, pushes it through the pre-push suite and
+activates the environment; `env_back` is the environment half of "undo the last self change" on such an update.
+
 `compile` talks to the Python package index (pypi.org, files.pythonhosted.org): the egress lines go to
 .openfist-python/egress.jsonl first (opt-in python:runtime, the owner's words of 2026-12-09; no credentials). One result
 line, RESULT_MARK + JSON. tests/test_pu3_locks.py runs `check` on every lock, so a requirement added without a recompile
@@ -29,6 +35,7 @@ where a lock exists.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -142,12 +149,16 @@ def header(e: Dict[str, Any], minor: str) -> str:
 
 def check_one(e: Dict[str, Any], repo: Path = REPO) -> List[str]:
     """What does not hold for one lock, in words that name the fix (empty: it holds)."""
-    fix = f"run `python scripts/pylocks.py compile {e['name']}`"
     lp = lock_path(e, repo)
     rel = lp.relative_to(repo).as_posix()
     if not lp.is_file():
-        return [f"{rel} is missing: {fix}"]
-    text = lp.read_text(encoding="utf-8")
+        return [f"{rel} is missing: run `python scripts/pylocks.py compile {e['name']}`"]
+    return check_text(e, lp.read_text(encoding="utf-8"), rel, repo)
+
+
+def check_text(e: Dict[str, Any], text: str, rel: str, repo: Path = REPO) -> List[str]:
+    """What does not hold for a lock's text (the committed lock, or the night's candidate before it is used)."""
+    fix = f"run `python scripts/pylocks.py compile {e['name']}`"
     problems: List[str] = []
     minor = minor_of(e, repo)
     first = text.splitlines()[0] if text.strip() else ""
@@ -201,13 +212,16 @@ def _seed(prefer: Path) -> str:
 
 
 def compile_lock(name: str, prefer: Optional[Path] = None, upgrade: bool = False, run: Run = pyruntime.quiet_run,
-                 root: Path = pyruntime.ROOT, repo: Path = REPO) -> Dict[str, Any]:
+                 root: Path = pyruntime.ROOT, repo: Path = REPO, out: Optional[Path] = None) -> Dict[str, Any]:
     """uv's universal resolution of the lock's inputs for its Python, the lock's own pins (or `prefer`, for a lock that
-    does not exist yet) as preferences. Writes the egress lines first; the lock is replaced only when uv succeeded."""
+    does not exist yet) as preferences. Writes the egress lines first; the lock is replaced only when uv succeeded.
+    `out` (PU3 part 2, the night's candidate): the result goes there and the lock is never touched; `changed` is still
+    against the lock."""
     e = entry(name)
     minor = minor_of(e, repo)
     lp = lock_path(e, repo)
     rel = lp.relative_to(repo).as_posix()
+    target = out or lp
     base: Dict[str, Any] = {"command": "compile", "lock": name, "file": rel, "python": minor, "upgrade": bool(upgrade)}
     if not minor:
         return {**base, "state": "failed", "why": f"no `FROM python:X.Y` in {e['python']}"}
@@ -234,12 +248,171 @@ def compile_lock(name: str, prefer: Optional[Path] = None, upgrade: bool = False
     body = "\n".join(ln for ln in made.splitlines() if not ln.startswith(MARK))
     text = header(e, minor) + "\n" + body.strip("\n") + "\n"
     changed = _changes(before, text)
-    lp.parent.mkdir(parents=True, exist_ok=True)
-    lp.write_text(text, encoding="utf-8")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
     shutil.rmtree(str(work), ignore_errors=True)
-    problems = check_one(e, repo)
+    problems = check_text(e, text, rel, repo) if out else check_one(e, repo)
     return {**base, "state": "failed" if problems else ("compiled" if changed or not before else "current"),
-            "changed": changed if before else [], "pins": len(pins(text)[0]), "problems": problems, "at": _now()}
+            "changed": changed if before else [], "pins": len(pins(text)[0]), "problems": problems, "at": _now(),
+            **({"candidate": str(target), "digest": digest(text)} if out else {})}
+
+
+# --------------------------------------------------------------------------- PU3 part 2: the night's package step
+CANDIDATE_DIR = "locks-candidate"   # in .openfist-python: the night's upgraded host lock before it is proven
+RED_WAIT_DAYS = pyruntime.RED_WAIT_DAYS
+
+
+def digest(text: str) -> str:
+    """Eight hex characters for a lock's pins (comments and order aside): the name of a candidate and of its environment."""
+    got, _ = pins(text)
+    body = "\n".join(f"{n}=={v};{m}" for n in sorted(got) for v, m in sorted(got[n]))
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:8]
+
+
+def candidate(name: str = "host", run: Run = pyruntime.quiet_run, root: Path = pyruntime.ROOT, repo: Path = REPO) -> Dict[str, Any]:
+    """The night's proposal: `compile --upgrade` into root/locks-candidate/, never the lock itself. `current` = no pin can
+    move (nothing is left behind); `moved` = the candidate's file, its digest and what moved."""
+    pyruntime.writable(root)
+    e = entry(name)
+    target = root / CANDIDATE_DIR / lock_path(e, repo).name
+    got = compile_lock(name, upgrade=True, run=run, root=root, repo=repo, out=target)
+    if got.get("state") == "failed" or not got.get("changed"):
+        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
+        if got.get("state") == "failed":
+            return {**got, "command": "candidate"}
+        return {**got, "command": "candidate", "state": "current"}
+    return {**got, "command": "candidate", "state": "moved"}
+
+
+def _record(root: Path) -> Dict[str, Any]:
+    rec = pyruntime.load(root)
+    rec.setdefault("packages", {}).setdefault("red", {})
+    return rec
+
+
+def night_step(root: Path = pyruntime.ROOT, run: Run = pyruntime.quiet_run, dry_run: bool = False,
+               repo: Path = REPO) -> Dict[str, Any]:
+    """The candidate side of the night's package step (scripts/selfimprove/loop.py commits, pushes and activates a
+    `proven` one). Its result carries every egress line the run wrote, on every path, like the Python step's."""
+    mark = pyruntime.egress_mark(root)
+    try:
+        out = _night_step(root, run, dry_run, repo)
+    except Exception as exc:  # noqa: BLE001 -- a step cut short still reports what it asked of the index
+        out = {"command": "packages", "dry_run": bool(dry_run), "state": "failed", "summary": f"{type(exc).__name__}: {exc}"[:400]}
+    out["egress"] = pyruntime.egress_since(root, mark)
+    return out
+
+
+def _night_step(root: Path, run: Run, dry_run: bool, repo: Path = REPO) -> Dict[str, Any]:
+    """Newer packages for the host lock, proven before anything uses them: one change at a time, so on the interpreter
+    the active environment already runs (no download, the Python unchanged). `current` = nothing can move; `waiting` =
+    this very candidate was red within RED_WAIT_DAYS, or the code's own tests were red at this HEAD; `red` = removed;
+    `proven` = a checked environment from the candidate lock, green on the pre-push suite (pyruntime.prove, with its
+    re-check of a red), waiting for loop.py to commit the lock and activate it. A dry run asks the index what would move
+    (metadata only, the egress lines first) and builds nothing."""
+    t0 = time.time()
+    base: Dict[str, Any] = {"command": "packages", "dry_run": bool(dry_run)}
+    rec = _record(root)
+    active = rec.get("active")
+    act = rec["envs"].get(active or "") or {}
+    interp, version = str(act.get("interpreter") or ""), str(act.get("version") or "")
+    if not active or not interp or not Path(interp).is_file():
+        return {**base, "state": "skipped", "summary": "no environment of OpenFist's own is active (the installer makes one)"}
+    if not version.startswith(pyruntime.MINOR + "."):
+        return {**base, "state": "skipped", "summary": f"{active} runs Python {version}; the host lock is for {pyruntime.MINOR}"}
+    cand = candidate("host", run=run, root=root, repo=repo)
+    if cand.get("state") == "failed":
+        return {**base, "state": "failed", "summary": ("could not compile a candidate lock: " + str(cand.get("why") or
+                                                       "; ".join(cand.get("problems") or [])))[:400]}
+    if cand.get("state") == "current":
+        return {**base, "state": "current", "active": active,
+                "summary": "every pin in the host lock is the newest its requirements allow"}
+    d, changed = str(cand["digest"]), list(cand.get("changed") or [])
+    moved = f"{len(changed)} package(s) would move ({', '.join(changed[:6])}{', ...' if len(changed) > 6 else ''})"
+    out: Dict[str, Any] = {**base, "active": active, "digest": d, "changed": changed[:60]}
+    held = rec["packages"].get("head_red") or {}
+    if held.get("digest") == d and held.get("head") and held.get("head") == pyruntime.head(run):
+        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
+        return {**out, "state": "waiting", "summary": (f"{moved}: waits, OpenFist's own tests were red at "
+                                                       f"{str(held['head'])[:7]}; tried again when the code changes")[:400]}
+    red = rec["packages"]["red"].get(d) or {}
+    if red and pyruntime._age_days(red.get("at")) < RED_WAIT_DAYS:
+        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
+        return {**out, "state": "waiting", "summary": (f"{moved}: these failed on {str(red.get('at'))[:10]} "
+                                                       f"({red.get('why')}); tried again {RED_WAIT_DAYS} days after")[:400]}
+    if dry_run:
+        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
+        return {**out, "state": "dry_run", "summary": (f"{moved}: would build them beside {active} on its Python, run the "
+                                                       f"suite and use them only on green")[:400]}
+    name = f"host-{version}-{d}"
+    built = pyruntime.build(root, run, pyruntime.MINOR, lock=Path(cand["candidate"]), name=name, interpreter_path=interp)
+    if built.get("state") != "built":
+        why = str(built.get("why") or "the build failed")
+        real = why.startswith("the check failed")   # the packages do not work together: the candidate's fault
+        pyruntime.discard(root, name, why, red=False)
+        if real:
+            _mark_red(root, d, why, [])
+        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
+        return {**out, "state": "red" if real else "failed", "env": name, "seconds": round(time.time() - t0),
+                "summary": f"{moved}: not used: {why}; removed"[:400]}
+    proved = pyruntime.prove(root, run, name)
+    evidence = {k: proved[k] for k in ("log", "tail", "flaky", "on_active") if proved.get(k)}
+    if proved.get("state") == "red_head":
+        pyruntime.discard(root, name, "the code's tests were red", red=False)
+        rec = _record(root)
+        rec["packages"]["head_red"] = {"digest": d, "head": pyruntime.head(run), "at": pyruntime._now(),
+                                       "failed": list(proved.get("failed") or [])[:5]}
+        pyruntime.save(root, rec)
+        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
+        return {**out, "state": "red_head", "env": name, "failed": proved.get("failed") or [], **evidence,
+                "seconds": round(time.time() - t0),
+                "summary": (f"{moved}: not used: the same tests fail on {active} too, OpenFist's own tests are red "
+                            f"({proved.get('summary')}); tried again when the code changes")[:400]}
+    if proved.get("state") != "green":
+        why = "the suite was red: " + str(proved.get("summary") or proved.get("why") or "")
+        pyruntime.discard(root, name, why, red=False)
+        _mark_red(root, d, why, list(proved.get("failed") or []))
+        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
+        return {**out, "state": "red", "env": name, "failed": proved.get("failed") or [], **evidence,
+                "seconds": round(time.time() - t0),
+                "summary": f"{moved}: not used: {why}; removed, tried again in {RED_WAIT_DAYS} days"[:400]}
+    return {**out, "state": "proven", "env": name, "lock": cand["candidate"], "suite": proved.get("summary"), **evidence,
+            "seconds": round(time.time() - t0),
+            "summary": f"{len(changed)} package(s) proven on {name} ({proved.get('summary')})"[:400]}
+
+
+def _mark_red(root: Path, d: str, why: str, failed: List[str]) -> None:
+    rec = _record(root)
+    rec["packages"]["red"][d] = {"at": pyruntime._now(), "why": str(why)[:300], "failed": failed[:5]}
+    pyruntime.save(root, rec)
+
+
+def held_head(root: Path, d: str, head: str, why: str) -> None:
+    """A candidate whose push the pre-push suite refused: it waits until HEAD changes (the suite ran on the code, on the
+    Python in use, so the red is the code's or a flaky test's, never the packages' alone)."""
+    rec = _record(root)
+    rec["packages"]["head_red"] = {"digest": d, "head": head, "at": pyruntime._now(), "why": str(why)[:300]}
+    pyruntime.save(root, rec)
+
+
+def env_back(previous: str, root: Path = pyruntime.ROOT, run: Run = pyruntime.quiet_run, repo: Path = REPO) -> Dict[str, Any]:
+    """"undo the last self change" on a package update, after its commit is reverted: the environment from before it is
+    active again; when it is gone (pruned), one is built from the lock as it now is, on the active environment's
+    interpreter, and activated. The agent follows by itself (PU2b part 2)."""
+    rec = pyruntime.load(root)
+    e = rec["envs"].get(previous or "") or {}
+    if previous and (e.get("check") or {}).get("ok") and Path(str(e.get("python") or "")).is_file():
+        return pyruntime.activate(root, previous)
+    act = rec["envs"].get(rec.get("active") or "") or {}
+    interp, version = str(act.get("interpreter") or ""), str(act.get("version") or "")
+    lp = lock_path(entry("host"), repo)
+    if not interp or not lp.is_file():
+        return {"command": "activate", "state": "refused", "why": "no active interpreter or no host lock to build from"}
+    name = f"host-{version}-{digest(lp.read_text(encoding='utf-8'))}"
+    built = pyruntime.build(root, run, pyruntime.MINOR, lock=lp, name=name, interpreter_path=interp)
+    if built.get("state") != "built":
+        return {"command": "activate", "state": "refused", "why": str(built.get("why") or "the build failed")[:300]}
+    return pyruntime.activate(root, name)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
