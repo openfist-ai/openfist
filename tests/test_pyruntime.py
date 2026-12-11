@@ -57,9 +57,11 @@ def root(tmp_path, monkeypatch):
     return tmp_path / ".openfist-python"
 
 
-def test_build_gets_the_interpreter_and_an_environment_and_names_it_for_staging_only(root):
+def test_build_gets_the_interpreter_and_an_environment_and_names_it_for_staging_only(root, monkeypatch, tmp_path):
+    monkeypatch.setattr(pyruntime, "LOCKS_DIR", tmp_path / "no-locks")   # the requirements as written: see test_pu3_locks
     run = FakeRun(root)
     out = pyruntime.build(root, run)
+    assert out["packages"] == "the requirements as written (no lock for 3.13)"
     assert out["state"] == "built" and out["env"] == "host-" + VERSION, out
     steps = [c for c, _ in run.calls]
     assert steps[0][:4] == ["uv", "python", "list", "3.13"], "PU2: uv's own list first, for the egress line's host"

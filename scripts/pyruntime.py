@@ -9,6 +9,7 @@ folder). Everything lives in one git-ignored folder, .openfist-python:
                              minor's link, a junction to the newest patch in ITS folder: a patch installed beside the
                              running one in the same folder would move the running environment under it, unproven)
     envs/host-<version>/     one environment per interpreter version: pip, the host agent's requirements, pytest
+                             (PU3: exactly the versions of locks/host-py<minor>.txt, scripts/pylocks.py)
     cache/                   uv's download cache, emptied after a good build
     tools/                   OpenFist's own uv: put here when the PC has none, brought up to date by `update` (uv's list
                              of Python builds is compiled into uv, so an old uv never sees a new patch)
@@ -91,6 +92,14 @@ RED_WAIT_DAYS = 7      # PU2: a patch whose suite went red is tried again after 
 SYNC_TASK = "OpenFist Release Sync"   # scripts/release/sync.py's TASK_NAME: its action names the active environment's pythonw
 GREEN_WEEK_DAYS = 7    # PU2b: environments older than the one before go once the active one has run this long with no rollback
 EGRESS_REPORT_MAX = 50   # PU2b: the egress lines one run reports to the service (a run writes a handful)
+# PU3: the environment's packages, pinned for each minor (scripts/pylocks.py compiles and checks it). A build installs
+# exactly these, so a new patch of the interpreter never brings new packages with it (two changes judged as one).
+LOCKS_DIR = REPO / "locks"
+
+
+def lock_file(minor: str = MINOR) -> Path:
+    """The host environment's lock for `minor` (it may not exist: a new minor's lock is compiled before it is used)."""
+    return LOCKS_DIR / f"host-py{minor}.txt"
 
 Run = Callable[..., Any]
 
@@ -332,10 +341,15 @@ def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requireme
         res = run([uv, "venv", "--seed", "--python", interpreter_path, str(env_dir)], capture_output=True, text=True, timeout=600, env=env)
         if getattr(res, "returncode", 1) != 0 or not env_python(env_dir).is_file():
             return {**base, "state": "failed", "why": "uv venv: " + _tail(res)}
-    # every build brings the environment up to the requirements as they are now (a package added since is installed;
-    # uv leaves what already satisfies them alone)
-    _say("the host agent's and the suite's packages (from pypi.org, files.pythonhosted.org)")
-    res = run([uv, "pip", "install", "--python", str(env_python(env_dir)), *install_args(reqs, suite)],
+    # every build brings the environment up to the lock as it is now (PU3: exactly its versions; a package added since
+    # is installed, one that moved is moved). Only where no lock exists for this minor (a new minor, or a caller's own
+    # requirement files) the requirements as written, and the result says so.
+    lock = lock_file(minor) if requirements is None and suite is None else None
+    packages = ["-r", str(lock)] if lock is not None and lock.is_file() else install_args(reqs, suite)
+    base["packages"] = (lock.relative_to(REPO).as_posix() if packages[:1] == ["-r"] and lock is not None
+                        else f"the requirements as written (no lock for {minor})")
+    _say("the host agent's and the suite's packages (from pypi.org, files.pythonhosted.org): " + base["packages"])
+    res = run([uv, "pip", "install", "--python", str(env_python(env_dir)), *packages],
               capture_output=True, text=True, timeout=3600, env=env)
     if getattr(res, "returncode", 1) != 0:
         return {**base, "state": "failed", "why": "the agent's packages: " + _tail(res), "seconds": round(time.time() - t0)}

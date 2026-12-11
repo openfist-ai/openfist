@@ -60,6 +60,12 @@ PROTECTED_PATHS: Tuple[str, ...] = (
     # 11ga PU1b: which Python the suite and the night's scripts run on, and the pre-push gate itself
     "scripts/pyruntime.py",
     "scripts/git-hooks/",
+    # 11ga PU3: the package locks and what compiles and checks them: a dependency moves through the package step, never
+    # inside a code change
+    "scripts/pylocks.py",
+    "locks/",
+    "openfist-service/requirements.lock.txt",
+    "openfist-runner/requirements.lock.txt",
 )
 
 # 11ga PU1b: every script the service starts on the host runs on OpenFist's own Python. `python` on PATH (any Python,

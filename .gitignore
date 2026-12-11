@@ -60,6 +60,9 @@ _verify.ps1
 _tidy.ps1
 !requirements.txt
 !**/requirements.txt
+# 11ga PU3: the package locks (scripts/pylocks.py)
+!**/requirements.lock.txt
+!/locks/*.txt
 
 # Third-party sources cloned by the capability installers (ACE-Step is ~10 GB with weights).
 # Vendored, not submoduled: the installer pins a revision and nothing here is ours to commit.

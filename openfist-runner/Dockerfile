@@ -15,8 +15,9 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+# 11ga PU3: exact versions from the lock (scripts/pylocks.py), never "whatever is newest on the day of the build"
+COPY requirements.lock.txt /app/requirements.lock.txt
+RUN pip install --no-cache-dir -r /app/requirements.lock.txt
 
 COPY runner_main.py /app/runner_main.py
 

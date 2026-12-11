@@ -4,7 +4,8 @@ pydantic==2.11.7
 pyautogui==0.9.54
 httpx==0.28.1
 playwright==1.52.0
-uiautomation>=2.0.20
+# PU3: Windows only (UI Automation); the marker keeps it off the Mac in the universal lock and in pip, as deps_check does
+uiautomation>=2.0.20; sys_platform == "win32"
 zeroconf==0.148.0
 # 11fm: the community Discord's gateway connection
 websockets==13.1

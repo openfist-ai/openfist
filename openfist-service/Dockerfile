@@ -5,8 +5,9 @@ ENV PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+# 11ga PU3: exact versions from the lock (scripts/pylocks.py), never "whatever is newest on the day of the build"
+COPY requirements.lock.txt /app/requirements.lock.txt
+RUN pip install --no-cache-dir -r /app/requirements.lock.txt
 
 COPY openfist_main.py /app/openfist_main.py
 # 11bh: extracted out of openfist_main.py. A module that is imported but never COPYed kills

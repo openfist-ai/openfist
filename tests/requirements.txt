@@ -2,3 +2,5 @@
 # agent's, the service's and the runner's requirements, because the suite loads all three; tests/test_pyruntime.py fails
 # on an import in tests/, the service, the runner or scripts/ that none of those files provides.
 pytest>=7.0
+# 11ga PU3: scripts/pylocks.py reads the requirements' version specifiers with it (pytest brings it too)
+packaging>=22.0
