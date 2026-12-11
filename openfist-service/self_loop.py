@@ -535,6 +535,7 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
             self_change.after_undo(db, result)
     except Exception as exc:  # noqa: BLE001 -- never costs the run its result
         result["self_change"] = {"error": str(exc)[:200]}
+    host_egress(ports, result)   # 10bc PU2b: what the step downloaded on the host, in the service's egress log too
     _set(db, row["id"], status=state, finished_at=_iso(now), kept=1 if state == "kept" else 0, summary=summary,
          result_json=json.dumps(result)[:20000])
     base = result.get("baseline") or {}
@@ -561,6 +562,30 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
     elif state == "failed":
         ledger.tray_open(db, "check_failed", "The self-improvement night failed", detail=summary, say="how are you improving", source="self")
     return {"ok": state != "failed", "state": state, "summary": summary}
+
+
+def host_egress(ports: Any, result: Dict[str, Any]) -> int:
+    """10bc PU2b: a night step that downloads on the host writes its own egress lines there (pyruntime's
+    .openfist-python/egress.jsonl) and reports them in its result's `egress`; every one goes into the service's egress log
+    too, whatever the mode, so one view (/api/mcp/egress, the brief) shows every outbound call. Never raises."""
+    rec = getattr(ports, "record_egress", None)
+    lines = result.get("egress") if isinstance(result, dict) else None
+    if rec is None or not isinstance(lines, list):
+        return 0
+    n = 0
+    for line in lines[:50]:
+        if not isinstance(line, dict) or not str(line.get("host") or "").strip():
+            continue
+        host = str(line["host"]).strip()[:200]
+        when = _parse(line.get("at"))
+        try:
+            rec(server=host, tool=str(line.get("tool") or "host")[:60], url=f"https://{host}/", allowed=True,
+                classification="internet", bytes=0, received=0, reason=str(line.get("reason") or "")[:300],
+                opt_in=str(line.get("opt_in") or "")[:60], source="host", **({"at": when.timestamp()} if when else {}))
+            n += 1
+        except Exception:  # noqa: BLE001 -- the log must not break the result it records
+            pass
+    return n
 
 
 def model_note(db: Any, plan: Any) -> bool:

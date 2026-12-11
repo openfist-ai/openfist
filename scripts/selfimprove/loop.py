@@ -1129,7 +1129,8 @@ def cmd_python(args: argparse.Namespace) -> int:
         state.update(state="failed", summary=f"{type(exc).__name__}: {exc}"[:400])
         return _finish(state, PY_STATE)
     log(str(out.get("summary") or out.get("state")))
-    state.update(state=str(out.get("state") or "failed"), summary=str(out.get("summary") or "")[:400], python=out)
+    egress = out.pop("egress", None) or []   # PU2b: the run's egress lines, at the top where the service looks for them
+    state.update(state=str(out.get("state") or "failed"), summary=str(out.get("summary") or "")[:400], python=out, egress=egress)
     return _finish(state, PY_STATE)
 
 

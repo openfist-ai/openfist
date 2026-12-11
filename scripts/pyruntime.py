@@ -30,7 +30,10 @@ PC's python at its next start. Commands (one result line, RESULT_MARK + JSON):
     python scripts/pyruntime.py interpreter --minor 3.12   # PU1c: uv's CPython of that minor in this folder, no environment
     python scripts/pyruntime.py run <args> # PU1b: <args> on OpenFist's own Python (the pre-push hook, the night's scripts)
     python scripts/pyruntime.py update [--dry-run]  # PU2, the night's step: the newest patch beside the running one,
-                                           # the suite on it, switched to only on green (the one before kept), a red one removed
+                                           # the suite on it, switched to only on green (the one before kept), a red one removed;
+                                           # then `prune` (PU2b); its result carries the egress lines it wrote
+    python scripts/pyruntime.py prune [--dry-run]   # PU2b: environments older than the one before, after a green week,
+                                           # removed only when nothing outside this folder names them and none runs
 
 `run` is the door everything else OpenFist runs on the host with "python" moves to, all in one step once the full suite
 is green on OpenFist's own Python (PLAN 10bc PU1b): the pre-push suite, the night's scripts the service starts (loop.py,
@@ -41,10 +44,12 @@ so the suite runs on the Python the night's scripts run on.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -84,6 +89,8 @@ IMPORT_CHECK = "import fastapi, uvicorn, pydantic, httpx, playwright, zeroconf, 
 START_CHECK = "import fastapi, uvicorn, pydantic"
 RED_WAIT_DAYS = 7      # PU2: a patch whose suite went red is tried again after this long (a red HEAD must not re-download nightly)
 SYNC_TASK = "OpenFist Release Sync"   # scripts/release/sync.py's TASK_NAME: its action names the active environment's pythonw
+GREEN_WEEK_DAYS = 7    # PU2b: environments older than the one before go once the active one has run this long with no rollback
+EGRESS_REPORT_MAX = 50   # PU2b: the egress lines one run reports to the service (a run writes a handful)
 
 Run = Callable[..., Any]
 
@@ -469,7 +476,184 @@ def release_sync(run: Run, python: Optional[str], windows: bool = os.name == "nt
     return "registered again from the new environment"
 
 
-def update(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, dry_run: bool = False) -> Dict[str, Any]:
+# --------------------------------------------------------------------------- PU2b: one egress view; old environments go
+def egress_mark(root: Path) -> int:
+    """Where this run's egress lines will start in egress.jsonl (its size now)."""
+    try:
+        return (root / "egress.jsonl").stat().st_size
+    except OSError:
+        return 0
+
+
+def egress_since(root: Path, mark: int) -> List[Dict[str, Any]]:
+    """The egress lines written after `mark`: the step reports them, and the service puts them in its own egress log
+    (self_loop.host_egress), so one view shows every outbound call. The file stays the record on the PC."""
+    try:
+        with open(root / "egress.jsonl", "rb") as f:
+            f.seek(max(0, int(mark)))
+            data = f.read()
+    except OSError:
+        return []
+    out: List[Dict[str, Any]] = []
+    for ln in data.decode("utf-8", "replace").splitlines():
+        try:
+            item = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(item, dict) and item.get("host"):
+            out.append(item)
+    return out[:EGRESS_REPORT_MAX]
+
+
+def _norm(text: str) -> str:
+    """A path as text in any file (JSON-escaped backslashes, either separator, any case) in one comparable form."""
+    return str(text).replace("\\\\", "/").replace("\\", "/").lower()
+
+
+def claude_context_db() -> Path:
+    """The host agent's record of the repos connected to Claude Code (host_control_main: JOBS_DIR.parent/claude-context)."""
+    jobs = Path(os.getenv("OPENFIST_HOST_JOBS_DIR", "") or (REPO / "evaluation" / "detached"))
+    return jobs.parent / "claude-context" / "claude-context.sqlite"
+
+
+def references(run: Run = quiet_run, windows: bool = os.name == "nt", install_root: Path = REPO,
+               context_db: Optional[Path] = None) -> Optional[List[Tuple[str, str]]]:
+    """(where, text) for every place outside .openfist-python that can name an environment's interpreter: each connected
+    repo's Claude Code settings and MCP config (their hook and headers commands carry the agent's interpreter; the paths
+    come from claude_context's record), the installer's venvs (pyvenv.cfg's home), and the Release Sync task's action.
+    None when the record of connected repos cannot be read: then nothing is removed."""
+    found: List[Tuple[str, str]] = []
+
+    def add(where: str, path: str) -> None:
+        try:
+            found.append((where, Path(path).read_text(encoding="utf-8", errors="replace")))
+        except (OSError, ValueError):
+            pass
+    db = context_db or claude_context_db()
+    if db.is_file():
+        try:
+            with contextlib.closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+                rows = conn.execute("SELECT root, settings, mcp FROM repos").fetchall()
+        except sqlite3.Error:
+            return None
+        for repo, settings, mcp in rows:
+            add(f"{repo}'s Claude Code settings", str(settings or ""))
+            add(f"{repo}'s MCP config", str(mcp or "").split(" (local scope")[0])
+    for cfg in sorted(install_root.glob(".venv-*/pyvenv.cfg")):
+        add(f"the installer's {cfg.parent.name}", str(cfg))
+    if windows:
+        res = run(["schtasks", "/query", "/tn", SYNC_TASK, "/xml"], capture_output=True, text=True, timeout=60)
+        if getattr(res, "returncode", 1) == 0:
+            found.append(("the Release Sync task", getattr(res, "stdout", "") or ""))
+    return found
+
+
+def running_paths(run: Run = quiet_run, windows: bool = os.name == "nt") -> Optional[str]:
+    """Every running process's program (Windows) or command line (elsewhere), as one text; None when it cannot be read."""
+    cmd = (["powershell", "-NoProfile", "-NonInteractive", "-Command",
+            "Get-CimInstance Win32_Process | ForEach-Object { $_.ExecutablePath }"] if windows else ["ps", "-axo", "args="])
+    try:
+        res = run(cmd, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return getattr(res, "stdout", "") or "" if getattr(res, "returncode", 1) == 0 else None
+
+
+def _named(path: Path, texts: List[Tuple[str, str]]) -> List[str]:
+    want = _norm(Path(os.path.abspath(str(path))).as_posix()).rstrip("/") + "/"
+    return [where for where, text in texts if want in _norm(text)]
+
+
+def _remove_dir(path: Path, windows: bool) -> bool:
+    """Gone, or False. On Windows the folder is renamed first: Windows refuses that while a program in it runs."""
+    if not path.exists():
+        return True
+    target = path
+    if windows:
+        target = path.parent / f".removing-{path.name}"
+        try:
+            os.replace(str(path), str(target))
+        except OSError:
+            return False
+    shutil.rmtree(str(target), ignore_errors=True)
+    return not target.exists()
+
+
+def prune(root: Path = ROOT, run: Run = quiet_run, dry_run: bool = False, windows: bool = os.name == "nt",
+          install_root: Path = REPO, context_db: Optional[Path] = None) -> Dict[str, Any]:
+    """PU2b: environments older than the one before (each kept since it was active) are removed, with the patch folder
+    made for them, once the active one has run GREEN_WEEK_DAYS with a green suite and no rollback -- and only when
+    nothing outside this folder names them (references()) and no running process runs from them. A named one is kept and
+    said: connecting Claude Code again in that repo moves its hooks (the night does not: that rotates the repo's key and
+    rewrites his .claude files). Never the active one, the one before, the candidate, or python/ (the first minor's
+    link, which the installer's venvs may name). `dry_run`: says what would go."""
+    rec = load(root)
+    active, previous = rec.get("active"), rec.get("previous")
+    olds = sorted(n for n in rec["envs"] if n.startswith("host-") and n not in (active, previous, rec.get("candidate")))
+    out: Dict[str, Any] = {"removed": [], "kept": {}}
+    if not active or not olds:
+        return out
+    entry = rec["envs"].get(active) or {}
+    week = min(_age_days(rec.get("activated")), _age_days(rec.get("rolled_back")) if rec.get("rolled_back") else float("inf"))
+    if week < GREEN_WEEK_DAYS or not (entry.get("suite") or {}).get("green"):
+        out["kept"] = {n: f"waits for {active}'s green week" for n in olds}
+        return out
+    refs = references(run, windows, install_root, context_db)
+    procs = running_paths(run, windows)
+    if refs is None or procs is None:
+        out["kept"] = {n: "could not read " + ("which repos are connected" if refs is None else "the running programs") for n in olds}
+        return out
+    texts = refs + [("a running program", procs)]
+    for name in olds:
+        env_dir = root / "envs" / name
+        version = str((rec["envs"].get(name) or {}).get("version") or name[len("host-"):])
+        patch = root / f"python-{version}"
+        named = _named(env_dir, texts) + (_named(patch, texts) if _parts(version) else [])
+        if named:
+            out["kept"][name] = "named by " + ", ".join(sorted(set(named)))[:200]
+            continue
+        if dry_run:
+            out.setdefault("would_remove", []).append(name)
+            continue
+        if not _remove_dir(env_dir, windows):
+            out["kept"][name] = "in use: Windows refused to move its folder"
+            continue
+        rec = load(root)
+        rec["envs"].pop(name, None)
+        others = [str(e.get("interpreter") or "") for e in rec["envs"].values()]
+        if _parts(version) and not any(_inside(i, patch) for i in others if i):
+            _remove_dir(patch, windows)
+        rec.setdefault("removed", {})[name] = {"at": _now(), "why": f"older than the one before; {active} ran a green week"}
+        save(root, rec)
+        out["removed"].append(name)
+    return out
+
+
+def update(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, dry_run: bool = False,
+           windows: bool = os.name == "nt") -> Dict[str, Any]:
+    """The night's step: `_update` (the newest patch), then `prune` (old environments); its result carries every egress
+    line the run wrote, on every path (one wrapper, not one per return), for the service's egress log."""
+    mark = egress_mark(root)
+    try:
+        out = _update(root, run, minor, dry_run)
+    except Exception as exc:  # noqa: BLE001 -- a step cut short still reports what it downloaded from where
+        out = {"command": "update", "minor": minor, "dry_run": bool(dry_run), "state": "failed",
+               "summary": f"{type(exc).__name__}: {exc}"[:400]}
+    if out.get("state") != "skipped":
+        try:
+            pruned = prune(root, run, dry_run=dry_run, windows=windows)
+        except Exception as exc:  # noqa: BLE001 -- removing old environments never costs the step its result
+            pruned = {"removed": [], "kept": {}, "error": f"{type(exc).__name__}: {exc}"[:200]}
+        out["pruned"] = pruned
+        gone = pruned.get("removed") or pruned.get("would_remove") or []
+        if gone:
+            verb = "would remove" if dry_run else "removed"
+            out["summary"] = (str(out.get("summary") or "") + f"; {verb} {', '.join(gone)} (older than the one before)")[:400]
+    out["egress"] = egress_since(root, mark)
+    return out
+
+
+def _update(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, dry_run: bool = False) -> Dict[str, Any]:
     """The night's step (scripts/selfimprove/loop.py python): the newest patch of `minor` uv knows, built beside the
     running one, proven by the pre-push suite, switched to only when green (the one before kept); one that fails is
     removed and recorded. The host agent runs the new one from its next start; the night's scripts and the pre-push suite
@@ -574,10 +758,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
         return run_on_own(argv[1:])
     ap = argparse.ArgumentParser(description="OpenFist's own Python, in .openfist-python")
-    ap.add_argument("command", choices=["build", "activate", "rollback", "prove", "status", "interpreter", "update"])
+    ap.add_argument("command", choices=["build", "activate", "rollback", "prove", "status", "interpreter", "update", "prune"])
     ap.add_argument("--minor", default=MINOR, help=f"the Python minor version to build (default {MINOR})")
     ap.add_argument("--env", default=None, help="an environment by name (host-<version>) for activate and prove")
-    ap.add_argument("--dry-run", action="store_true", help="update: say what it would do; download nothing")
+    ap.add_argument("--dry-run", action="store_true", help="update, prune: say what it would do; download or remove nothing")
     a = ap.parse_args(argv)
     if a.command == "build":
         out = build(minor=a.minor)
@@ -591,11 +775,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         out = interpreter(minor=a.minor)
     elif a.command == "update":
         out = update(minor=a.minor, dry_run=a.dry_run)
+    elif a.command == "prune":
+        out = {"command": "prune", "state": "dry_run" if a.dry_run else "pruned", **prune(dry_run=a.dry_run)}
     else:
         out = status()
     print(RESULT_MARK + json.dumps(out), flush=True)
     return 0 if out.get("state") in ("built", "active", "rolled_back", "green", "not_active", "ready", "current", "switched",
-                                     "waiting", "dry_run", "skipped") else 1
+                                     "waiting", "dry_run", "skipped", "pruned") else 1
 
 
 if __name__ == "__main__":

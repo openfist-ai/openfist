@@ -442,3 +442,192 @@ def test_the_scheduler_ticks_when_the_step_is_due():
 
 def test_the_setting_is_declared_for_a_fresh_install():
     assert "#OPENFIST_PYTHON_UPDATE=true" in (REPO / ".env.example").read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- PU2b: one egress view; old environments go
+def _hosts(lines):
+    return sorted({str(x.get("host")) for x in lines})
+
+
+def test_the_step_reports_the_egress_lines_it_wrote_and_none_from_before(root):
+    before = (root / "egress.jsonl").read_text(encoding="utf-8").count("\n")
+    assert before, "the fixture's build wrote lines of its own"
+    out = P.update(root, Fake(root))
+    assert out["state"] == "switched"
+    assert _hosts(out["egress"]) == ["files.pythonhosted.org", "pypi.org", "releases.example.test"], out["egress"]
+    assert len(out["egress"]) == (root / "egress.jsonl").read_text(encoding="utf-8").count("\n") - before
+    assert all(x["credentials"] is False and x["opt_in"] == P.OPT_IN for x in out["egress"])
+    current = P.update(root, Fake(root, listing=("3.13.16",), have="3.13.16"))
+    assert current["state"] == "current" and _hosts(current["egress"]) == ["files.pythonhosted.org", "pypi.org"], \
+        "its own uv brought up to date is a download too"
+
+
+def test_a_step_cut_short_still_reports_what_it_downloaded(root, monkeypatch):
+    def broken(*a, **k):
+        P.egress(root, "releases.example.test")
+        raise OSError("disk full")
+    monkeypatch.setattr(P, "_update", broken)
+    out = P.update(root, Fake(root))
+    assert out["state"] == "failed" and "disk full" in out["summary"]
+    assert _hosts(out["egress"]) == ["releases.example.test"]
+
+
+def test_the_night_step_puts_the_egress_lines_at_the_top_of_its_result(night, monkeypatch):
+    class Runtime:
+        @staticmethod
+        def update(dry_run=False):
+            return {"state": "current", "summary": "Python 3.13.16 is the newest", "egress": [{"host": "pypi.org"}]}
+    monkeypatch.setattr(L, "_pyruntime", lambda: Runtime)
+    _code, out = night["go"]()
+    assert out["egress"] == [{"host": "pypi.org"}] and "egress" not in out["python"]
+
+
+class EgressPorts(Ports):
+    def __init__(self, db):
+        super().__init__(db)
+        self.egress = []
+
+    def record_egress(self, **fields):
+        self.egress.append(fields)
+
+
+def test_the_service_puts_every_egress_line_a_step_reports_in_its_own_egress_log(db):
+    row = S.arm(db, mode="python", now=NIGHT)
+    S._set(db, row["id"], status="running", started_at=S._iso(NIGHT), log="L")
+    ports = EgressPorts(db)
+    lines = [{"at": "2026-12-09T12:40:00Z", "host": "releases.astral.sh", "tool": "pyruntime", "opt_in": "python:runtime",
+              "reason": "the owner's words", "credentials": False}, {"host": ""}, "junk", {"host": "pypi.org"}]
+    ports.log_text = S.RESULT_MARK + json.dumps({"state": "switched", "summary": "3.13.15 -> 3.13.16", "egress": lines}) + "\n"
+    asyncio.run(S.collect(db, ports, S.current(db), now=NIGHT + timedelta(minutes=30)))
+    assert [e["server"] for e in ports.egress] == ["releases.astral.sh", "pypi.org"]
+    first = ports.egress[0]
+    assert first["allowed"] is True and first["classification"] == "internet" and first["tool"] == "pyruntime"
+    assert first["opt_in"] == "python:runtime" and first["at"] == datetime(2026, 12, 9, 12, 40, tzinfo=timezone.utc).timestamp()
+    assert "at" not in ports.egress[1], "a line with no time is logged as now"
+    assert S.host_egress(Ports(db), {"egress": lines}) == 0, "ports without an egress log: nothing, no error"
+    assert S.host_egress(ports, {"egress": "not a list"}) == 0
+
+
+def test_the_service_records_a_steps_egress_whatever_the_mode():
+    src = (REPO / "openfist-service" / "self_loop.py").read_text(encoding="utf-8")
+    body = src[src.index("async def collect("):src.index("def host_egress(")]
+    call = body.index("host_egress(ports, result)")
+    assert body[body.rindex("\n", 0, call) + 1:call] == "    ", "one door for every mode, not inside a mode's branch"
+
+
+def _with_programs(fake, text, code=0):
+    def run(cmd, **kw):
+        if str(cmd[0]) in ("ps", "powershell"):
+            return SimpleNamespace(returncode=code, stdout=text, stderr="")
+        return fake(cmd, **kw)
+    return run
+
+
+@pytest.fixture
+def aged(root, tmp_path):
+    """host-3.13.15 (in python/), then 16, 17 and 18 switched to by the night: 18 active, 17 the one before, 15 and 16
+    older; 18 has run eight days."""
+    for v in ("3.13.16", "3.13.17", "3.13.18"):
+        assert P.update(root, Fake(root, listing=(v,)))["state"] == "switched"
+    rec = P.load(root)
+    rec["activated"] = (datetime.now(timezone.utc) - timedelta(days=8)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    P.save(root, rec)
+    kw = {"windows": False, "install_root": tmp_path / "install", "context_db": tmp_path / "no-repos.sqlite"}
+    (tmp_path / "install").mkdir()
+    return root, kw
+
+
+def test_environments_older_than_the_one_before_go_after_a_green_week_with_their_patch_folders(aged):
+    root, kw = aged
+    out = P.prune(root, Fake(root), **kw)
+    assert out["removed"] == ["host-3.13.15", "host-3.13.16"] and out["kept"] == {}, out
+    rec = P.load(root)
+    assert sorted(rec["envs"]) == ["host-3.13.17", "host-3.13.18"] and rec["active"] == "host-3.13.18"
+    assert sorted(rec["removed"]) == ["host-3.13.15", "host-3.13.16"]
+    assert not (root / "envs" / "host-3.13.15").exists() and not (root / "python-3.13.16").exists()
+    assert (root / "python").is_dir(), "python/ (the first minor's link, the installer's venvs may name it) never goes"
+    assert P.env_python(root / "envs" / "host-3.13.17").is_file() and (root / "python-3.13.17").is_dir()
+    assert P.rollback(root)["to"] == "host-3.13.17", "the one before still rolls back"
+
+
+def test_nothing_goes_before_the_active_one_has_run_a_green_week(aged):
+    root, kw = aged
+    rec = P.load(root)
+    rec["activated"] = P._now()
+    P.save(root, rec)
+    out = P.prune(root, Fake(root), **kw)
+    assert out["removed"] == [] and "green week" in out["kept"]["host-3.13.15"]
+    rec = P.load(root)
+    rec["activated"], rec["rolled_back"] = "2026-01-01T00:00:00Z", P._now()
+    P.save(root, rec)
+    assert P.prune(root, Fake(root), **kw)["removed"] == [], "a rollback inside the week starts it again"
+    rec = P.load(root)
+    rec["rolled_back"] = None
+    rec["envs"]["host-3.13.18"]["suite"]["green"] = False
+    P.save(root, rec)
+    assert P.prune(root, Fake(root), **kw)["removed"] == [], "a red suite is no green week"
+
+
+def test_an_environment_a_connected_repos_claude_code_hook_names_is_kept_and_said(aged, tmp_path):
+    import contextlib
+    import sqlite3
+    root, kw = aged
+    settings = tmp_path / "repo" / ".claude" / "settings.local.json"
+    settings.parent.mkdir(parents=True)
+    exe = str(P.env_python(root / "envs" / "host-3.13.16")).replace("/", "\\")
+    settings.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": f'"{exe}" client.py'}]}]}}),
+                        encoding="utf-8")
+    with contextlib.closing(sqlite3.connect(str(kw["context_db"]))) as conn:
+        conn.execute("CREATE TABLE repos (root TEXT, settings TEXT, mcp TEXT)")
+        conn.execute("INSERT INTO repos VALUES (?,?,?)", ("D:/repo", str(settings), str(tmp_path / "missing.json") + " (local scope for D:/repo)"))
+        conn.commit()
+    out = P.prune(root, Fake(root), **kw)
+    assert out["removed"] == ["host-3.13.15"] and "D:/repo's Claude Code settings" in out["kept"]["host-3.13.16"], out
+    assert (root / "envs" / "host-3.13.16").is_dir() and (root / "python-3.13.16").is_dir()
+
+
+def test_one_the_installers_venv_or_a_running_program_names_is_kept(aged, tmp_path):
+    root, kw = aged
+    cfg = kw["install_root"] / ".venv-service" / "pyvenv.cfg"
+    cfg.parent.mkdir()
+    cfg.write_text("home = " + str(root / "python-3.13.16" / "cpython-3.13-x") + "\n", encoding="utf-8")
+    running = str(P.env_python(root / "envs" / "host-3.13.15")) + " host_control_main.py\n"
+    out = P.prune(root, _with_programs(Fake(root), running), **kw)
+    assert out["removed"] == [], out
+    assert "running program" in out["kept"]["host-3.13.15"] and ".venv-service" in out["kept"]["host-3.13.16"]
+
+
+def test_when_who_names_them_cannot_be_read_nothing_goes(aged, tmp_path):
+    root, kw = aged
+    out = P.prune(root, _with_programs(Fake(root), "", code=1), **kw)
+    assert out["removed"] == [] and "running programs" in out["kept"]["host-3.13.15"]
+    kw["context_db"].write_text("not a database", encoding="utf-8")
+    out = P.prune(root, Fake(root), **kw)
+    assert out["removed"] == [] and "connected" in out["kept"]["host-3.13.15"]
+
+
+def test_on_windows_a_folder_windows_will_not_move_is_in_use_and_kept(aged, monkeypatch):
+    root, kw = aged
+    kw["windows"] = True
+    def refuse(src, dst):
+        raise PermissionError("in use")
+    monkeypatch.setattr(P.os, "replace", refuse)
+    out = P.prune(root, Fake(root), **kw)
+    assert out["removed"] == [] and out["kept"]["host-3.13.15"].startswith("in use"), out
+    assert (root / "envs" / "host-3.13.15").is_dir()
+
+
+def test_a_dry_run_says_what_would_go_and_removes_nothing(aged):
+    root, kw = aged
+    out = P.prune(root, Fake(root), dry_run=True, **kw)
+    assert out["would_remove"] == ["host-3.13.15", "host-3.13.16"] and out["removed"] == []
+    assert sorted(P.load(root)["envs"]) == ["host-3.13.15", "host-3.13.16", "host-3.13.17", "host-3.13.18"]
+
+
+def test_the_night_step_prunes_after_its_update_and_says_so(aged, monkeypatch):
+    root, kw = aged
+    real = P.prune
+    monkeypatch.setattr(P, "prune", lambda r, run, dry_run=False, windows=False: real(r, run, dry_run=dry_run, **kw))
+    out = P.update(root, Fake(root, listing=("3.13.18",)))
+    assert out["state"] == "current" and out["pruned"]["removed"] == ["host-3.13.15", "host-3.13.16"], out
+    assert "removed host-3.13.15, host-3.13.16 (older than the one before)" in out["summary"]
