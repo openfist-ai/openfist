@@ -95,6 +95,9 @@ STEPS = [
     # 2026-10-01: the stack's own chat server needs a registration token; an upgrade gets one here, never by hand (11cw).
     ("stack secrets the installer would have made are generated on an upgrade (11cw)", "function Ensure-StackSecrets", "ensure_stack_secrets()"),
     ("every start adds the settings a newer build knows about (11ft)", "function Ensure-EnvSettings", "ensure_env_settings()"),
+    # 2026-12-11, 10bc PU3 part 2b: a venv built here is on OpenFist's own interpreter and reads the host lock of its minor
+    ("the fallback venv's base is OpenFist's own interpreter first", "print(sys._base_executable)", "print(sys._base_executable)"),
+    ("the fallback venvs read the lock of their Python's minor", "function Get-LockArgs", "lock_for()"),
 ]
 
 

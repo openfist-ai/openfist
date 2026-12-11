@@ -408,7 +408,17 @@ find_native_ollama() {
 }
 
 find_base_python() {
-  local n
+  local n named own
+  # 10bc PU3 part 2b (install.py's new_venv_base, PU1c): OpenFist's own interpreter first -- the base of the environment
+  # the agent pointer names -- so a venv built here is on the minor the host lock is for; then the PC's Python.
+  # Keep start-stack.ps1's Find-BasePython identical.
+  if [[ -f "${ROOT_DIR}/.openfist-python/agent-python.txt" ]]; then
+    named="$(head -n 1 "${ROOT_DIR}/.openfist-python/agent-python.txt" | tr -d '\r')"
+    if [[ -n "${named}" && -x "${named}" ]]; then
+      own="$("${named}" -c 'import sys; print(sys._base_executable)' 2>/dev/null || true)"
+      if [[ -n "${own}" && -x "${own}" ]]; then printf '%s\n' "${own}"; return 0; fi
+    fi
+  fi
   for n in python3 python; do
     if command -v "${n}" >/dev/null 2>&1 && [[ "$("${n}" -c 'import sys; print(sys.version_info[0])' 2>/dev/null)" == "3" ]]; then
       command -v "${n}"; return 0
@@ -417,10 +427,20 @@ find_base_python() {
   return 1
 }
 
+lock_for() {
+  # 10bc PU3 part 2b: prints locks/host-py<minor>.txt for this Python's minor when that lock exists (it covers the
+  # service's and the runner's requirements: scripts/pylocks.py's "host"); nothing for another minor (as written).
+  # Keep start-stack.ps1's Get-LockArgs identical.
+  local minor
+  minor="$("$1" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+  if [[ -n "${minor}" && -f "${ROOT_DIR}/locks/host-py${minor}.txt" ]]; then printf '%s' "${ROOT_DIR}/locks/host-py${minor}.txt"; fi
+  return 0
+}
+
 ensure_native_venv() {
   # Prints the venv's python. 11bo: install.py builds these ahead of time, but "you pulled and did
   # not re-run the installer" is exactly the day the fallback is needed -- build them here too.
-  local venv="$1" req="$2" label="$3" py="$1/bin/python" base
+  local venv="$1" req="$2" label="$3" py="$1/bin/python" base lock_c
   if [[ -x "${py}" ]]; then printf '%s' "${py}"; return 0; fi
   if ! base="$(find_base_python)"; then
     echo "[FAIL] ${label} venv is missing and no Python 3 was found to build it" >&2
@@ -430,7 +450,8 @@ ensure_native_venv() {
   "${base}" -m venv "${venv}" >&2 || return 1
   if [[ -f "${req}" ]]; then
     "${py}" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
-    if ! "${py}" -m pip install --quiet -r "${req}" >&2; then
+    lock_c="$(lock_for "${py}")"
+    if ! "${py}" -m pip install --quiet -r "${req}" ${lock_c:+-c "${lock_c}"} >&2; then
       echo "[FAIL] pip install failed for ${label} -- see the output above" >&2
       return 1
     fi

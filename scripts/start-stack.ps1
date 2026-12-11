@@ -691,6 +691,18 @@ function Test-NativeServiceStale {
 
 # --------------------------------------------------------------------------- preflight
 function Find-BasePython {
+    # 10bc PU3 part 2b (install.py's new_venv_base, PU1c): OpenFist's own interpreter first -- the base of the environment
+    # the agent pointer names -- so a venv built here is on the minor the host lock is for; then the PC's Python.
+    # Keep start-stack.sh's find_base_python identical.
+    $pointer = Join-Path $rootDir ".openfist-python\agent-python.txt"
+    if (Test-Path -LiteralPath $pointer) {
+        $named = "$(Get-Content -LiteralPath $pointer -TotalCount 1)".Trim()
+        if ($named -and (Test-Path -LiteralPath $named)) {
+            $own = ""
+            try { $own = ("" + (& $named -c "import sys; print(sys._base_executable)" 2>$null)).Trim() } catch { $own = "" }
+            if ($own -and (Test-Path -LiteralPath $own)) { return $own }
+        }
+    }
     foreach ($name in @("python", "python3")) {
         $cmd = Get-Command $name -ErrorAction SilentlyContinue
         if ($cmd) {
@@ -708,6 +720,18 @@ function Find-BasePython {
         }
     }
     return $null
+}
+
+function Get-LockArgs {
+    # 10bc PU3 part 2b: `-c locks\host-py<minor>.txt` for this Python's minor when that lock exists (it covers the service's
+    # and the runner's requirements: scripts\pylocks.py's "host"), so a venv built here gets the versions the suite proved;
+    # none for another minor (as written). Keep start-stack.sh's lock_for identical.
+    param([string]$Python)
+    $minor = ""
+    try { $minor = ("" + (& $Python -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)).Trim() } catch { $minor = "" }
+    $lock = Join-Path $rootDir "locks\host-py$minor.txt"
+    if ($minor -and (Test-Path -LiteralPath $lock)) { return @("-c", $lock) }
+    return @()
 }
 
 function Ensure-NativeVenv {
@@ -730,7 +754,8 @@ function Ensure-NativeVenv {
     }
     if (Test-Path $Requirements) {
         & $py -m pip install --quiet --upgrade pip 2>$null | Out-Null
-        & $py -m pip install --quiet -r $Requirements
+        $lockArgs = @(Get-LockArgs -Python $py)
+        & $py -m pip install --quiet -r $Requirements @lockArgs
         if ($LASTEXITCODE -ne 0) {
             Write-Host "[FAIL] pip install failed for $Label -- see the output above" -ForegroundColor Red
             return $null

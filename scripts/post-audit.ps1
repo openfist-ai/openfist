@@ -18,6 +18,16 @@ param(
 if (-not $Label) { $Label = "run-" + (Get-Date -Format "MMdd-HHmm") }
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
+
+function Get-LockArgs {
+    # 10bc PU3 part 2b: `-c locks\host-py<minor>.txt` for this Python's minor when that lock exists (the versions the
+    # suite proved, scripts\pylocks.py); none for another minor (as written)
+    param([string]$Python)
+    $minor = ("" + (& $Python -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)).Trim()
+    $lock = Join-Path $root "locks\host-py$minor.txt"
+    if ($minor -and (Test-Path -LiteralPath $lock)) { return @("-c", $lock) }
+    return @()
+}
 Set-Location $root
 New-Item -ItemType Directory -Force -Path (Join-Path $root "evaluation") | Out-Null
 $ts = Get-Date -Format "yyyyMMdd-HHmmss"
@@ -49,7 +59,8 @@ Write-Host ("openfist health: " + $(if ($ok) { "OK" } else { "NOT READY after 5 
 
 Step "2/4 Restart host-control agent"
 Write-Host "installing host-control-agent requirements (adds uiautomation for the UI tree tools)..."
-python -m pip install --quiet -r host-control-agent\requirements.txt
+$lockArgs = @(Get-LockArgs "python")
+python -m pip install --quiet -r host-control-agent\requirements.txt @lockArgs
 Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*host_control_main.py*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 1
 Start-Process -FilePath "powershell" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$root\scripts\start-host-control.ps1`"" -WindowStyle Hidden | Out-Null
@@ -85,7 +96,7 @@ try {
 if (-not $SkipBench) {
     Step "4/4 Benchmark baseline ($Repeats repeats) - this takes a while; leave the desktop alone"
     $py = if (Test-Path ".venv\Scripts\python.exe") { ".venv\Scripts\python.exe" } else { "python" }
-    & $py -c "import httpx" 2>$null; if ($LASTEXITCODE -ne 0) { & $py -m pip install --quiet httpx }
+    & $py -c "import httpx" 2>$null; if ($LASTEXITCODE -ne 0) { $lockArgs = @(Get-LockArgs $py); & $py -m pip install --quiet httpx @lockArgs }
     $envRoot = (Select-String -Path .env -Pattern '^OPENFIST_HOST_FILE_ROOT=(.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value })
     if ($envRoot) { $env:OPENFIST_HOST_FILE_ROOT = $envRoot } else { $env:OPENFIST_HOST_FILE_ROOT = Join-Path $root "host-control-agent\host-files" }
     $envKey = (Select-String -Path .env -Pattern '^OPENFIST_HOST_CONTROL_API_KEY=(.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value })

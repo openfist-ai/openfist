@@ -45,7 +45,11 @@ if (-not (Test-Path $py)) {
     Write-Host "creating $venv with $base ..."
     & $base -m venv $venv
     & $py -m pip install --quiet --upgrade pip
-    & $py -m pip install --quiet -r openfist-service\requirements.txt pytest
+    # 10bc PU3 part 2b: the lock of this Python's minor constrains the install (the versions the suite proved), when one exists
+    $lockArgs = @(); $pyMinor = ""
+    try { $pyMinor = ("" + (& $py -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)).Trim() } catch { $pyMinor = "" }
+    if ($pyMinor -and (Test-Path (Join-Path $root "locks\host-py$pyMinor.txt"))) { $lockArgs = @("-c", (Join-Path $root "locks\host-py$pyMinor.txt")) }
+    & $py -m pip install --quiet -r openfist-service\requirements.txt pytest @lockArgs
 }
 
 Write-Host ""

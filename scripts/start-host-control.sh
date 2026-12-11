@@ -42,6 +42,15 @@ if [[ -f "${POINTER}" ]]; then
   fi
 fi
 echo "[info] Python: ${PY}"
+# 10bc PU3 part 2b: every install of the agent's requirements here is constrained by the lock of this Python's minor
+# (locks/host-py<minor>.txt, scripts/pylocks.py): the versions the suite proved. No lock for that minor = as written.
+# Keep start-host-control.ps1's $lockArgs identical. (${LOCK_C:+...} is empty when unset, under set -u and bash 3.2.)
+LOCK_C=""
+PY_MINOR="$("${PY}" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+if [[ -n "${PY_MINOR}" && -f "${ROOT_DIR}/locks/host-py${PY_MINOR}.txt" ]]; then
+  LOCK_C="${ROOT_DIR}/locks/host-py${PY_MINOR}.txt"
+  echo "[info] package lock: ${LOCK_C}"
+fi
 
 # W2.0: --staging runs a SECOND agent from this tree on 8092 (own jobs folder and log under evaluation/staging, no LAN
 # beacon, no address note) so new agent code can be tried without restarting the production agent on 8091.
@@ -84,7 +93,7 @@ fi
 
 if [[ "${INSTALL_DEPS}" == "true" ]]; then
   echo "[step] Installing host-control-agent dependencies..."
-  "${PY}" -m pip install -r requirements.txt
+  "${PY}" -m pip install -r requirements.txt ${LOCK_C:+-c "${LOCK_C}"}
 fi
 
 # ---------- auto-defaults for OPENFIST_HOST_ALLOWED_PATHS ----------
@@ -122,7 +131,7 @@ missing_deps="$("${PY}" deps_check.py requirements.txt 2>/dev/null || true)"
 if [[ -n "${missing_deps}" ]]; then
   echo "[step] Installing new host-control-agent dependencies: $(echo ${missing_deps})"
   # shellcheck disable=SC2086 -- one requirement per word, as deps_check.py prints them
-  "${PY}" -m pip install -q ${missing_deps} >/dev/null 2>&1 || echo "[warn] could not install: $(echo ${missing_deps}); the agent starts without them"
+  "${PY}" -m pip install -q ${missing_deps} ${LOCK_C:+-c "${LOCK_C}"} >/dev/null 2>&1 || echo "[warn] could not install: $(echo ${missing_deps}); the agent starts without them"
 fi
 
 # Ensure the selected Playwright browser binary is installed

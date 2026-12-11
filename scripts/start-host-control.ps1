@@ -104,10 +104,18 @@ if (Test-Path $pointer) {
     }
 }
 Write-Host "[info] Python: $py"
+# 10bc PU3 part 2b: every install of the agent's requirements here is constrained by the lock of this Python's minor
+# (locks\host-py<minor>.txt, scripts\pylocks.py): the versions the suite proved. No lock for that minor = as written.
+# Keep start-host-control.sh's LOCK_C identical.
+$lockArgs = @()
+$pyMinor = ""
+try { $pyMinor = ("" + (& $py -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)).Trim() } catch { $pyMinor = "" }
+$lockFile = Join-Path $rootDir "locks\host-py$pyMinor.txt"
+if ($pyMinor -and (Test-Path -LiteralPath $lockFile)) { $lockArgs = @("-c", $lockFile); Write-Host "[info] package lock: $lockFile" }
 
 if ($InstallDeps) {
     Write-Host "[step] Installing host-control-agent dependencies..."
-    & $py -m pip install -r requirements.txt
+    & $py -m pip install -r requirements.txt @lockArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Failed installing host-control-agent dependencies."
     }
@@ -209,7 +217,7 @@ $missingDeps = @()
 try { $missingDeps = @(& $py deps_check.py requirements.txt 2>$null | Where-Object { $_ -and $_.Trim() }) } catch { }
 if ($missingDeps.Count -gt 0) {
     Write-Host "[step] Installing new host-control-agent dependencies: $($missingDeps -join ', ')"
-    try { & $py -m pip install -q @missingDeps 2>&1 | Out-Null } catch { Write-Host "[warn] pip install: $_" }
+    try { & $py -m pip install -q @missingDeps @lockArgs 2>&1 | Out-Null } catch { Write-Host "[warn] pip install: $_" }
     if ($LASTEXITCODE -ne 0) { Write-Host "[warn] could not install $($missingDeps -join ', ') (pip exit $LASTEXITCODE); the agent starts without them" }
 }
 Write-Host "[step] Ensuring Playwright $($env:OPENFIST_BROWSER_ENGINE) browser is installed..."

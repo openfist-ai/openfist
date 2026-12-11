@@ -655,6 +655,28 @@ def pip_install(python: Path, packages: Sequence[str], timeout: int = 3600) -> s
     return run([str(python), "-m", "pip", "install", "--quiet", *packages], timeout=timeout)
 
 
+def lock_args(python: Path) -> Tuple[List[str], str]:
+    """PU3 part 2b (11ga): `-c locks/host-py<minor>.txt` when the lock of this Python's minor exists (it covers the
+    agent's, the service's, the runner's and the tests' requirements: scripts/pylocks.py's "host"), so a native venv gets
+    the versions the suite proved; else nothing, and why. The minor is asked of the Python itself."""
+    done = run([str(python), "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], timeout=120)
+    minor = (done.stdout or "").strip() if done.returncode == 0 else ""
+    if not re.fullmatch(r"\d+\.\d+", minor):
+        return [], "unlocked: could not ask the Python its version"
+    lock = REPO / "locks" / f"host-py{minor}.txt"
+    if lock.is_file():
+        return ["-c", str(lock)], f"locked to {lock.relative_to(REPO).as_posix()}"
+    return [], f"unlocked: no lock for Python {minor}"
+
+
+def install_requirements(python: Path, files: Sequence[Path], timeout: int = 3600) -> Tuple[subprocess.CompletedProcess, str]:
+    """The one way the installer installs a requirements file the host lock covers (tests/test_pu3_locks.py fails on a
+    pip_install of one that bypasses it): each file as written, constrained by the lock of the Python's minor."""
+    args, said = lock_args(python)
+    reqs = [a for f in files if f.is_file() for a in ("-r", str(f))]
+    return pip_install(python, reqs + args, timeout=timeout), said
+
+
 # ----------------------------------------------------------------------------- OpenFist's own Python (11ga, PLAN 10bc PU1c)
 
 # The image venv's minor: torch's CUDA index (cu121) has no wheels past 3.12 -- the same reason start-image-backend.ps1
@@ -1117,22 +1139,14 @@ def install_host_agent(base_python: str, env: Dict[str, str], report: Report,
         return
     say("installing host control agent dependencies")
     requirements = agent_dir / "requirements.txt"
-    packages: List[str] = []
-    if requirements.is_file():
-        for line in requirements.read_text(encoding="utf-8").splitlines():
-            entry = line.strip()
-            if not entry or entry.startswith("#"):
-                continue
-            # uiautomation is a Windows-only UI automation binding; it has no macOS/Linux wheel.
-            if entry.lower().startswith("uiautomation") and not IS_WINDOWS:
-                continue
-            packages.append(entry)
+    packages = _requirements_list(requirements)   # uiautomation carries its Windows marker (PU3 part 1): pip skips it elsewhere
+    locked = ""
     if packages:
-        done = pip_install(python, packages)
+        done, locked = install_requirements(python, [requirements])
         if done.returncode != 0:
             report.add("host agent deps", Report.FAIL, (done.stderr or done.stdout).strip()[-300:])
             return
-    report.add("host agent deps", Report.OK, f"{len(packages)} packages")
+    report.add("host agent deps", Report.OK, f"{len(packages)} packages" + (f" ({locked})" if packages else ""))
 
     browsers = run([str(python), "-m", "playwright", "install", "chromium"], timeout=1800)
     report.add("playwright chromium", Report.OK if browsers.returncode == 0 else Report.WARN,
@@ -1213,22 +1227,22 @@ def install_native_fallback_venvs(base_python: str, report: Report) -> None:
     python = ensure_venv(venv, new_venv_base(venv, base_python, report), report, "native service venv")
     if python is not None:
         packages = _requirements_list(service_dir / "requirements.txt")
-        done = pip_install(python, packages) if packages else None
+        done, locked = install_requirements(python, [service_dir / "requirements.txt"]) if packages else (None, "")
         if done is not None and done.returncode != 0:
             report.add("native service deps", Report.FAIL, (done.stderr or done.stdout).strip()[-300:])
         else:
-            report.add("native service deps", Report.OK, f"{len(packages)} packages (.venv-service)")
+            report.add("native service deps", Report.OK, f"{len(packages)} packages (.venv-service{'; ' + locked if locked else ''})")
 
     if (runner_dir / "runner_main.py").is_file():
         venv = REPO / ".venv-runner"
         python = ensure_venv(venv, new_venv_base(venv, base_python, report), report, "native runner venv")
         if python is not None:
             packages = _requirements_list(runner_dir / "requirements.txt")
-            done = pip_install(python, packages) if packages else None
+            done, locked = install_requirements(python, [runner_dir / "requirements.txt"]) if packages else (None, "")
             if done is not None and done.returncode != 0:
                 report.add("native runner deps", Report.FAIL, (done.stderr or done.stdout).strip()[-300:])
             else:
-                report.add("native runner deps", Report.OK, f"{len(packages)} packages (.venv-runner)")
+                report.add("native runner deps", Report.OK, f"{len(packages)} packages (.venv-runner{'; ' + locked if locked else ''})")
 
     ollama = native_ollama_path()
     if ollama:

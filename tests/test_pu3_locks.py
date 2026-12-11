@@ -204,3 +204,148 @@ def test_only_pylocks_compiles_and_the_locks_are_out_of_the_nights_reach():
     for p in ("scripts/pylocks.py", "locks/host-py3.13.txt", "openfist-service/requirements.lock.txt",
               "openfist-runner/requirements.lock.txt"):
         assert self_improve.is_protected(p), p
+
+
+# --------------------------------------------------------------------------- PU3 part 2b: the native installs read the lock
+# Read 2026-12-11: the four requirement files the host lock covers were installed natively in seven places with no lock
+# (the installer's agent and fallback venvs, start-stack's fallback, start-host-control's -InstallDeps and its
+# missing-dependency install, test-all, post-audit), so a native venv took whatever was newest that day.
+
+NATIVE_UNLOCKED = {
+    # file: why its pip installs carry no lock (every other pip install in scripts/*.ps1, *.sh does)
+    "start-image-backend.ps1": "the image venv: torch from torch's own CUDA index and the image's own libraries; no lock "
+                               "covers them yet (like the voice image, pylocks.UNLOCKED_IMAGES)",
+}
+LOCK_MARKERS = ("@lockArgs", '${LOCK_C:+-c "${LOCK_C}"}', '${lock_c:+-c "${lock_c}"}')
+
+
+def _install_lines():
+    out = []
+    for path in sorted(list((REPO / "scripts").glob("*.ps1")) + list((REPO / "scripts").glob("*.sh"))):
+        for n, line in enumerate(path.read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1):
+            body = line.strip()
+            if "pip install" not in body or body.startswith(("#", "Write-Host", "echo")):
+                continue
+            if re.search(r"pip install (--quiet |-q )?--upgrade (pip|uv)\b", body):
+                continue   # pip or uv itself, not a requirement
+            out.append((path.name, n, body))
+    return out
+
+
+def test_every_native_pip_install_in_the_scripts_reads_the_lock_or_is_named():
+    lines = _install_lines()
+    files = {f for f, _, _ in lines}
+    assert {"start-stack.ps1", "start-stack.sh", "start-host-control.ps1", "start-host-control.sh", "test-all.ps1",
+            "post-audit.ps1"} <= files, "the scan found the native installs"
+    bad = [f"{f}:{n}: {b[:120]}" for f, n, b in lines if f not in NATIVE_UNLOCKED and not any(m in b for m in LOCK_MARKERS)]
+    assert not bad, "a native pip install without the lock of its Python's minor: " + "; ".join(bad)
+    assert set(NATIVE_UNLOCKED) <= files, "a named exception that installs nothing any more: drop it"
+
+
+def test_the_host_lock_covers_every_requirements_file_a_native_install_reads():
+    covered = set(pylocks.entry("host")["inputs"])
+    assert {"host-control-agent/requirements.txt", "openfist-service/requirements.txt", "openfist-runner/requirements.txt",
+            "tests/requirements.txt"} <= covered
+
+
+def _installer():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("openfist_install_pu3", REPO / "scripts" / "install.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["openfist_install_pu3"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_installer_installs_a_locked_requirements_file_through_one_door():
+    import ast
+    src = (REPO / "scripts" / "install.py").read_text(encoding="utf-8")
+    callers = []
+    for fn in ast.walk(ast.parse(src)):
+        if isinstance(fn, ast.FunctionDef):
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "pip_install":
+                    callers.append(fn.name)
+    assert "install_requirements" in callers
+    assert set(callers) <= {"install_requirements", "install_image_backend"}, \
+        "pip_install outside the lock door (install_image_backend installs torch and the image's libraries): " + str(callers)
+    for name in ("def install_host_agent(", "def install_native_fallback_venvs("):
+        body = src[src.index(name):]
+        body = body[:body.index("\ndef ", 1)]
+        assert "install_requirements(" in body, name
+
+
+@pytest.mark.parametrize("said,args,why", [
+    ("3.13\n", ["-c", str(REPO / "locks" / "host-py3.13.txt")], "locked to locks/host-py3.13.txt"),
+    ("3.9\n", [], "unlocked: no lock for Python 3.9"),
+    ("", [], "unlocked: could not ask the Python its version"),
+])
+def test_the_lock_is_the_one_of_the_installing_pythons_minor(monkeypatch, said, args, why):
+    inst = _installer()
+    assert (REPO / "locks" / "host-py3.13.txt").is_file()
+    calls = []
+
+    def fake_run(cmd, **k):
+        calls.append(list(cmd))
+        return inst.subprocess.CompletedProcess(cmd, 0 if said else 1, said, "")
+    monkeypatch.setattr(inst, "run", fake_run)
+    assert inst.lock_args(Path("venv-python")) == (args, why)
+    assert calls == [["venv-python", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"]], "asked of the Python itself"
+
+
+def test_install_requirements_passes_each_file_and_the_lock(monkeypatch, tmp_path):
+    inst = _installer()
+    req = tmp_path / "requirements.txt"
+    req.write_text("fastapi==0.116.1\n", encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(inst, "run", lambda cmd, **k: inst.subprocess.CompletedProcess(cmd, 0, "3.13\n", ""))
+    monkeypatch.setattr(inst, "pip_install", lambda py, pk, timeout=0: seen.append(list(pk)) or inst.subprocess.CompletedProcess([], 0, "", ""))
+    done, said = inst.install_requirements(Path("py"), [req, tmp_path / "missing.txt"])
+    assert seen == [["-r", str(req), "-c", str(REPO / "locks" / "host-py3.13.txt")]] and said.startswith("locked")
+
+
+def test_start_stacks_fallback_tries_openfists_interpreter_first_on_both_sides():
+    ps1 = (REPO / "scripts" / "start-stack.ps1").read_text(encoding="utf-8-sig")
+    sh = (REPO / "scripts" / "start-stack.sh").read_text(encoding="utf-8")
+    body = ps1[ps1.index("function Find-BasePython"):ps1.index("function Get-LockArgs")]
+    assert body.index("agent-python.txt") < body.index("Get-Command $name") and "sys._base_executable" in body
+    body = sh[sh.index("find_base_python() {"):sh.index("lock_for() {")]
+    assert body.index("agent-python.txt") < body.index("command -v") and "sys._base_executable" in body
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not Path("/bin/bash").exists(), reason="runs start-stack.sh's functions with a fake python")
+@pytest.mark.parametrize("minor,locked", [("3.13", True), ("3.9", False)])
+def test_start_stack_sh_builds_on_openfists_interpreter_and_reads_its_lock(tmp_path, minor, locked):
+    import subprocess
+    sh = (REPO / "scripts" / "start-stack.sh").read_text(encoding="utf-8")
+    funcs = sh[sh.index("find_base_python() {"):sh.index("read_dotenv_pairs() {")]
+    root = tmp_path / "root"
+    (root / "locks").mkdir(parents=True)
+    (root / "locks" / "host-py3.13.txt").write_text("fastapi==0.116.1\n", encoding="utf-8")
+    calls = tmp_path / "calls.txt"
+    base = tmp_path / "base" / "python"
+    base.parent.mkdir()
+    # the fake base python: `-m venv DIR` makes DIR/bin/python (the same fake); `-c` answers the minor; pip is recorded
+    fake = ('#!/bin/sh\necho "$*" >> "%s"\n'
+            'if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then mkdir -p "$3/bin"; cp "$0" "$3/bin/python"; exit 0; fi\n'
+            'case "$2" in *_base_executable*) echo "%s";; *version_info*) echo "%s";; esac\nexit 0\n') % (calls, base, minor)
+    base.write_text(fake, encoding="utf-8")
+    base.chmod(0o755)
+    env_py = root / ".openfist-python" / "envs" / "host" / "bin" / "python"
+    env_py.parent.mkdir(parents=True)
+    env_py.write_text(fake, encoding="utf-8")
+    env_py.chmod(0o755)
+    (root / ".openfist-python" / "agent-python.txt").write_text(str(env_py) + "\r\n", encoding="utf-8")
+    req = root / "req.txt"
+    req.write_text("fastapi\n", encoding="utf-8")
+    script = tmp_path / "t.sh"
+    script.write_text("set -euo pipefail\nROOT_DIR=%s\n%s\nensure_native_venv %s %s svc\n" % (root, funcs, root / ".venv-x", req),
+                      encoding="utf-8")
+    r = subprocess.run(["/bin/bash", str(script)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                       env={"PATH": "/usr/bin:/bin"})
+    assert r.returncode == 0, r.stdout
+    lines = calls.read_text().splitlines()
+    assert ("-m venv %s" % (root / ".venv-x")) in lines, "the venv is made by OpenFist's base interpreter: " + str(lines)
+    pip = [ln for ln in lines if ln.startswith("-m pip install --quiet -r")]
+    want = "-m pip install --quiet -r %s" % req + (" -c %s" % (root / "locks" / "host-py3.13.txt") if locked else "")
+    assert pip == [want], lines
