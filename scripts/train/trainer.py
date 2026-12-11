@@ -123,10 +123,13 @@ def find_uv() -> Optional[str]:
 
 
 def uv_env(root: Path = ROOT) -> Dict[str, str]:
-    """uv keeps its Python and its cache inside the trainer's folder, and only ever uses the Python it installed."""
+    """uv keeps its Python and its cache inside the trainer's folder, and only ever uses the Python it installed. 10bc
+    PU2: and puts nothing outside it -- no python3.x.exe linked into the owner's ~/.local/bin, no Windows registry entry
+    (uv's defaults; scripts/pyruntime.py's contained() is the same rule, and a test holds every uv environment to it)."""
     env = dict(os.environ)
     env.update({"UV_PYTHON_INSTALL_DIR": str(root / "python"), "UV_CACHE_DIR": str(root / "cache"),
-                "UV_PYTHON_PREFERENCE": "only-managed", "UV_NO_PROGRESS": "1"})
+                "UV_PYTHON_PREFERENCE": "only-managed", "UV_NO_PROGRESS": "1",
+                "UV_PYTHON_INSTALL_BIN": "0", "UV_PYTHON_INSTALL_REGISTRY": "0", "UV_PYTHON_BIN_DIR": str(root / "bin")})
     return env
 
 
@@ -135,7 +138,8 @@ def plan(uv: str, root: Path = ROOT, torch_index: str = TORCH_INDEX) -> List[Dic
     py = str(env_python(root))
     steps: List[Dict[str, Any]] = []
     if not env_python(root).is_file():
-        steps.append({"step": f"Python {PYTHON} for the trainer", "hosts": ["github.com"],
+        # 10bc PU2: uv 0.12 downloads its Python builds through releases.astral.sh (its own list's URLs), not only GitHub
+        steps.append({"step": f"Python {PYTHON} for the trainer", "hosts": ["releases.astral.sh", "github.com"],
                       "cmd": [uv, "venv", "--python", PYTHON, str(root / "env")]})
     steps.append({"step": "PyTorch with CUDA", "hosts": ["download.pytorch.org"],
                   "cmd": [uv, "pip", "install", "--python", py, "--index-url", torch_index, "torch"]})

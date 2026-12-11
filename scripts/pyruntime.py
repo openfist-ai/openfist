@@ -5,9 +5,14 @@ own Python is never changed or removed: nothing here installs into it (uv itself
 folder). Everything lives in one git-ignored folder, .openfist-python:
 
     python/                  uv's CPython builds (only ever the managed ones)
+    python-<version>/        PU2: a patch the night installed, in a folder of its own (uv points an environment at the
+                             minor's link, a junction to the newest patch in ITS folder: a patch installed beside the
+                             running one in the same folder would move the running environment under it, unproven)
     envs/host-<version>/     one environment per interpreter version: pip, the host agent's requirements, pytest
     cache/                   uv's download cache, emptied after a good build
-    tools/                   uv, when the PC has none on PATH
+    tools/                   OpenFist's own uv: put here when the PC has none, brought up to date by `update` (uv's list
+                             of Python builds is compiled into uv, so an old uv never sees a new patch)
+    bin/                     where uv would link python3.x executables (it is told not to; never the owner's ~/.local/bin)
     runtime.json             the record: each environment built and its checks, which one is active, the one before
     agent-python.txt         the active environment's interpreter, one line: what start-host-control.ps1/.sh run
     staging-python.txt       the newest built one: what the staging agent (-Staging / --staging) runs, to try it first
@@ -24,6 +29,8 @@ PC's python at its next start. Commands (one result line, RESULT_MARK + JSON):
     python scripts/pyruntime.py status
     python scripts/pyruntime.py interpreter --minor 3.12   # PU1c: uv's CPython of that minor in this folder, no environment
     python scripts/pyruntime.py run <args> # PU1b: <args> on OpenFist's own Python (the pre-push hook, the night's scripts)
+    python scripts/pyruntime.py update [--dry-run]  # PU2, the night's step: the newest patch beside the running one,
+                                           # the suite on it, switched to only on green (the one before kept), a red one removed
 
 `run` is the door everything else OpenFist runs on the host with "python" moves to, all in one step once the full suite
 is green on OpenFist's own Python (PLAN 10bc PU1b): the pre-push suite, the night's scripts the service starts (loop.py,
@@ -36,12 +43,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import urlparse
 
 REPO = Path(__file__).resolve().parents[1]
 AGENT_DIR = REPO / "host-control-agent"
@@ -62,14 +72,18 @@ MINOR = "3.13"
 # scripts/ that none of these files (or the agent's) provides.
 SUITE = (REPO / "openfist-service" / "requirements.txt", REPO / "openfist-runner" / "requirements.txt",
          REPO / "tests" / "requirements.txt")
-# Where the downloads come from: uv's CPython builds (python-build-standalone, on GitHub) and the Python package index.
-HOSTS = ("github.com", "pypi.org", "files.pythonhosted.org")
+# Where the packages come from: the Python package index. The interpreter's host is the one uv's own list of builds names
+# for it (download_host): uv 0.12 downloads python-build-standalone through releases.astral.sh, not github.com (read on
+# the PC 2026-12-11; the lines written before PU2 said github.com).
+PACKAGE_HOSTS = ("pypi.org", "files.pythonhosted.org")
 OPT_IN = "python:runtime"
 REASON = "the owner's words 2026-12-09: a Python auto-updater built into OpenFist (REQUIREMENTS 11ga)"
 IMPORT_CHECK = "import fastapi, uvicorn, pydantic, httpx, playwright, zeroconf, websockets, pypdf, PIL"
 # What start-host-control.ps1/.sh ask of the pointer's interpreter before they run the agent on it; own_python() asks
 # the same, so the agent, the suite and the night's scripts choose alike.
 START_CHECK = "import fastapi, uvicorn, pydantic"
+RED_WAIT_DAYS = 7      # PU2: a patch whose suite went red is tried again after this long (a red HEAD must not re-download nightly)
+SYNC_TASK = "OpenFist Release Sync"   # scripts/release/sync.py's TASK_NAME: its action names the active environment's pythonw
 
 Run = Callable[..., Any]
 
@@ -92,20 +106,58 @@ def env_python(env_dir: Path) -> Path:
 
 
 def find_uv(root: Path = ROOT) -> Optional[str]:
+    """OpenFist's own uv first (tools/, kept current by `update`), then one the PC has."""
     here = Path(sys.executable).parent
-    for cand in (shutil.which("uv"), here / "Scripts" / "uv.exe", here / "uv.exe", here / "uv",
-                 root / "tools" / "bin" / "uv.exe", root / "tools" / "bin" / "uv"):
+    for cand in (root / "tools" / "bin" / "uv.exe", root / "tools" / "bin" / "uv", shutil.which("uv"),
+                 here / "Scripts" / "uv.exe", here / "uv.exe", here / "uv"):
         if cand and Path(str(cand)).is_file():
             return str(cand)
     return None
 
 
-def uv_env(root: Path = ROOT) -> Dict[str, str]:
-    """uv keeps its Pythons and its cache in this folder and only ever uses a Python it installed."""
+def contained(root: Path = ROOT) -> Dict[str, str]:
+    """PU2: what keeps a uv install inside its folder. By default uv also links python3.x.exe into the owner's
+    ~/.local/bin and registers the build in the Windows registry: PU1's first build left both (read on the PC 2026-12-11).
+    A uv that ignores the first still links into this folder. tests/test_pyruntime.py fails on a uv environment anywhere
+    in the repo (one that sets UV_PYTHON_INSTALL_DIR) without these."""
+    return {"UV_PYTHON_INSTALL_BIN": "0", "UV_PYTHON_INSTALL_REGISTRY": "0", "UV_PYTHON_BIN_DIR": str(root / "bin")}
+
+
+def uv_env(root: Path = ROOT, install_dir: Optional[Path] = None) -> Dict[str, str]:
+    """uv keeps its Pythons and its cache in this folder, only ever uses a Python it installed, and puts nothing outside."""
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}   # an activated venv is never "its own Python"
-    env.update({"UV_PYTHON_INSTALL_DIR": str(root / "python"), "UV_CACHE_DIR": str(root / "cache"),
-                "UV_PYTHON_PREFERENCE": "only-managed", "UV_NO_PROGRESS": "1"})
+    env.update({"UV_PYTHON_INSTALL_DIR": str(install_dir or root / "python"), "UV_CACHE_DIR": str(root / "cache"),
+                "UV_PYTHON_PREFERENCE": "only-managed", "UV_NO_PROGRESS": "1", **contained(root)})
     return env
+
+
+def _parts(version: str) -> Tuple[int, ...]:
+    """3.13.16 -> (3, 13, 16); a pre-release or anything else -> () (never chosen)."""
+    return tuple(int(x) for x in version.split(".")) if re.fullmatch(r"\d+\.\d+\.\d+", str(version or "")) else ()
+
+
+def downloads(root: Path, run: Run, uv: str, request: str, install_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """uv's own list of the CPython builds it can download for `request` (compiled into uv: read with no network), the
+    default build only, newest first."""
+    res = run([uv, "python", "list", request, "--only-downloads", "--output-format", "json"], capture_output=True, text=True,
+              timeout=120, env=uv_env(root, install_dir), cwd=str(root))
+    try:
+        items = json.loads(getattr(res, "stdout", "") or "[]") if getattr(res, "returncode", 1) == 0 else []
+    except ValueError:
+        items = []
+    keep = [i for i in (items if isinstance(items, list) else []) if isinstance(i, dict)
+            and str(i.get("implementation") or "cpython") == "cpython" and str(i.get("variant") or "default") == "default"
+            and _parts(str(i.get("version") or ""))]
+    return sorted(keep, key=lambda i: _parts(str(i["version"])), reverse=True)
+
+
+def download_host(items: List[Dict[str, Any]]) -> str:
+    """The host uv's list names for the build (github.com, python-build-standalone's home, when it names none)."""
+    for item in items:
+        host = urlparse(str(item.get("url") or "")).hostname
+        if host:
+            return host
+    return "github.com"
 
 
 def _inside(path: str, root: Path) -> bool:
@@ -209,38 +261,43 @@ def get_uv(root: Path = ROOT, run: Run = quiet_run) -> Tuple[Optional[str], str]
 
 
 def interpreter(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, uv: Optional[str] = None,
-                logged: bool = False) -> Dict[str, Any]:
+                version: Optional[str] = None) -> Dict[str, Any]:
     """uv's CPython `minor` in this folder, installed when it is missing, and checked: it is inside this folder and says
     it is `minor`. The one way OpenFist gets an interpreter of its own: the host environments (`build`) and the venvs
     the installer makes beside them (PU1c: the service's and the runner's from the active environment's interpreter, the
-    image's from the newest minor torch's index has wheels for). `logged`: the caller wrote the egress lines already."""
+    image's from the newest minor torch's index has wheels for). PU2: `version` (a patch) goes in a folder of its own,
+    python-<version>/, so installing it never moves an environment made from another (see the module's note); the egress
+    line names the host uv's own list says the download comes from, before anything comes down."""
+    request = version or minor
+    install_dir = root / f"python-{version}" if version else root / "python"
     base: Dict[str, Any] = {"command": "interpreter", "minor": minor}
     root.mkdir(parents=True, exist_ok=True)
     if not uv:
         uv, why = get_uv(root, run)
         if not uv:
             return {**base, "state": "failed", "why": why}
-    if not logged:   # before anything comes down: where it comes from, and on whose word
-        egress(root, "github.com")
-    env = uv_env(root)
-    _say(f"Python {minor} (uv's build, from github.com)")
-    res = run([uv, "python", "install", minor], capture_output=True, text=True, timeout=1800, env=env, cwd=str(root))
+    host = download_host(downloads(root, run, uv, request, install_dir))
+    egress(root, host)
+    env = uv_env(root, install_dir)
+    _say(f"Python {request} (uv's build, from {host})")
+    res = run([uv, "python", "install", request], capture_output=True, text=True, timeout=1800, env=env, cwd=str(root))
     if getattr(res, "returncode", 1) != 0:
-        return {**base, "state": "failed", "why": f"uv python install {minor}: " + _tail(res)}
-    res = run([uv, "python", "find", minor], capture_output=True, text=True, timeout=120, env=env, cwd=str(root))
+        return {**base, "state": "failed", "why": f"uv python install {request}: " + _tail(res)}
+    res = run([uv, "python", "find", request], capture_output=True, text=True, timeout=120, env=env, cwd=str(root))
     found = [ln.strip() for ln in (getattr(res, "stdout", "") or "").splitlines() if ln.strip()]
     path = found[-1] if getattr(res, "returncode", 1) == 0 and found else ""
-    if not path or not _inside(path, root):
-        return {**base, "state": "failed", "why": f"uv did not find its own Python {minor} in {root.name} (got {path or 'nothing'})"}
-    version = _version(run, path)
-    if not version.startswith(minor + "."):
-        return {**base, "state": "failed", "why": f"the Python uv installed says {version or 'nothing'}, not {minor}.x"}
-    return {**base, "state": "ready", "interpreter": Path(path).as_posix(), "version": version}
+    if not path or not _inside(path, install_dir):
+        return {**base, "state": "failed", "why": f"uv did not find its own Python {request} in {install_dir.name} (got {path or 'nothing'})"}
+    got = _version(run, path)
+    if (got != version) if version else not got.startswith(minor + "."):
+        return {**base, "state": "failed", "why": f"the Python uv installed says {got or 'nothing'}, not {version or minor + '.x'}"}
+    return {**base, "state": "ready", "interpreter": Path(path).as_posix(), "version": got}
 
 
 def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requirements: Optional[Path] = None,
-          suite: Optional[Sequence[Path]] = None) -> Dict[str, Any]:
-    """Get the interpreter, build and check its environment. Never touches the active one or the PC's own Python."""
+          suite: Optional[Sequence[Path]] = None, version: Optional[str] = None) -> Dict[str, Any]:
+    """Get the interpreter, build and check its environment. Never touches the active one or the PC's own Python.
+    PU2: `version`, a patch, in its own folder (interpreter())."""
     t0 = time.time()
     reqs = requirements or (AGENT_DIR / "requirements.txt")
     base: Dict[str, Any] = {"command": "build", "minor": minor}
@@ -249,9 +306,9 @@ def build(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, requireme
     if not uv:
         return {**base, "state": "failed", "why": why}
     env = uv_env(root)
-    for host in HOSTS:   # before anything comes down: where it comes from, and on whose word
+    for host in PACKAGE_HOSTS:   # before anything comes down: where it comes from, and on whose word
         egress(root, host)
-    got = interpreter(root, run, minor, uv=uv, logged=True)
+    got = interpreter(root, run, minor, uv=uv, version=version)
     if got.get("state") != "ready":
         return {**base, "state": "failed", "why": got.get("why")}
     interpreter_path, version = str(got["interpreter"]), str(got["version"])
@@ -304,6 +361,7 @@ def activate(root: Path = ROOT, name: Optional[str] = None) -> Dict[str, Any]:
         rec["previous"] = rec.get("active")
         rec["active"] = name
         rec["activated"] = _now()
+    rec["envs"][name]["was_active"] = True   # PU2: never removed by discard(), whatever comes after
     save(root, rec)
     _point(root, AGENT_POINTER, entry["python"])
     return {"command": "activate", "state": "active", "env": name, "python": entry["python"], "previous": rec.get("previous"),
@@ -344,6 +402,125 @@ def prove(root: Path = ROOT, run: Run = quiet_run, name: Optional[str] = None) -
     rec["envs"].setdefault(name, entry)["suite"] = suite
     save(root, rec)
     return {"command": "prove", "state": "green" if green else "red", "env": name, **suite}
+
+
+# --------------------------------------------------------------------------- PU2: patch updates on their own, at night
+def _age_days(at: Any) -> float:
+    try:
+        when = datetime.strptime(str(at), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return float("inf")
+    return (datetime.now(timezone.utc) - when).total_seconds() / 86400.0
+
+
+def own_uv(root: Path = ROOT, run: Run = quiet_run) -> Tuple[Optional[str], str]:
+    """OpenFist's own uv in tools/, brought to its newest release first: uv's list of Python builds is compiled into uv,
+    so an old uv never sees a new patch (uv 0.12.10 of 2026-09-04 names 3.13.15 the newest; read on the PC 2026-12-11).
+    Into this folder only (pip --target; its cache in this folder too): the PC's Python gains nothing. When that fails,
+    the uv found before is used and the note says so."""
+    for host in PACKAGE_HOSTS:
+        egress(root, host, REASON + " (uv, the installer: its newest release knows the newest Python builds)")
+    env = {**os.environ, "PIP_CACHE_DIR": str(root / "pip-cache"), "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+    res = run([sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "--target", str(root / "tools"), "uv"],
+              capture_output=True, text=True, timeout=900, env=env)
+    uv = find_uv(root)
+    if getattr(res, "returncode", 1) == 0 and uv:
+        return uv, ""
+    return uv, "could not bring uv up to date (" + _tail(res) + ")" + ("; used the one found" if uv else "")
+
+
+def discard(root: Path, name: str, why: str, failed: Optional[List[str]] = None, red: bool = True) -> Dict[str, Any]:
+    """A candidate that did not make it is removed: its environment and the interpreter folder made for it, never an
+    environment that is or ever was active (activate marks it). `red` keeps the failure in the record, so the same patch
+    waits RED_WAIT_DAYS before another try; a step that failed for another reason (the network) is tried the next night."""
+    rec = load(root)
+    entry = rec["envs"].get(name) or {}
+    if not name.startswith("host-") or name in (rec.get("active"), rec.get("previous")) or entry.get("was_active"):
+        return {"removed": False, "why": f"{name} is or was active: kept"}
+    version = str(entry.get("version") or name[len("host-"):])
+    shutil.rmtree(str(root / "envs" / name), ignore_errors=True)
+    if _parts(version):
+        shutil.rmtree(str(root / f"python-{version}"), ignore_errors=True)   # only ever its own folder, never python/
+    rec = load(root)
+    rec["envs"].pop(name, None)
+    if red:
+        rec.setdefault("red", {})[version] = {"at": _now(), "why": str(why)[:300], "failed": list(failed or [])[:5]}
+    if rec.get("candidate") == name:
+        rec["candidate"] = rec.get("active")
+    save(root, rec)
+    _point(root, STAGING_POINTER, (rec["envs"].get(rec.get("active") or "") or {}).get("python"))
+    return {"removed": True}
+
+
+def release_sync(run: Run, python: Optional[str], windows: bool = os.name == "nt") -> str:
+    """The Release Sync task's action names the active environment's pythonw (PU1b part 3), so a switch registers it
+    again from the new one; only where the task already exists (a clone without the release setup never gets one). The
+    old environment is kept, so the task works either way."""
+    if not windows or not python:
+        return "no task on this system"
+    found = run(["schtasks", "/query", "/tn", SYNC_TASK], capture_output=True, text=True, timeout=60)
+    if getattr(found, "returncode", 1) != 0:
+        return "no task here"
+    res = run([python, str(REPO / "scripts" / "release" / "sync.py"), "--install"], capture_output=True, text=True,
+              timeout=120, cwd=str(REPO))
+    said = (getattr(res, "stdout", "") or "") + (getattr(res, "stderr", "") or "")
+    if getattr(res, "returncode", 1) != 0 or "not registered" in said:
+        return "not registered again: " + _tail(res)
+    return "registered again from the new environment"
+
+
+def update(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, dry_run: bool = False) -> Dict[str, Any]:
+    """The night's step (scripts/selfimprove/loop.py python): the newest patch of `minor` uv knows, built beside the
+    running one, proven by the pre-push suite, switched to only when green (the one before kept); one that fails is
+    removed and recorded. The host agent runs the new one from its next start; the night's scripts and the pre-push suite
+    (`run`) at once. A new minor waits for the package locks (PU3). `dry_run`: says what it would do, downloads nothing."""
+    t0 = time.time()
+    base: Dict[str, Any] = {"command": "update", "minor": minor, "dry_run": bool(dry_run)}
+    rec = load(root)
+    active = rec.get("active")
+    have = str((rec["envs"].get(active or "") or {}).get("version") or "")
+    if not active or not _parts(have):
+        return {**base, "state": "skipped", "summary": "no environment of OpenFist's own is active (the installer makes one)"}
+    uv, note = (find_uv(root), "") if dry_run else own_uv(root, run)
+    if not uv and dry_run:
+        return {**base, "state": "dry_run", "active": active, "have": have,
+                "summary": "no uv here yet: a real run first gets OpenFist's own (tools/), then asks it for the newest patch"}
+    if not uv:
+        return {**base, "state": "failed", "summary": "no uv here" + (": " + note if note else "")}
+    items = downloads(root, run, uv, minor)
+    newest = str(items[0]["version"]) if items else ""
+    out: Dict[str, Any] = {**base, "active": active, "have": have, "newest": newest, **({"uv_note": note} if note else {})}
+    if not newest:
+        return {**out, "state": "failed", "summary": f"uv named no Python {minor} build"}
+    if _parts(newest) <= _parts(have):
+        return {**out, "state": "current", "summary": f"Python {have} is the newest {minor} patch uv knows"}
+    red = (rec.get("red") or {}).get(newest) or {}
+    if red and _age_days(red.get("at")) < RED_WAIT_DAYS:
+        return {**out, "state": "waiting", "summary": f"Python {newest} failed on {str(red.get('at'))[:10]} ({red.get('why')}); "
+                                                      f"tried again {RED_WAIT_DAYS} days after"[:400]}
+    if dry_run:
+        return {**out, "state": "dry_run", "summary": f"would build Python {newest} beside {have}, run the suite on it and switch only on green"}
+    name = f"host-{newest}"
+    built = build(root, run, minor, version=newest)
+    if built.get("state") != "built":
+        why = str(built.get("why") or "the build failed")
+        real = why.startswith("the check failed")    # the packages do not work on it: the patch's fault, not the network's
+        discard(root, name, why, red=real)
+        return {**out, "state": "red" if real else "failed", "env": name, "seconds": round(time.time() - t0),
+                "summary": f"Python {newest} not switched to: {why}; removed"[:400]}
+    proved = prove(root, run, name)
+    if proved.get("state") != "green":
+        why = "the suite was red: " + str(proved.get("summary") or proved.get("why") or "")
+        discard(root, name, why, proved.get("failed"))
+        return {**out, "state": "red", "env": name, "failed": proved.get("failed") or [], "seconds": round(time.time() - t0),
+                "summary": f"Python {newest} not switched to: {why}; removed, tried again in {RED_WAIT_DAYS} days"[:400]}
+    act = activate(root, name)
+    sync = release_sync(run, act.get("python"))
+    return {**out, "state": "switched", "env": name, "previous": act.get("previous"), "suite": proved.get("summary"),
+            "release_sync": sync, "seconds": round(time.time() - t0),
+            "summary": (f"Python {have} -> {newest}: the suite was green on it ({proved.get('summary')}); the night's scripts and "
+                        f"the pre-push suite run on it now, the host agent from its next start; "
+                        f"`python scripts/pyruntime.py rollback` goes back")[:400]}
 
 
 def own_python(root: Path = ROOT, run: Run = quiet_run) -> str:
@@ -397,9 +574,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
         return run_on_own(argv[1:])
     ap = argparse.ArgumentParser(description="OpenFist's own Python, in .openfist-python")
-    ap.add_argument("command", choices=["build", "activate", "rollback", "prove", "status", "interpreter"])
+    ap.add_argument("command", choices=["build", "activate", "rollback", "prove", "status", "interpreter", "update"])
     ap.add_argument("--minor", default=MINOR, help=f"the Python minor version to build (default {MINOR})")
     ap.add_argument("--env", default=None, help="an environment by name (host-<version>) for activate and prove")
+    ap.add_argument("--dry-run", action="store_true", help="update: say what it would do; download nothing")
     a = ap.parse_args(argv)
     if a.command == "build":
         out = build(minor=a.minor)
@@ -411,10 +589,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         out = prove(name=a.env)
     elif a.command == "interpreter":
         out = interpreter(minor=a.minor)
+    elif a.command == "update":
+        out = update(minor=a.minor, dry_run=a.dry_run)
     else:
         out = status()
     print(RESULT_MARK + json.dumps(out), flush=True)
-    return 0 if out.get("state") in ("built", "active", "rolled_back", "green", "not_active", "ready") else 1
+    return 0 if out.get("state") in ("built", "active", "rolled_back", "green", "not_active", "ready", "current", "switched",
+                                     "waiting", "dry_run", "skipped") else 1
 
 
 if __name__ == "__main__":

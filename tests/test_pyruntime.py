@@ -62,7 +62,8 @@ def test_build_gets_the_interpreter_and_an_environment_and_names_it_for_staging_
     out = pyruntime.build(root, run)
     assert out["state"] == "built" and out["env"] == "host-" + VERSION, out
     steps = [c for c, _ in run.calls]
-    assert steps[0] == ["uv", "python", "install", "3.13"]
+    assert steps[0][:4] == ["uv", "python", "list", "3.13"], "PU2: uv's own list first, for the egress line's host"
+    assert steps[1] == ["uv", "python", "install", "3.13"]
     venv = next(c for c in steps if c[1:2] == ["venv"])
     assert "--seed" in venv, "pip in the environment: the start scripts install what a later requirement adds"
     pip = next(c for c in steps if c[1:3] == ["pip", "install"])
@@ -71,10 +72,11 @@ def test_build_gets_the_interpreter_and_an_environment_and_names_it_for_staging_
     # PU1b: the suite's packages too (the service's and the runner's), each requirement once
     assert "python-multipart>=0.0.9" in pip and "python-docx>=1.1" in pip and len(pip) == len(set(pip))
     assert ("uiautomation" in " ".join(pip)) == (os.name == "nt")
-    for cmd, kw in run.calls:   # uv only ever uses its own Pythons and this folder
+    for cmd, kw in run.calls:   # uv only ever uses its own Pythons and this folder, and puts nothing outside it (PU2)
         if cmd[0] == "uv":
             assert kw["env"]["UV_PYTHON_INSTALL_DIR"] == str(root / "python") and kw["env"]["UV_PYTHON_PREFERENCE"] == "only-managed"
             assert "VIRTUAL_ENV" not in kw["env"]
+            assert kw["env"]["UV_PYTHON_INSTALL_BIN"] == "0" and kw["env"]["UV_PYTHON_INSTALL_REGISTRY"] == "0"
     assert not any(c[0] == sys.executable for c in steps), "the PC's own Python is never installed into"
     assert (root / "staging-python.txt").read_text().strip() == out["python"]
     assert not (root / "agent-python.txt").exists(), "production moves only on activate"
@@ -86,13 +88,16 @@ def test_every_download_host_is_in_the_egress_log_before_the_first_download(root
     seen = []
 
     def run(cmd, **kw):
-        seen.append(((root / "egress.jsonl").read_text().count("\n") if (root / "egress.jsonl").exists() else 0, list(cmd)))
+        hosts = [json.loads(x)["host"] for x in (root / "egress.jsonl").read_text().splitlines()] if (root / "egress.jsonl").exists() else []
+        seen.append((hosts, [str(c) for c in cmd]))
         return FakeRun(root)(cmd, **kw)
 
     pyruntime.build(root, run)
-    assert seen[0][0] == len(pyruntime.HOSTS)
+    install = next(h for h, c in seen if c[1:3] == ["python", "install"])
+    pip = next(h for h, c in seen if c[1:3] == ["pip", "install"])
+    assert install == list(pyruntime.PACKAGE_HOSTS) + ["github.com"], "the build's host (uv's list names none here) first"
+    assert set(pyruntime.PACKAGE_HOSTS) <= set(pip)
     lines = [json.loads(x) for x in (root / "egress.jsonl").read_text().splitlines()]
-    assert [x["host"] for x in lines] == list(pyruntime.HOSTS)
     assert all(x["opt_in"] == "python:runtime" and x["credentials"] is False and "11ga" in x["reason"] for x in lines)
 
 
@@ -118,7 +123,8 @@ def test_interpreter_alone_gets_a_minor_in_its_folder_after_one_egress_line(root
 
     out = pyruntime.interpreter(root, run, minor="3.12")
     assert out["state"] == "ready" and out["version"] == "3.12.11" and out["interpreter"] == Path(fake.interpreter).as_posix()
-    assert seen[0] == (1, ["uv", "python", "install", "3.12"]), "the download host is written down before the download"
+    assert seen[0][0] == 0 and seen[0][1][:4] == ["uv", "python", "list", "3.12"], "uv's own list names the host, no download"
+    assert seen[1] == (1, ["uv", "python", "install", "3.12"]), "the download host is written down before the download"
     line = json.loads((root / "egress.jsonl").read_text().splitlines()[0])
     assert line["host"] == "github.com" and line["opt_in"] == "python:runtime" and line["credentials"] is False
     assert not (root / "envs").exists() and not (root / "staging-python.txt").exists(), "no environment, no pointer"

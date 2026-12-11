@@ -69,13 +69,23 @@ _SCHEMA = (
 _COLS = ("id", "armed_at", "started_at", "finished_at", "status", "mode", "pid", "log", "kept", "summary", "note", "result_json")
 GATE_STATES = ("kept", "reverted", "nothing_to_try", "measured")   # the cycle ran to its end while he was away
 DONE_STATES = ("kept", "reverted", "nothing_to_try", "measured", "yielded", "failed", "lost", "skipped", "rolled_back", "undone",
-               "nothing_to_undo", "refused", "waiting", "dry_run")   # the last three: the ship gate (SI4)
+               "nothing_to_undo", "refused", "waiting", "dry_run",   # the last three: the ship gate (SI4)
+               "current", "switched", "red")                           # 10bc PU2: the night's Python step
 SHIP_AFTER_NIGHT_H = 8.0      # a ship row arms only within this long after the night's cycle finished, one a night
+PYTHON_EVERY_H = 20.0         # 10bc PU2: the Python step arms at most once in this long, after the cycle and its ship gate
+_PY_NOTES = {"switched": ("note", "OpenFist moved to a newer Python after its tests passed on it"),
+             "red": ("note", "A newer Python failed OpenFist's tests and was removed; OpenFist stays where it was"),
+             "failed": ("check_failed", "OpenFist's Python update could not run")}
 
 
 def enabled() -> bool:
     """On by default (11fr.1: autonomous by default); OPENFIST_SELF_IMPROVE=false turns the night off."""
     return os.getenv("OPENFIST_SELF_IMPROVE", "true").strip().lower() not in ("0", "off", "false", "no")
+
+
+def python_enabled() -> bool:
+    """10bc PU2: on by default (11ga: autonomous by default); OPENFIST_PYTHON_UPDATE=false keeps OpenFist's Python as it is."""
+    return os.getenv("OPENFIST_PYTHON_UPDATE", "true").strip().lower() not in ("0", "off", "false", "no")
 
 
 def _now() -> datetime:
@@ -294,16 +304,44 @@ def ship_due(db: Any, now: Optional[datetime] = None) -> bool:
     yield or a busy repo waits for the next night, so a refusal can never loop)."""
     now = now or _now()
     try:
-        if not enabled() or current(db) is not None or self_change.ship_target(db, now) is None:
-            return False
-        night = _rows(db, "WHERE mode='night' AND finished_at IS NOT NULL AND finished_at != ''", (), 1)
-        finished = _parse(night[0]["finished_at"]) if night else None
-        if finished is None or (now - finished).total_seconds() > SHIP_AFTER_NIGHT_H * 3600:
+        if not enabled() or current(db) is not None or self_change.ship_target(db, now) is None or not _night_done(db, now):
             return False
         recent = _rows(db, "WHERE mode='ship' AND armed_at >= ?", (_iso(now - timedelta(hours=self_change.ONE_A_NIGHT_HOURS)),), 1)
         return not recent
     except Exception:  # noqa: BLE001 -- a ship that cannot be judged is not started
         return False
+
+
+def _night_done(db: Any, now: datetime) -> bool:
+    """Tonight's cycle has finished: the newest night row ended within SHIP_AFTER_NIGHT_H."""
+    night = _rows(db, "WHERE mode='night' AND finished_at IS NOT NULL AND finished_at != ''", (), 1)
+    finished = _parse(night[0]["finished_at"]) if night else None
+    return finished is not None and (now - finished).total_seconds() <= SHIP_AFTER_NIGHT_H * 3600
+
+
+def python_due(db: Any, now: Optional[datetime] = None) -> bool:
+    """10bc PU2: arm the night's Python step (scripts/selfimprove/loop.py python)? The night and the step on, nothing
+    armed or running, at night on his clock (a self change's hours), tonight's cycle finished, and none armed in the last
+    PYTHON_EVERY_H hours (one a night: a yield waits for the next night). The ship gate goes first (tick)."""
+    now = now or _now()
+    try:
+        if not enabled() or not python_enabled() or current(db) is not None:
+            return False
+        if not self_change.NIGHT_HOURS[0] <= self_change._local_hour(now) < self_change.NIGHT_HOURS[1] or not _night_done(db, now):
+            return False
+        return not _rows(db, "WHERE mode='python' AND armed_at >= ?", (_iso(now - timedelta(hours=PYTHON_EVERY_H)),), 1)
+    except Exception:  # noqa: BLE001 -- a step that cannot be judged is not started
+        return False
+
+
+def python_note(db: Any, state: str, summary: str) -> bool:
+    """10bc PU2: a switch, a red patch and a step that could not run each get one tray note; current, waiting and a
+    yield get none (the history says them)."""
+    said = _PY_NOTES.get(state)
+    if not said:
+        return False
+    ledger.tray_open(db, said[0], said[1], detail=summary, say="how are you improving", source="self")
+    return True
 
 
 def _set(db: Any, rid: int, **fields: Any) -> None:
@@ -364,7 +402,7 @@ def _safe_reason(text: str) -> str:
 
 def loop_command(mode: str, rollback_reason: str = "", dry_run: bool = False) -> str:
     """One line that is the same in PowerShell and bash (reliability.bench_command's rule)."""
-    cmd = self_improve.host_python(f"{LOOP_SCRIPT} " + ("undo" if mode == "undo" else "cycle"))
+    cmd = self_improve.host_python(f"{LOOP_SCRIPT} " + {"undo": "undo", "python": "python"}.get(mode, "cycle"))   # PU2: python
     if mode == "undo":
         cmd += " --reason 'the owner asked'"
     elif rollback_reason:
@@ -393,8 +431,8 @@ async def _not_ready(db: Any, ports: Any, mode: str, now: datetime) -> str:
     game = await gpu_courtesy.why_playing_now(db, ports)   # 10bd GW3: his games come first, in every mode
     if game:
         return game
-    if mode not in ("night", "ship"):      # the ship gate restarts the service too: only while he is away
-        return ""
+    if mode not in ("night", "ship", "python"):   # the ship gate restarts the service too; the Python step (PU2) runs
+        return ""                                 # the whole suite: only while he is away
     if now.timestamp() - float(_STATE["asked"]) < ASK_EVERY_S:
         return "waiting to ask whether you are away"
     _STATE["asked"] = now.timestamp()
@@ -511,6 +549,8 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
     held = model_trial.awaiting_text(result) if state == "reverted" else None   # 10bd GW4: a winner waits for his OK
     if mode == "ship":
         pass                              # after_ship opened its own note, in its own words
+    elif mode == "python":                # 10bc PU2: its own notes, in its own words
+        python_note(db, state, summary)
     elif state == "kept":
         ledger.tray_open(db, "note", "I switched my main model after a bench night" if switched else "I tuned myself last night and kept the change",
                          detail=summary, say="how are you improving", source="self")
@@ -547,9 +587,11 @@ async def tick(db: Any, ports: Any, now: Optional[datetime] = None) -> Optional[
     now = now or _now()
     row = current(db)
     if not row:
-        if not ship_due(db, now):         # 11fr SI4: a green self-change branch arms the ship gate after the night
+        # 11fr SI4: a green self-change branch arms the ship gate after the night; 10bc PU2: then the Python step
+        mode = "ship" if ship_due(db, now) else "python" if python_due(db, now) else ""
+        if not mode:
             return None
-        row = arm(db, mode="ship", now=now)
+        row = arm(db, mode=mode, now=now)
     if row["status"] == "running":
         return await collect(db, ports, row, now)
     armed = _parse(row.get("armed_at")) or now

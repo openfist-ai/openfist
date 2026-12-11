@@ -29,6 +29,12 @@ a busy host; records HEAD; merges the branch (--no-ff); rebuilds and restarts th
 sets against the same night's baseline (self_improve.gate_cycle); keeps it only when nothing that passed now fails and
 the push's pre-push suite is green; anything red puts the recorded HEAD back and rebuilds. A kept change is a `code`
 entry in the ledger, and `undo` on it is `git revert -m 1` of its merge, pushed, rebuilt.
+
+10bc PU2 (REQUIREMENTS 11ga): `python` is the night's Python step, armed by the service after the cycle (and its ship
+gate): scripts/pyruntime.py's `update` behind the night's guards -- his games, other sessions' jobs, uncommitted tracked
+files -- with one result line like every other night step.
+
+    python scripts/selfimprove/loop.py python [--dry-run]
 """
 from __future__ import annotations
 
@@ -1086,6 +1092,47 @@ def cmd_playing(args: argparse.Namespace) -> int:
     return 2 if busy_guard.unknown(why) else 1
 
 
+# --------------------------------------------------------------------------- 10bc PU2: OpenFist's own Python, by itself
+PY_STATE = "python.json"
+
+
+def _pyruntime() -> Any:
+    """scripts/pyruntime.py, a protected path (nothing the night or SI4 builds can change which Python judges it)."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import pyruntime  # noqa: WPS433
+    return pyruntime
+
+
+def cmd_python(args: argparse.Namespace) -> int:
+    """The night's Python step: pyruntime.update -- the newest patch beside the running one, the pre-push suite on it,
+    switched to only on green -- behind the night's guards: his games and other sessions' jobs (it waits as a trial waits,
+    then yields with nothing changed), and uncommitted tracked files (a suite on a tree mid-edit says nothing about the
+    interpreter). A dry run only reads."""
+    def log(msg: str) -> None:
+        print(f"[{_now()}] {msg}", flush=True)
+
+    state: Dict[str, Any] = {"state": "running", "phase": "python", "started": _now(), "dry_run": bool(args.dry_run), "summary": ""}
+    try:
+        if not args.dry_run:
+            why = host_game_check()
+            if why:
+                raise Yielded(why)
+            wait_for_quiet(log, give_up_s=QUIET_GIVE_UP_S)
+            dirty = dirty_files()
+            if dirty:
+                raise Yielded("tracked files have uncommitted changes (" + ", ".join(dirty[:3]) + ")")
+        out = _pyruntime().update(dry_run=bool(args.dry_run))
+    except Yielded as why:
+        state.update(state="yielded", summary=f"stopped: {why}; OpenFist's Python is where it was"[:400])
+        return _finish(state, PY_STATE)
+    except Exception as exc:  # noqa: BLE001 -- the step must end with a result line
+        state.update(state="failed", summary=f"{type(exc).__name__}: {exc}"[:400])
+        return _finish(state, PY_STATE)
+    log(str(out.get("summary") or out.get("state")))
+    state.update(state=str(out.get("state") or "failed"), summary=str(out.get("summary") or "")[:400], python=out)
+    return _finish(state, PY_STATE)
+
+
 def main(argv: Optional[Iterable[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="One bounded self-improvement cycle.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1136,6 +1183,10 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
 
     pl = sub.add_parser("playing", help="10bd GW3: is a program of the owner's using the graphics card? exit 0 no, 1 yes, 2 unknown (reads only)")
     pl.set_defaults(func=cmd_playing)
+
+    py = sub.add_parser("python", help="10bc PU2: the night's Python step (the newest patch, proven by the suite, switched to only on green)")
+    py.add_argument("--dry-run", action="store_true", help="say what it would do; no guard waits, no download")
+    py.set_defaults(func=cmd_python)
 
     s = sub.add_parser("status", help="what the loop has changed so far, and why")
     s.add_argument("--ledger", default=str(DEFAULT_LEDGER))

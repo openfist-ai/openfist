@@ -23,7 +23,8 @@ RESULT_MARK = "=== openfist trainer: "
 COMMAND = self_improve.host_python("scripts/train/trainer.py install")   # 11ga PU1b: on OpenFist's own Python
 LABEL = "trainer install"
 HOLD = "name:trainer"
-HOSTS = ("github.com", "download.pytorch.org", "pypi.org", "files.pythonhosted.org")
+# 10bc PU2: uv's Python builds come through releases.astral.sh (the URLs in uv's own list), not only GitHub
+HOSTS = ("releases.astral.sh", "github.com", "download.pytorch.org", "pypi.org", "files.pythonhosted.org")
 OPT_IN = "trainer:install"
 KEY = "trainer"
 INSTALL_MAX_MINUTES = 180
