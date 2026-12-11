@@ -385,3 +385,56 @@ def test_a_test_never_writes_openfists_own_folder(tmp_path, monkeypatch):
     assert P.prune(own, run, dry_run=True) == {"removed": [], "kept": {}}, "reading is fine"
     P.save(tmp_path / "its-own", {"envs": {}})   # a folder of the test's own is
     assert (tmp_path / "its-own" / P.RECORD).is_file()
+
+
+# --------------------------------------------------------------------------- one push door: a flaky hook is re-checked
+RED_PUSH = ("FAILED tests/integration/test_host_agent_live.py::test_a_look - assert False\n1 failed, 2913 passed\n"
+            "!!! Tests failed -- push blocked.\nerror: failed to push some refs")
+
+
+class Pushes:
+    def __init__(self, *results):
+        self.results, self.calls = list(results), []
+
+    def __call__(self, *args, timeout=120):
+        self.calls.append(tuple(args))
+        ok = self.results.pop(0)
+        return SimpleNamespace(returncode=0 if ok else 1, stdout="", stderr="pushed" if ok else RED_PUSH)
+
+
+class Rerun:
+    RERUN_TIMEOUT_S = 900
+    failed_tests = staticmethod(P.failed_tests)
+
+    def __init__(self, green):
+        self.green, self.calls = green, []
+
+    def own_python(self):
+        return "E:/own/python.exe"
+
+    def _pytest(self, run, python, args, timeout):
+        self.calls.append((python, list(args)))
+        return SimpleNamespace(returncode=0 if self.green else 1, stdout="", stderr="")
+
+
+@pytest.mark.parametrize("rerun_green,second_ok,want", [(True, True, True), (True, False, False), (False, None, False)])
+def test_a_refused_push_whose_failed_tests_pass_alone_is_tried_once_more(tmp_path, monkeypatch, rerun_green, second_ok, want):
+    results = [False] + ([second_ok] if second_ok is not None else [])
+    git, rt = Pushes(*results), Rerun(rerun_green)
+    monkeypatch.setattr(L, "git", git)
+    monkeypatch.setattr(L, "_pyruntime", lambda: rt)
+    monkeypatch.setattr(L, "STATE_DIR", tmp_path)
+    ok, tail = L.push(lambda msg: None)
+    assert ok is want
+    assert rt.calls == [("E:/own/python.exe", ["tests/integration/test_host_agent_live.py::test_a_look"])], "the named test, alone"
+    assert len(git.calls) == (2 if rerun_green else 1), "one more try only when the failed tests passed alone"
+    log = (tmp_path / "ship-push.log").read_text(encoding="utf-8")
+    assert ("passed alone" in log) == rerun_green and ("flaky, pushed on the second try" in tail) == want
+
+
+def test_a_refusal_that_names_no_test_is_not_retried(tmp_path, monkeypatch):
+    monkeypatch.setattr(L, "git", lambda *a, timeout=120: SimpleNamespace(returncode=1, stdout="", stderr="error: failed to push some refs"))
+    rt = Rerun(True)
+    monkeypatch.setattr(L, "_pyruntime", lambda: rt)
+    monkeypatch.setattr(L, "STATE_DIR", tmp_path)
+    assert L.push(lambda msg: None)[0] is False and rt.calls == []

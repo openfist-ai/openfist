@@ -847,19 +847,50 @@ def rebuild(log: Callable[[str], None]) -> None:
     restart(False, log)
 
 
-def push(log: Callable[[str], None]) -> Tuple[bool, str]:
-    """git push; its pre-push hook is the full suite. The whole output is kept beside the state file."""
+def _push_once() -> Tuple[bool, str]:
     res = git("push", timeout=PUSH_TIMEOUT_S)
-    text = (str(getattr(res, "stdout", "") or "") + "\n" + str(getattr(res, "stderr", "") or "")).strip()
+    return res.returncode == 0, (str(getattr(res, "stdout", "") or "") + "\n" + str(getattr(res, "stderr", "") or "")).strip()
+
+
+def recheck_red_push(text: str, log: Callable[[str], None]) -> List[str]:
+    """10bc PU3 part 2 (PU2c's rule, for the pre-push hook): the tests a refused push names, run again alone on the
+    Python the hook runs on (pyruntime's one pytest door). All pass = flaky: they are returned and the push is tried once
+    more; anything else (none named, one red again, no answer) = [] and the refusal stands."""
+    rt = _pyruntime()
+    tests = rt.failed_tests([ln.strip() for ln in text.splitlines()])
+    if not tests:
+        return []
+    try:
+        again = rt._pytest(quiet_run, rt.own_python(), tests[:5], rt.RERUN_TIMEOUT_S)
+    except Exception:  # noqa: BLE001 -- a re-check that cannot run blames nothing new: the refusal stands
+        return []
+    if getattr(again, "returncode", 1) != 0:
+        return []
+    log("the refused push's failed tests passed alone: " + ", ".join(tests[:5]))
+    return tests[:5]
+
+
+def push(log: Callable[[str], None]) -> Tuple[bool, str]:
+    """git push; its pre-push hook is the full suite. The whole output is kept beside the state file. One door for every
+    push the night makes (the ship gate, the package step, an undo): a refusal whose failed tests pass alone is flaky,
+    and the push is tried once more; that second verdict stands (before 2026-12-11 one flaky test reverted the change)."""
+    ok, text = _push_once()
+    flaky: List[str] = []
+    if not ok:
+        flaky = recheck_red_push(text, log)
+        if flaky:
+            first = text
+            ok, text = _push_once()
+            text = "=== first push (refused; its failed tests passed alone: " + ", ".join(flaky) + ")\n" + first + \
+                   "\n=== the push again\n" + text
     try:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         (STATE_DIR / "ship-push.log").write_text(text + "\n", encoding="utf-8")
     except OSError:
         pass
-    ok = res.returncode == 0
-    log("pushed" if ok else f"the push was refused ({res.returncode})")
+    log("pushed" if ok else "the push was refused")
     tail = " | ".join(ln.strip() for ln in text.splitlines()[-3:] if ln.strip())
-    return ok, tail[:300]
+    return ok, (("flaky, pushed on the second try: " + ", ".join(flaky) + "; ") if ok and flaky else "") + tail[:300]
 
 
 def _parse_iso(value: Any) -> Optional[datetime]:
