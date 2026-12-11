@@ -18,6 +18,7 @@ folder). Everything lives in one git-ignored folder, .openfist-python:
     agent-python.txt         the active environment's interpreter, one line: what start-host-control.ps1/.sh run
     staging-python.txt       the newest built one: what the staging agent (-Staging / --staging) runs, to try it first
     egress.jsonl             one line per download host, written before anything comes down (no credentials go anywhere)
+    proofs/                  the whole output of each suite run `prove` made, the newest PROOFS_KEEP (the record names it)
 
 The start scripts read the two pointer files and fall back to the PC's python when the named interpreter is missing or
 cannot import the agent's packages, so the agent always comes up. Deleting .openfist-python puts the agent back on the
@@ -26,7 +27,8 @@ PC's python at its next start. Commands (one result line, RESULT_MARK + JSON):
     python scripts/pyruntime.py build      # the interpreter and its environment, checked; staging runs it, production not yet
     python scripts/pyruntime.py activate   # the production agent runs on it from its next start (the one before is kept)
     python scripts/pyruntime.py rollback   # back to the one before, or to the PC's python when there is none
-    python scripts/pyruntime.py prove      # the full test suite on it, recorded
+    python scripts/pyruntime.py prove      # the full test suite on it, recorded (its whole output in proofs/; a red one
+                                           # is checked before it is blamed: a flaky test, or tests red on the active one too)
     python scripts/pyruntime.py status
     python scripts/pyruntime.py interpreter --minor 3.12   # PU1c: uv's CPython of that minor in this folder, no environment
     python scripts/pyruntime.py run <args> # PU1b: <args> on OpenFist's own Python (the pre-push hook, the night's scripts)
@@ -95,6 +97,12 @@ EGRESS_REPORT_MAX = 50   # PU2b: the egress lines one run reports to the service
 # PU3: the environment's packages, pinned for each minor (scripts/pylocks.py compiles and checks it). A build installs
 # exactly these, so a new patch of the interpreter never brings new packages with it (two changes judged as one).
 LOCKS_DIR = REPO / "locks"
+# The proof (`prove`): each suite run's whole output is kept, and a red one is checked before the candidate is blamed.
+PROOFS_KEEP = 20          # the newest suite outputs kept in proofs/
+RERUN_TIMEOUT_S = 900     # the failed tests alone, again (on the candidate, then on the active environment)
+TAIL_CHARS = 1500         # the first failure's short traceback, in the record
+_FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+)")
+_SECTION = re.compile(r"^_{3,} .+ _{3,}$")
 
 
 def lock_file(minor: str = MINOR) -> Path:
@@ -402,27 +410,113 @@ def rollback(root: Path = ROOT) -> Dict[str, Any]:
             "note": "the production agent runs on it from its next start"}
 
 
-def prove(root: Path = ROOT, run: Run = quiet_run, name: Optional[str] = None) -> Dict[str, Any]:
-    """The pre-push hook's own command on this environment, recorded (the hook itself runs through `run`)."""
+def _pytest(run: Run, python: str, args: Sequence[str], timeout: int) -> Any:
+    """The pre-push hook's own pytest command (no green-tree shortcut, no bytecode, no cache) on `python`."""
+    env = dict(os.environ, OPENFIST_GREEN_TREES="off", PYTHONDONTWRITEBYTECODE="1")
+    return run([python, "-B", "-m", "pytest", *args, "--tb=short", "-q", "-p", "no:cacheprovider"], cwd=str(REPO),
+               capture_output=True, text=True, timeout=timeout, env=env)
+
+
+def first_failure(text: str, limit: int = TAIL_CHARS) -> str:
+    """The first failure's short traceback in pytest's `-q --tb=short` output ('' when there is none): its section from
+    the `____ name ____` line to the next section or the summary. Its end is kept (the assertion is last)."""
+    out: List[str] = []
+    for ln in (text or "").splitlines():
+        if _SECTION.match(ln.strip()):
+            if out:
+                break
+            out.append(ln)
+        elif out:
+            if ln.startswith("====="):
+                break
+            out.append(ln)
+    return "\n".join(out)[-limit:]
+
+
+def keep_proof(root: Path, name: str, label: str, res: Any) -> str:
+    """A suite run's whole output, kept in proofs/ (the newest PROOFS_KEEP); its path from `root`, '' when it could not be
+    written. Before 2026-12-11 only the summary and the failing names were kept: the night's red of Python 3.13.18 named
+    a live test whose traceback was gone with the environment, and the morning could not say why it failed."""
+    folder = root / "proofs"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{name}-{label}.txt"
+        text = (getattr(res, "stdout", "") or "") + "\n" + (getattr(res, "stderr", "") or "")
+        path.write_text(text, encoding="utf-8", errors="replace")
+        for old in sorted(folder.glob("*.txt"))[:-PROOFS_KEEP]:
+            old.unlink()
+        return path.relative_to(root).as_posix()
+    except OSError:
+        return ""
+
+
+def _suite(root: Path, run: Run, python: str, name: str, label: str) -> Dict[str, Any]:
+    """The whole suite on `python` (stops at the first failure, as the hook does), recorded and kept."""
+    t0 = time.time()
+    res = _pytest(run, python, ["tests/", "-x"], 3600)
+    text = getattr(res, "stdout", "") or ""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    green = getattr(res, "returncode", 1) == 0
+    out = {"green": green, "at": _now(), "seconds": round(time.time() - t0), "summary": (lines[-1] if lines else "")[:200],
+           "failed": [ln for ln in lines if ln.startswith("FAILED") or ln.startswith("ERROR")][:5],
+           "log": keep_proof(root, name, label, res)}
+    if not green:
+        out["tail"] = first_failure(text)
+    return out
+
+
+def failed_tests(failed: Sequence[str]) -> List[str]:
+    """The test ids in pytest's FAILED/ERROR summary lines."""
+    return [m.group(1) for m in (_FAILED_LINE.match(str(f)) for f in failed) if m]
+
+
+def prove(root: Path = ROOT, run: Run = quiet_run, name: Optional[str] = None, recheck: bool = True) -> Dict[str, Any]:
+    """The pre-push hook's own command on this environment, recorded (the hook itself runs through `run`), its whole
+    output kept (proofs/, `log`) and the first failure's traceback in the record (`tail`).
+
+    One chokepoint for "is this candidate good": the night's Python step (PU2) and the package step (PU3) both ask it.
+    A red run is checked before the candidate is blamed (`recheck`), because a red costs it a week. Found 2026-12-11: the
+    night's Python 3.13.18 was red on a live host-agent test that passed 3 of 3 times on 3.13.18 the next morning, with
+    the integration folder green on it (160 passed, as the same standard user the night runs as):
+      * the failed tests run again on it; they pass = a flaky test, not the candidate: the whole suite once more, and
+        that run's verdict stands; the flaky tests are named (`flaky`), the first run kept (`first`);
+      * they fail again = the same tests on the active environment; they fail there too = the code's tests are red,
+        not the candidate's (`red_head`: never blamed on it; the step tries again when the code changes)."""
     rec = load(root)
     name = name or rec.get("candidate") or rec.get("active")
     entry = rec["envs"].get(name or "") or {}
     py = str(entry.get("python") or "")
     if not py or not Path(py).is_file():
         return {"command": "prove", "state": "refused", "why": f"no environment named {name or '(none built)'}"}
-    t0 = time.time()
-    env = dict(os.environ, OPENFIST_GREEN_TREES="off", PYTHONDONTWRITEBYTECODE="1")
-    res = run([py, "-B", "-m", "pytest", "tests/", "-x", "--tb=short", "-q", "-p", "no:cacheprovider"], cwd=str(REPO),
-              capture_output=True, text=True, timeout=3600, env=env)
-    lines = [ln for ln in (getattr(res, "stdout", "") or "").splitlines() if ln.strip()]
-    green = getattr(res, "returncode", 1) == 0
-    failed = [ln for ln in lines if ln.startswith("FAILED") or ln.startswith("ERROR")][:5]
-    suite = {"green": green, "at": _now(), "seconds": round(time.time() - t0), "summary": (lines[-1] if lines else "")[:200],
-             "failed": failed}
+    suite = _suite(root, run, py, str(name), "suite")
+    state = "green" if suite["green"] else "red"
+    tests = failed_tests(suite["failed"])
+    if state == "red" and recheck and tests:
+        again = _pytest(run, py, tests, RERUN_TIMEOUT_S)
+        if getattr(again, "returncode", 1) == 0:
+            first = {k: suite.get(k) for k in ("summary", "failed", "log", "tail")}
+            suite = {**_suite(root, run, py, str(name), "suite-again"), "flaky": tests, "first": first}
+            state = "green" if suite["green"] else "red"
+        else:
+            active = rec.get("active")
+            apy = str((rec["envs"].get(active or "") or {}).get("python") or "")
+            if active and active != name and apy and Path(apy).is_file():
+                there = _pytest(run, apy, tests, RERUN_TIMEOUT_S)
+                suite["on_active"] = {"env": active, "green": getattr(there, "returncode", 1) == 0}
+                if not suite["on_active"]["green"]:
+                    state = "red_head"
     rec = load(root)
-    rec["envs"].setdefault(name, entry)["suite"] = suite
+    rec["envs"].setdefault(str(name), entry)["suite"] = suite
     save(root, rec)
-    return {"command": "prove", "state": "green" if green else "red", "env": name, **suite}
+    return {"command": "prove", "state": state, "env": name, **suite}
+
+
+def head(run: Run = quiet_run) -> str:
+    """The commit the suite ran at ('' when git cannot say): a red that is the code's waits for the code to change."""
+    res = run(["git", "rev-parse", "HEAD"], cwd=str(REPO), capture_output=True, text=True, timeout=60,
+              env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"))
+    out = (getattr(res, "stdout", "") or "").strip()
+    return out if getattr(res, "returncode", 1) == 0 and re.fullmatch(r"[0-9a-f]{40}", out) else ""
 
 
 # --------------------------------------------------------------------------- PU2: patch updates on their own, at night
@@ -692,6 +786,10 @@ def _update(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, dry_run
         return {**out, "state": "failed", "summary": f"uv named no Python {minor} build"}
     if _parts(newest) <= _parts(have):
         return {**out, "state": "current", "summary": f"Python {have} is the newest {minor} patch uv knows"}
+    held = rec.get("head_red") or {}
+    if held.get("version") == newest and held.get("head") and held.get("head") == head(run):
+        return {**out, "state": "waiting", "summary": (f"Python {newest} waits: OpenFist's own tests failed on {active} too "
+                                                       f"at {str(held['head'])[:7]}; tried again when the code changes")[:400]}
     red = (rec.get("red") or {}).get(newest) or {}
     if red and _age_days(red.get("at")) < RED_WAIT_DAYS:
         return {**out, "state": "waiting", "summary": f"Python {newest} failed on {str(red.get('at'))[:10]} ({red.get('why')}); "
@@ -707,17 +805,29 @@ def _update(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, dry_run
         return {**out, "state": "red" if real else "failed", "env": name, "seconds": round(time.time() - t0),
                 "summary": f"Python {newest} not switched to: {why}; removed"[:400]}
     proved = prove(root, run, name)
+    evidence = {k: proved[k] for k in ("log", "tail", "flaky", "on_active") if proved.get(k)}
+    if proved.get("state") == "red_head":
+        why = f"the same tests fail on {active} too: OpenFist's own tests are red, not Python {newest}"
+        discard(root, name, why, red=False)
+        rec = load(root)
+        rec["head_red"] = {"version": newest, "head": head(run), "at": _now(), "failed": list(proved.get("failed") or [])[:5]}
+        save(root, rec)
+        return {**out, "state": "red_head", "env": name, "failed": proved.get("failed") or [], **evidence,
+                "seconds": round(time.time() - t0),
+                "summary": f"Python {newest} not switched to: {why} ({proved.get('summary')}); tried again when the code changes"[:400]}
     if proved.get("state") != "green":
         why = "the suite was red: " + str(proved.get("summary") or proved.get("why") or "")
         discard(root, name, why, proved.get("failed"))
-        return {**out, "state": "red", "env": name, "failed": proved.get("failed") or [], "seconds": round(time.time() - t0),
+        return {**out, "state": "red", "env": name, "failed": proved.get("failed") or [], **evidence, "seconds": round(time.time() - t0),
                 "summary": f"Python {newest} not switched to: {why}; removed, tried again in {RED_WAIT_DAYS} days"[:400]}
     act = activate(root, name)
     sync = release_sync(run, act.get("python"))
+    flaky = ("; a flaky test passed on a re-run first (" + ", ".join(proved.get("flaky") or [])[:120] + ")"
+             if proved.get("flaky") else "")
     return {**out, "state": "switched", "env": name, "previous": act.get("previous"), "suite": proved.get("summary"),
-            "release_sync": sync, "seconds": round(time.time() - t0),
-            "summary": (f"Python {have} -> {newest}: the suite was green on it ({proved.get('summary')}); the night's scripts and "
-                        f"the pre-push suite run on it now, the host agent from its next start; "
+            "release_sync": sync, "seconds": round(time.time() - t0), **evidence,
+            "summary": (f"Python {have} -> {newest}: the suite was green on it ({proved.get('summary')}){flaky}; the night's "
+                        f"scripts and the pre-push suite run on it now, the host agent from its next start; "
                         f"`python scripts/pyruntime.py rollback` goes back")[:400]}
 
 

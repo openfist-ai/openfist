@@ -70,11 +70,13 @@ _COLS = ("id", "armed_at", "started_at", "finished_at", "status", "mode", "pid",
 GATE_STATES = ("kept", "reverted", "nothing_to_try", "measured")   # the cycle ran to its end while he was away
 DONE_STATES = ("kept", "reverted", "nothing_to_try", "measured", "yielded", "failed", "lost", "skipped", "rolled_back", "undone",
                "nothing_to_undo", "refused", "waiting", "dry_run",   # the last three: the ship gate (SI4)
-               "current", "switched", "red")                           # 10bc PU2: the night's Python step
+               "current", "switched", "red", "red_head")               # 10bc PU2: the night's Python step
 SHIP_AFTER_NIGHT_H = 8.0      # a ship row arms only within this long after the night's cycle finished, one a night
 PYTHON_EVERY_H = 20.0         # 10bc PU2: the Python step arms at most once in this long, after the cycle and its ship gate
 _PY_NOTES = {"switched": ("note", "OpenFist moved to a newer Python after its tests passed on it"),
              "red": ("note", "A newer Python failed OpenFist's tests and was removed; OpenFist stays where it was"),
+             # the proof (pyruntime.prove) found the same tests red on the Python OpenFist runs now: the code's, not the patch's
+             "red_head": ("check_failed", "OpenFist's own tests failed on the Python it runs now; the newer Python waits for a fix"),
              "failed": ("check_failed", "OpenFist's Python update could not run")}
 
 

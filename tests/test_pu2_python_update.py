@@ -40,6 +40,13 @@ EXE = "python.exe" if os.name == "nt" else "bin/python3"
 URL = "https://releases.example.test/python-build-standalone/cpython-{v}-install_only.tar.gz"
 
 
+RED_OUTPUT = ("=================================== FAILURES ===================================\n"
+              "_________________________________ test_y _________________________________\n"
+              "tests/test_x.py:3: in test_y\n    assert look_done\nE   assert False\n"
+              "=========================== short test summary info ============================\n"
+              "FAILED tests/test_x.py::test_y - boom\n1 failed, 9 passed\n")
+
+
 def _item(version, variant="default", impl="cpython"):
     return {"key": f"{impl}-{version}-x-none", "version": version, "url": URL.format(v=version), "variant": variant,
             "implementation": impl}
@@ -49,7 +56,10 @@ class Fake:
     """uv, pip, the suite and schtasks as far as `update` can see them. Each interpreter says the version its folder names."""
 
     def __init__(self, root, listing=("3.13.16",), suite_green=True, fail=None, missing="", have="3.13.15"):
+        # suite_green: True; False = red on the candidate only (the patch's fault); "flaky" = the first whole run red, every
+        # run after green; "everywhere" = red on the running environment too (the code's tests, not the patch)
         self.root, self.suite_green, self.fail, self.missing, self.have = root, suite_green, fail, missing, have
+        self.suite_runs = 0
         self.listing = [v if isinstance(v, dict) else _item(v) for v in listing]
         self.calls = []
 
@@ -87,9 +97,14 @@ class Fake:
         if "deps_check.py" in joined:
             return SimpleNamespace(returncode=1 if self.missing else 0, stdout=self.missing, stderr="")
         if "pytest" in cmd:
-            if self.suite_green:
+            whole = "tests/" in cmd
+            self.suite_runs += 1 if whole else 0
+            on_active = ("host-" + self.have) in cmd[0].replace("\\", "/")
+            red = ((self.suite_green is False and not on_active) or self.suite_green == "everywhere"
+                   or (self.suite_green == "flaky" and whole and self.suite_runs == 1))
+            if not red:
                 return SimpleNamespace(returncode=0, stdout="5561 passed, 23 skipped in 780s\n", stderr="")
-            return SimpleNamespace(returncode=1, stdout="FAILED tests/test_x.py::test_y - boom\n1 failed, 9 passed\n", stderr="")
+            return SimpleNamespace(returncode=1, stdout=RED_OUTPUT, stderr="")
         return ok
 
     def ran(self, *words):
@@ -164,6 +179,90 @@ def test_a_red_patch_waits_a_week_then_is_tried_again(root):
     assert P.update(root, fake)["state"] == "waiting" and not fake.ran("pytest")
     _red_at(root, "3.13.16", (datetime.now(timezone.utc) - timedelta(days=P.RED_WAIT_DAYS + 1)).strftime("%Y-%m-%dT%H:%M:%SZ"))
     assert P.update(root, Fake(root))["state"] == "switched"
+
+
+# --------------------------------------------------------------------------- the proof: evidence kept, a red checked first
+def test_a_red_proof_keeps_the_whole_output_and_the_first_failures_traceback(root):
+    out = P.update(root, Fake(root, suite_green=False))
+    assert out["state"] == "red" and out["log"].startswith("proofs/") and (root / out["log"]).is_file(), out
+    assert "E   assert False" in out["tail"] and "short test summary" not in out["tail"], out["tail"]
+    assert out["on_active"] == {"env": "host-3.13.15", "green": True}, "blamed only after it passed on the running one"
+
+
+def test_a_test_that_passes_on_a_rerun_is_flaky_and_the_whole_suite_runs_again(root):
+    fake = Fake(root, suite_green="flaky")
+    out = P.update(root, fake)
+    assert out["state"] == "switched" and out["flaky"] == ["tests/test_x.py::test_y"], out
+    assert fake.suite_runs == 2 and "flaky test" in out["summary"] and "3.13.16" not in (P.load(root).get("red") or {})
+    reruns = [c for c in fake.ran("pytest") if "tests/test_x.py::test_y" in c]
+    assert len(reruns) == 1 and "host-3.13.16" in reruns[0][0].replace("\\", "/"), "the failed test again, on the candidate"
+    suite = P.load(root)["envs"]["host-3.13.16"]["suite"]
+    assert suite["first"]["failed"] == ["FAILED tests/test_x.py::test_y - boom"] and (root / suite["first"]["log"]).is_file()
+
+
+def test_a_flaky_test_that_is_red_again_on_the_second_run_is_red():
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        whole = "tests/" in cmd
+        return SimpleNamespace(returncode=1 if whole else 0, stdout=RED_OUTPUT if whole else "1 passed\n", stderr="")
+
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        r = Path(tmp) / ".openfist-python"
+        py = r / "envs" / "host-3.13.16" / "python.exe"
+        py.parent.mkdir(parents=True)
+        py.write_text("")
+        P.save(r, {"envs": {"host-3.13.16": {"python": str(py), "version": "3.13.16"}}, "candidate": "host-3.13.16"})
+        out = P.prove(r, run)
+    assert out["state"] == "red" and out["flaky"] == ["tests/test_x.py::test_y"] and sum("tests/" in c for c in calls) == 2
+
+
+def test_tests_red_on_the_running_python_too_are_the_codes_and_wait_for_the_code_to_change(root, monkeypatch):
+    monkeypatch.setattr(P, "head", lambda run=None: "a" * 40)
+    out = P.update(root, Fake(root, suite_green="everywhere"))
+    assert out["state"] == "red_head" and out["on_active"] == {"env": "host-3.13.15", "green": False}, out
+    rec = P.load(root)
+    assert "3.13.16" not in (rec.get("red") or {}), "never blamed on the patch"
+    assert rec["head_red"]["version"] == "3.13.16" and rec["head_red"]["head"] == "a" * 40
+    assert "host-3.13.16" not in rec["envs"] and rec["active"] == "host-3.13.15"
+    fake = Fake(root)
+    out = P.update(root, fake)
+    assert out["state"] == "waiting" and "code changes" in out["summary"] and not fake.ran("pytest")
+    monkeypatch.setattr(P, "head", lambda run=None: "b" * 40)
+    assert P.update(root, Fake(root))["state"] == "switched", "a new commit: tried again"
+
+
+def test_the_proofs_kept_are_the_newest_few(tmp_path, monkeypatch):
+    monkeypatch.setattr(P, "PROOFS_KEEP", 3)
+    names = [P.keep_proof(tmp_path, "host-3.13.16", f"suite{i}", SimpleNamespace(stdout=f"run {i}", stderr=""))
+             for i in range(5)]
+    assert sorted(p.name for p in (tmp_path / "proofs").iterdir()) == [Path(n).name for n in names[-3:]]
+
+
+def test_the_first_failure_is_read_from_real_pytest_output():
+    text = ("....F\n=================================== FAILURES ===================================\n"
+            "_______________ test_a_look_whose_server_never_comes_up _______________\n"
+            "tests/integration/test_host_agent_live.py:825: in test_a_look\n    assert d.get('ok') is False\n"
+            "E   AssertionError: {'done': False}\n"
+            "_______________ test_two _______________\nother\n"
+            "=========================== short test summary info ============================\n"
+            "FAILED tests/integration/test_host_agent_live.py::test_a_look - AssertionError\n")
+    got = P.first_failure(text)
+    assert got.startswith("____") and got.endswith("E   AssertionError: {'done': False}") and "other" not in got
+    assert P.first_failure("5 passed\n") == "" and P.failed_tests(["FAILED a.py::t - x", "ERROR b.py::u", "x"]) == ["a.py::t", "b.py::u"]
+
+
+def test_the_suite_on_a_candidate_is_run_in_one_place():
+    """The proof's checks hold only if every suite run on a candidate goes through pyruntime._pytest."""
+    hits = []
+    for path in (REPO / "scripts").rglob("*.py"):
+        src = path.read_text(encoding="utf-8", errors="replace")
+        n = src.count('"pytest"')
+        if n and not (path.name == "pyruntime.py" and n == 1 and '"-m", "pytest", *args' in src):
+            hits.append(f"{path.relative_to(REPO).as_posix()} ({n})")
+    assert not hits, "run the suite on a candidate through pyruntime.prove / _pytest: " + "; ".join(hits)
 
 
 def test_packages_that_do_not_work_on_it_are_red_and_a_failed_download_is_tried_tomorrow(root):
@@ -423,6 +522,7 @@ def test_the_step_waits_while_he_is_at_the_pc(db, monkeypatch):
 
 
 @pytest.mark.parametrize("state,note", [("switched", "newer Python"), ("red", "failed OpenFist's tests"),
+                                        ("red_head", "own tests failed on the Python it runs now"),
                                         ("failed", "could not run"), ("current", None), ("waiting", None), ("yielded", None)])
 def test_its_result_is_kept_and_only_news_reaches_the_tray(db, state, note):
     row = S.arm(db, mode="python", now=NIGHT)
