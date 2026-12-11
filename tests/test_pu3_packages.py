@@ -183,6 +183,54 @@ def test_nothing_active_is_skipped(tmp_path):
     assert out["state"] == "skipped"
 
 
+IMG_HEAD = "# openfist lock: img; python 3.11; from img/req.txt; made by python scripts/pylocks.py compile img\n"
+
+
+class ImageFails(PkgFake):
+    """The image's compile (the one with the host candidate as constraints) has no solution."""
+
+    def __call__(self, cmd, **kw):
+        cmd = [str(c) for c in cmd]
+        if cmd[1:3] == ["pip", "compile"] and "-c" in cmd:
+            self.calls.append((cmd, kw))
+            return SimpleNamespace(returncode=2, stdout="", stderr="no solution for python 3.11")
+        return super().__call__(cmd, **kw)
+
+
+@pytest.fixture
+def img(pk, monkeypatch):
+    """pk plus an image lock that follows the host lock (PU3 part 2c)."""
+    (pk.repo / "img").mkdir()
+    (pk.repo / "img" / "Dockerfile").write_text("FROM python:3.11-slim\n", encoding="utf-8")
+    (pk.repo / "img" / "req.txt").write_text("fastapi==0.116.1\npypdf>=4.0\n", encoding="utf-8")
+    (pk.repo / "img" / "req.lock.txt").write_text(IMG_HEAD + OLD, encoding="utf-8")
+    monkeypatch.setattr(pylocks, "LOCKS", pylocks.LOCKS + ({"name": "img", "python": "img/Dockerfile", "inputs": ("img/req.txt",),
+                                                            "lock": "img/req.lock.txt", "follows": "host"},))
+    return pk
+
+
+def test_the_image_locks_follow_a_proven_host_candidate(img):
+    run = PkgFake(img.root)
+    out = step(img, run)
+    assert out["state"] == "proven" and len(out["images"]) == 1, out
+    got = out["images"][0]
+    assert got["name"] == "img" and got["file"] == "img/req.lock.txt" and got["changed"] == ["pypdf 7.2.0 -> 7.3.1"]
+    assert Path(got["candidate"]).read_text(encoding="utf-8").startswith(IMG_HEAD) and "pypdf==7.3.1" in Path(got["candidate"]).read_text()
+    image_compile = [c for c, _ in run.calls if c[1:3] == ["pip", "compile"] and "-c" in c]
+    assert len(image_compile) == 1 and image_compile[0][image_compile[0].index("-c") + 1] == out["lock"]
+    assert (img.repo / "img" / "req.lock.txt").read_text(encoding="utf-8") == IMG_HEAD + OLD, "loop.py commits it, after the proof"
+    dry = step(img, PkgFake(img.root), dry_run=True)
+    assert dry["state"] == "dry_run" and "the image locks follow: img pypdf 7.2.0 -> 7.3.1" in dry["summary"]
+
+
+def test_an_image_that_cannot_follow_builds_nothing_and_is_tried_the_next_night(img):
+    run = ImageFails(img.root)
+    out = step(img, run)
+    assert out["state"] == "failed" and "could not follow" in out["summary"] and "no solution for python 3.11" in out["summary"]
+    assert not [c for c, _ in run.calls if c[1:2] == ["venv"]] and not (img.root / pylocks.CANDIDATE_DIR).exists()
+    assert not P.load(img.root).get("packages", {}).get("red"), "a compile that failed is not a verdict on the packages"
+
+
 # --------------------------------------------------------------------------- loop.py: commit, push, activate, undo
 class Git:
     """The repo as the package step sees it."""
@@ -265,6 +313,24 @@ def test_a_proven_update_is_committed_alone_pushed_activated_and_recorded(night)
     assert entry["kind"] == "packages" and entry["verdict"]["keep"] is True
     assert entry["packages"]["commit"] == "b" * 40 and entry["packages"]["previous"] == "host-3.13.15"
     assert entry["settings_after"] == {} and si.Ledger.load(night.ledger).last_kept() is not None
+
+
+def test_the_image_locks_that_follow_are_committed_with_the_host_lock(night):
+    (night.repo / "openfist-service").mkdir()
+    (night.repo / "openfist-service" / "requirements.lock.txt").write_text("websockets==17.4\n", encoding="utf-8")
+    cand = night.cand.parent / "service-image.txt"
+    cand.write_text("websockets==13.1\n", encoding="utf-8")
+    night.proven["images"] = [{"name": "service-image", "file": "openfist-service/requirements.lock.txt", "candidate": str(cand),
+                               "changed": ["websockets 17.4 -> 13.1"]}]
+    out = go(night)
+    assert out["state"] == "updated" and "service-image lock(s) following" in out["summary"], out
+    commit = next(c for c in night.git.calls if c[0] == "commit")
+    assert commit[-3:] == ("--", "locks/host-py3.13.txt", "openfist-service/requirements.lock.txt"), "one commit, one undo"
+    assert "openfist-service/requirements.lock.txt: websockets 17.4 -> 13.1" in commit[5]
+    assert (night.repo / "openfist-service" / "requirements.lock.txt").read_text(encoding="utf-8") == "websockets==13.1\n"
+    pk = si.Ledger.load(night.ledger).entries[-1]["packages"]
+    assert pk["locks"] == ["locks/host-py3.13.txt", "openfist-service/requirements.lock.txt"]
+    assert pk["images"] == [{"name": "service-image", "changed": ["websockets 17.4 -> 13.1"]}]
 
 
 def test_a_refused_push_puts_head_and_the_lock_back_and_waits_for_the_code(night):

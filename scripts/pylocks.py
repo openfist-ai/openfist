@@ -10,6 +10,12 @@ would have brought new packages with it, two changes judged as one. One table, `
     service-image   openfist-service/requirements.txt for its Dockerfile's Python: openfist-service/requirements.lock.txt
     runner-image    the same for the runner: openfist-runner/requirements.lock.txt
 
+The image locks FOLLOW the host lock (PU3 part 2c): a package both pin is pinned at the host's version, because the suite
+loads the service and the runner on the host lock, so the host's pins are the ones the suite proves. `compile` of an
+image passes the host lock to uv as constraints (`-c`), and `check` names any shared pin that differs (before
+2026-12-11 the service image ran websockets 17.4 and the runner pydantic 2.14.4 while the suite tested 13.1 and 2.11.7).
+Image-only pins (a backport its older Python needs) move on their own.
+
 Each lock is uv's universal resolution (one file for Windows, the Mac and Linux; markers say which line is whose), with
 no hashes (the release gate reads long hex as secret-shaped). Its first line says which lock it is and for which Python.
 
@@ -23,8 +29,9 @@ no hashes (the release gate reads long hex as secret-shaped). Its first line say
 PU3 part 2, the night's package step (scripts/selfimprove/loop.py python runs it on a night the interpreter did not move):
 `night_step` compiles the host lock with --upgrade into .openfist-python/locks-candidate/ (never the lock itself), builds a
 candidate environment from it on the interpreter the active environment runs (host-<version>-<digest>), proves it with
-pyruntime.prove, and hands a green one to loop.py, which commits the lock alone, pushes it through the pre-push suite and
-activates the environment; `env_back` is the environment half of "undo the last self change" on such an update.
+pyruntime.prove, and hands a green one to loop.py, which commits the lock (with the image locks, recompiled against the
+candidate by `follow` where they share a package), pushes it through the pre-push suite and activates the environment;
+`env_back` is the environment half of "undo the last self change" on such an update.
 
 `compile` talks to the Python package index (pypi.org, files.pythonhosted.org): the egress lines go to
 .openfist-python/egress.jsonl first (opt-in python:runtime, the owner's words of 2026-12-09; no credentials). One result
@@ -59,9 +66,9 @@ LOCKS: Tuple[Dict[str, Any], ...] = (
     {"name": "host", "python": "host", "inputs": tuple(p.relative_to(REPO).as_posix() for p in
                                                      (pyruntime.AGENT_DIR / "requirements.txt",) + tuple(pyruntime.SUITE))},
     {"name": "service-image", "python": "openfist-service/Dockerfile", "inputs": ("openfist-service/requirements.txt",),
-     "lock": "openfist-service/requirements.lock.txt"},
+     "lock": "openfist-service/requirements.lock.txt", "follows": "host"},
     {"name": "runner-image", "python": "openfist-runner/Dockerfile", "inputs": ("openfist-runner/requirements.txt",),
-     "lock": "openfist-runner/requirements.lock.txt"},
+     "lock": "openfist-runner/requirements.lock.txt", "follows": "host"},
 )
 # Images that install a requirements file with no lock yet, and why (tests/test_pu3_locks.py fails on any other).
 UNLOCKED_IMAGES = {
@@ -156,8 +163,33 @@ def check_one(e: Dict[str, Any], repo: Path = REPO) -> List[str]:
     return check_text(e, lp.read_text(encoding="utf-8"), rel, repo)
 
 
-def check_text(e: Dict[str, Any], text: str, rel: str, repo: Path = REPO) -> List[str]:
-    """What does not hold for a lock's text (the committed lock, or the night's candidate before it is used)."""
+def lead_text(e: Dict[str, Any], repo: Path = REPO) -> Tuple[str, str]:
+    """The committed lock an image lock follows, and its path in the repo ("" when it follows none, or it is missing:
+    then the lead's own check names it)."""
+    if not e.get("follows"):
+        return "", ""
+    lp = lock_path(entry(e["follows"]), repo)
+    return (lp.read_text(encoding="utf-8") if lp.is_file() else ""), lp.relative_to(repo).as_posix()
+
+
+def drift(e: Dict[str, Any], text: str, lead: str, rel: str, lead_rel: str) -> List[str]:
+    """PU3 part 2c: a package the image lock and the lock it follows both pin, at another version than the lead's (the
+    version the suite proves). Image-only packages are the image's own."""
+    mine, _ = pins(text)
+    theirs, _ = pins(lead)
+    out = []
+    for name in sorted(set(mine) & set(theirs)):
+        want = sorted({v for v, _ in theirs[name]})
+        off = sorted({v for v, _ in mine[name]} - set(want))
+        if off:
+            out.append(f"{rel} pins {name} {'/'.join(off)} where {lead_rel} (what the suite proves) pins {'/'.join(want)}: "
+                       f"run `python scripts/pylocks.py compile {e['name']}`")
+    return out
+
+
+def check_text(e: Dict[str, Any], text: str, rel: str, repo: Path = REPO, lead: Optional[Tuple[str, str]] = None) -> List[str]:
+    """What does not hold for a lock's text (the committed lock, or the night's candidate before it is used). `lead`:
+    the text and path of the lock it follows (the night's candidate host lock); default the committed one."""
     fix = f"run `python scripts/pylocks.py compile {e['name']}`"
     problems: List[str] = []
     minor = minor_of(e, repo)
@@ -184,6 +216,9 @@ def check_text(e: Dict[str, Any], text: str, rel: str, repo: Path = REPO) -> Lis
             wrong = [v for v, _mk in have if v not in ss]
             if wrong:
                 problems.append(f"{inp} asks for {name}{spec} and {rel} pins {', '.join(wrong)}: {fix}")
+    ltext, lrel = lead if lead is not None else lead_text(e, repo)
+    if ltext:
+        problems += drift(e, text, ltext, rel, lrel)
     return problems
 
 
@@ -212,11 +247,13 @@ def _seed(prefer: Path) -> str:
 
 
 def compile_lock(name: str, prefer: Optional[Path] = None, upgrade: bool = False, run: Run = pyruntime.quiet_run,
-                 root: Path = pyruntime.ROOT, repo: Path = REPO, out: Optional[Path] = None) -> Dict[str, Any]:
+                 root: Path = pyruntime.ROOT, repo: Path = REPO, out: Optional[Path] = None,
+                 lead: Optional[Path] = None) -> Dict[str, Any]:
     """uv's universal resolution of the lock's inputs for its Python, the lock's own pins (or `prefer`, for a lock that
     does not exist yet) as preferences. Writes the egress lines first; the lock is replaced only when uv succeeded.
     `out` (PU3 part 2, the night's candidate): the result goes there and the lock is never touched; `changed` is still
-    against the lock."""
+    against the lock. An image lock is resolved with the lock it follows as uv's constraints (`lead`, the night's
+    candidate host lock; default the committed one), so a package both pin lands on the lead's version."""
     e = entry(name)
     minor = minor_of(e, repo)
     lp = lock_path(e, repo)
@@ -241,17 +278,27 @@ def compile_lock(name: str, prefer: Optional[Path] = None, upgrade: bool = False
            *e["inputs"], "-o", str(out_file), "--custom-compile-command", f"python scripts/pylocks.py compile {name}"]
     if upgrade:
         cmd.append("--upgrade")
+    lead_pair: Optional[Tuple[str, str]] = None
+    if e.get("follows"):
+        lead_file = lead or lock_path(entry(e["follows"]), repo)
+        if not lead_file.is_file():
+            return {**base, "state": "failed", "why": f"{lead_file.name} (the lock {name} follows) is missing: compile "
+                                                      f"{e['follows']} first"}
+        cmd += ["-c", str(lead_file)]
+        lead_pair = (lead_file.read_text(encoding="utf-8"), lock_path(entry(e["follows"]), repo).relative_to(repo).as_posix())
     res = run(cmd, capture_output=True, text=True, timeout=1800, env=env, cwd=str(repo))
     made = out_file.read_text(encoding="utf-8") if out_file.is_file() else ""
     if getattr(res, "returncode", 1) != 0 or not pins(made)[0]:
         return {**base, "state": "failed", "why": "uv pip compile: " + pyruntime._tail(res)}
     body = "\n".join(ln for ln in made.splitlines() if not ln.startswith(MARK))
+    if lead_pair:   # uv names the constraints file it was given; the lock names the lock it follows (never the night's scratch)
+        body = "\n".join(re.sub(r"^(\s*#.*-c )\S+", lambda m: m.group(1) + lead_pair[1], ln) for ln in body.splitlines())
     text = header(e, minor) + "\n" + body.strip("\n") + "\n"
     changed = _changes(before, text)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
     shutil.rmtree(str(work), ignore_errors=True)
-    problems = check_text(e, text, rel, repo) if out else check_one(e, repo)
+    problems = check_text(e, text, rel, repo, lead_pair)
     return {**base, "state": "failed" if problems else ("compiled" if changed or not before else "current"),
             "changed": changed if before else [], "pins": len(pins(text)[0]), "problems": problems, "at": _now(),
             **({"candidate": str(target), "digest": digest(text)} if out else {})}
@@ -282,6 +329,29 @@ def candidate(name: str = "host", run: Run = pyruntime.quiet_run, root: Path = p
             return {**got, "command": "candidate"}
         return {**got, "command": "candidate", "state": "current"}
     return {**got, "command": "candidate", "state": "moved"}
+
+
+def follow(lead: Path, run: Run = pyruntime.quiet_run, root: Path = pyruntime.ROOT, repo: Path = REPO,
+           upgrade: bool = False) -> Dict[str, Any]:
+    """PU3 part 2c: the image locks that follow the host lock, compiled against a candidate host lock (`lead`) into
+    root/locks-candidate/<name>.txt, never the locks themselves, so the night commits them with the host lock and the
+    suite's check of the shared pins holds after the commit. `moved` lists each lock that changed (its repo path, its
+    candidate, what moved); `failed` = one could not be compiled (the night tries again the next night)."""
+    pyruntime.writable(root)
+    moved: List[Dict[str, Any]] = []
+    for e in LOCKS:
+        if e.get("follows") != "host":
+            continue
+        target = root / CANDIDATE_DIR / (e["name"] + ".txt")
+        got = compile_lock(e["name"], upgrade=upgrade, run=run, root=root, repo=repo, out=target, lead=lead)
+        if got.get("state") == "failed":
+            return {"command": "follow", "state": "failed", "lock": e["name"],
+                    "why": (e["name"] + ": " + str(got.get("why") or "; ".join(got.get("problems") or [])))[:300]}
+        if got.get("changed"):
+            moved.append({"name": e["name"], "file": got["file"], "candidate": str(target), "changed": got["changed"][:40]})
+        elif target.is_file():
+            target.unlink()
+    return {"command": "follow", "state": "moved" if moved else "current", "locks": moved}
 
 
 def _record(root: Path) -> Dict[str, Any]:
@@ -340,10 +410,18 @@ def _night_step(root: Path, run: Run, dry_run: bool, repo: Path = REPO) -> Dict[
         shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
         return {**out, "state": "waiting", "summary": (f"{moved}: these failed on {str(red.get('at'))[:10]} "
                                                        f"({red.get('why')}); tried again {RED_WAIT_DAYS} days after")[:400]}
+    imgs = follow(Path(cand["candidate"]), run=run, root=root, repo=repo)   # PU3 part 2c: the images' shared pins follow
+    if imgs.get("state") == "failed":
+        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
+        return {**out, "state": "failed", "summary": (f"{moved}: not used: the image locks could not follow them "
+                                                      f"({imgs.get('why')}); tried again the next night")[:400]}
+    out["images"] = imgs.get("locks") or []
+    also = (" (the image locks follow: " + "; ".join(f"{i['name']} {', '.join(i['changed'][:3])}" for i in out["images"])
+            + ")") if out["images"] else ""
     if dry_run:
         shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
-        return {**out, "state": "dry_run", "summary": (f"{moved}: would build them beside {active} on its Python, run the "
-                                                       f"suite and use them only on green")[:400]}
+        return {**out, "state": "dry_run", "summary": (f"{moved}{also}: would build them beside {active} on its Python, run "
+                                                       f"the suite and use them only on green")[:400]}
     name = f"host-{version}-{d}"
     built = pyruntime.build(root, run, pyruntime.MINOR, lock=Path(cand["candidate"]), name=name, interpreter_path=interp)
     if built.get("state") != "built":

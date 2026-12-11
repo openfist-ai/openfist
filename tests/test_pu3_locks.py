@@ -146,6 +146,91 @@ def test_a_failed_compile_leaves_the_lock_as_it_was(setup):
     assert (repo / "req.lock.txt").read_text(encoding="utf-8") == before
 
 
+# --------------------------------------------------------------------------- PU3 part 2c: the images follow the host lock
+HOST_HEAD = f"# openfist lock: host; python {pyruntime.MINOR}; from hreq.txt; made by python scripts/pylocks.py compile host\n"
+
+
+def _following(tmp_path, monkeypatch, image_lock, host_lock=HOST_HEAD + "websockets==13.1\npypdf==7.3.1\n"):
+    """A repo whose image lock `x` follows a host lock (the service's shape: websockets and pypdf shared)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    e = dict(_repo(repo, "websockets>=12.0\npypdf>=4.0\n", image_lock), follows="host")
+    (repo / "hreq.txt").write_text("websockets==13.1\npypdf>=4.0\n", encoding="utf-8")
+    host = {"name": "host", "python": "host", "inputs": ("hreq.txt",)}
+    hl = pylocks.lock_path(host, repo)
+    if host_lock is not None:
+        hl.parent.mkdir(parents=True, exist_ok=True)
+        hl.write_text(host_lock, encoding="utf-8")
+    monkeypatch.setattr(pylocks, "LOCKS", (host, e))
+    monkeypatch.setattr(pyruntime, "get_uv", lambda root=None, run=None: ("uv", ""))
+    return repo, e, hl
+
+
+def test_every_image_lock_follows_the_host_lock():
+    """The suite loads the service and the runner on the host lock: the host's pins are the ones it proves."""
+    images = [e for e in pylocks.LOCKS if e["python"] != "host"]
+    assert images and all(e.get("follows") == "host" for e in images)
+
+
+def test_an_image_pin_off_the_host_lock_is_named_with_the_command(tmp_path, monkeypatch):
+    repo, e, hl = _following(tmp_path, monkeypatch, HEAD + "websockets==17.4\npypdf==7.3.1\nexceptiongroup==1.3.0\n")
+    problems = pylocks.check_one(e, repo)
+    rel = hl.relative_to(repo).as_posix()
+    assert problems == [f"req.lock.txt pins websockets 17.4 where {rel} (what the suite proves) pins 13.1: "
+                        f"run `python scripts/pylocks.py compile x`"], "shared pins only; the image's own backport is its own"
+
+
+def test_an_image_on_the_host_pins_holds_and_a_missing_host_lock_is_the_hosts_to_name(tmp_path, monkeypatch):
+    repo, e, hl = _following(tmp_path, monkeypatch, HEAD + "websockets==13.1\npypdf==7.3.1\nexceptiongroup==1.3.0\n")
+    assert pylocks.check_one(e, repo) == []
+    hl.unlink()
+    assert pylocks.check_one(e, repo) == []
+    assert any("is missing" in p for p in pylocks.check(repo)["host"])
+
+
+def test_an_image_compile_is_constrained_by_the_host_lock_and_the_host_by_nothing(tmp_path, monkeypatch):
+    repo, e, hl = _following(tmp_path, monkeypatch, HEAD + "websockets==17.4\npypdf==7.2.0\n")
+    root = tmp_path / ".openfist-python"
+    run = UvCompile("websockets==13.1\npypdf==7.3.1\n", root / "egress.jsonl")
+    out = pylocks.compile_lock("x", run=run, root=root, repo=repo)
+    assert out["state"] == "compiled" and out["problems"] == [], out
+    assert out["changed"] == ["pypdf 7.2.0 -> 7.3.1", "websockets 17.4 -> 13.1"]
+    cmd = run.calls[0]["cmd"]
+    assert cmd[cmd.index("-c") + 1] == str(hl), "uv resolves the image with the host lock as its constraints"
+    pylocks.compile_lock("host", run=run, root=root, repo=repo)
+    assert "-c" not in run.calls[1]["cmd"], "the host lock leads, it follows nothing"
+    hl.unlink()
+    gone = pylocks.compile_lock("x", run=run, root=root, repo=repo)
+    assert gone["state"] == "failed" and "compile host first" in gone["why"] and len(run.calls) == 2
+
+
+def test_follow_compiles_the_images_against_a_candidate_never_the_locks(tmp_path, monkeypatch):
+    repo, e, hl = _following(tmp_path, monkeypatch, HEAD + "websockets==13.1\npypdf==7.3.1\n")
+    root = tmp_path / ".openfist-python"
+    cand = tmp_path / "cand" / "host-py3.13.txt"
+    cand.parent.mkdir()
+    cand.write_text(HOST_HEAD + "websockets==13.1\npypdf==7.4.0\n", encoding="utf-8")
+    before = (repo / "req.lock.txt").read_text(encoding="utf-8")
+    run = UvCompile(f"websockets==13.1\n    # via\n    #   -c {cand}\n    #   -r req.txt\npypdf==7.4.0\n    # via -c {cand}\n",
+                    root / "egress.jsonl")
+    out = pylocks.follow(cand, run=run, root=root, repo=repo)
+    assert out["state"] == "moved" and len(out["locks"]) == 1, out
+    got = out["locks"][0]
+    assert got["name"] == "x" and got["file"] == "req.lock.txt" and got["changed"] == ["pypdf 7.3.1 -> 7.4.0"]
+    assert Path(got["candidate"]) == root / pylocks.CANDIDATE_DIR / "x.txt" and "pypdf==7.4.0" in Path(got["candidate"]).read_text()
+    cmd = run.calls[0]["cmd"]
+    assert cmd[cmd.index("-c") + 1] == str(cand) and "--upgrade" not in cmd, "only what the host candidate moved follows"
+    text = Path(got["candidate"]).read_text(encoding="utf-8")
+    rel = hl.relative_to(repo).as_posix()
+    assert str(cand) not in text and text.count(f"-c {rel}") == 2, "the lock names the lock it follows, not the night's scratch"
+    assert (repo / "req.lock.txt").read_text(encoding="utf-8") == before, "the committed lock is never the night's scratch"
+    still = UvCompile("websockets==13.1\npypdf==7.3.1\n", root / "egress.jsonl")
+    assert pylocks.follow(hl, run=still, root=root, repo=repo) == {"command": "follow", "state": "current", "locks": []}
+    no = pylocks.follow(cand, run=lambda cmd, **kw: SimpleNamespace(returncode=2, stdout="", stderr="no solution"),
+                        root=root, repo=repo)
+    assert no["state"] == "failed" and no["lock"] == "x" and "no solution" in no["why"]
+
+
 def _lock_contexts():
     return {pylocks.lock_path(e).parent.name for e in pylocks.LOCKS if e["python"] != "host"}
 

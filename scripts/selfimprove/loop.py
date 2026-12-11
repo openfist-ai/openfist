@@ -38,7 +38,8 @@ files -- with one result line like every other night step.
 
 10bc PU3 part 2: the same step then moves the host's Python packages, only on a night the interpreter did not move (one
 change at a time): scripts/pylocks.py's night_step proposes the newest pins the requirements allow and proves them on a
-candidate environment; green = the lock committed alone and pushed (the pre-push suite), the candidate activated, a
+candidate environment; green = the lock committed (with the image locks that follow it where they share a package, PU3
+part 2c) and pushed (the pre-push suite), the candidate activated, a
 `packages` ledger entry ("undo the last self change" reverts the commit and puts the environment before it back);
 OPENFIST_PACKAGE_UPDATE=false keeps the packages where they are.
 """
@@ -1210,19 +1211,23 @@ def _pylocks() -> Any:
     return pylocks
 
 
-def _message(changed: List[str], env: str, suite: str) -> Tuple[str, str]:
+def _message(changed: List[str], env: str, suite: str, images: Optional[List[Dict[str, Any]]] = None) -> Tuple[str, str]:
     title = f"Package update (10bc PU3, the night's package step): {len(changed)} host package(s) moved"
+    follow = "".join(f"\n{i['file']}: " + ", ".join(i.get("changed") or []) for i in images or [])
     body = ("Proven before it was committed: the pre-push suite was green on " + env + " (" + str(suite or "") + "), built "
             "from this lock on the interpreter in use.\n\n" + "\n".join(changed[:60]) +
-            ("\n..." if len(changed) > 60 else "") + "\n\nUndo: \"undo the last self change\" reverts this commit and "
-            "puts the environment before it back.")
+            ("\n..." if len(changed) > 60 else "") +
+            ("\n\nThe image locks follow where they share a package (PU3 part 2c), taken at each image's next build:" + follow
+             if follow else "") +
+            "\n\nUndo: \"undo the last self change\" reverts this commit and puts the environment before it back.")
     return title, body
 
 
 def packages_step(log: Callable[[str], None], dry_run: bool, ledger_path: str) -> Dict[str, Any]:
-    """The night's package step: pylocks.night_step proves a candidate; a proven one is committed (the host lock alone),
+    """The night's package step: pylocks.night_step proves a candidate; a proven one is committed (the host lock, and the
+    image locks that follow it where they share a package: PU3 part 2c, so the suite's check of the shared pins holds),
     pushed through the pre-push suite and activated, with a `packages` ledger entry. Anything that refuses puts the
-    recorded HEAD and the lock back and removes the candidate environment (never the active one)."""
+    recorded HEAD and the locks back and removes the candidate environment (never the active one)."""
     pl = _pylocks()
     py = pl.pyruntime
     out = pl.night_step(dry_run=dry_run)
@@ -1243,16 +1248,21 @@ def packages_step(log: Callable[[str], None], dry_run: bool, ledger_path: str) -
     if dirty or not base:
         return drop("waiting", "tracked files have uncommitted changes (" + ", ".join(dirty[:3]) + "); the packages wait"
                     if dirty else "git could not say which commit is checked out; the packages wait")
-    lock = ROOT / lock_rel
-    before = lock.read_bytes()
-    lock.write_bytes(Path(str(out["lock"])).read_bytes())
-    title, body = _message(changed, name, str(out.get("suite") or ""))
-    res = git("commit", "-q", "-m", title, "-m", body, "--", lock_rel)
+    images = [i for i in (out.get("images") or []) if i.get("file") and i.get("candidate")]
+    moves = [(lock_rel, Path(str(out["lock"])))] + [(str(i["file"]), Path(str(i["candidate"]))) for i in images]
+    before = {rel: (ROOT / rel).read_bytes() for rel, _src in moves}
+    for rel, src in moves:
+        (ROOT / rel).write_bytes(src.read_bytes())
+    title, body = _message(changed, name, str(out.get("suite") or ""), images)
+    rels = [rel for rel, _src in moves]
+    res = git("commit", "-q", "-m", title, "-m", body, "--", *rels)
     if res.returncode != 0:
-        lock.write_bytes(before)
-        return drop("failed", f"git commit of {lock_rel} was refused ({_git_tail(res, 200)}); the packages are where they were")
+        for rel, data in before.items():
+            (ROOT / rel).write_bytes(data)
+        return drop("failed", f"git commit of {', '.join(rels)} was refused ({_git_tail(res, 200)}); the packages are where "
+                              f"they were")
     commit = head()
-    log(f"committed {lock_rel} as {commit[:9]}")
+    log(f"committed {', '.join(rels)} as {commit[:9]}")
     ok, tail = push(log)
     if not ok:
         res = git("reset", "--keep", base)
@@ -1268,13 +1278,17 @@ def packages_step(log: Callable[[str], None], dry_run: bool, ledger_path: str) -
     entry = ledger.record([], verdict, {}, {}, [], label=f"packages {_now()[:10]}")
     entry["kind"] = "packages"
     entry["packages"] = {"commit": commit, "base": base, "lock": lock_rel, "env": name, "previous": act.get("previous"),
-                         "digest": d, "changed": changed[:60], "pushed": True}
+                         "digest": d, "changed": changed[:60], "pushed": True, "locks": rels,
+                         "images": [{"name": i.get("name"), "changed": (i.get("changed") or [])[:20]} for i in images]}
     ledger.save()
     return {**out, "state": "updated", "commit": commit, "previous": act.get("previous"), "release_sync": sync,
             "cycle": entry["cycle"],
             "summary": (f"{len(changed)} host package(s) moved ({', '.join(changed[:4])}{', ...' if len(changed) > 4 else ''}): "
-                        f"green on {name}, committed {commit[:9]} and pushed; the night's scripts and the pre-push suite "
-                        f"run on it now, the host agent from a quiet minute; \"undo the last self change\" takes it back")[:400]}
+                        f"green on {name}, committed {commit[:9]} and pushed" +
+                        (f" with the {', '.join(str(i.get('name')) for i in images)} lock(s) following (each image takes "
+                         f"them at its next build)" if images else "") +
+                        f"; the night's scripts and the pre-push suite run on it now, the host agent from a quiet minute; "
+                        f"\"undo the last self change\" takes it back")[:400]}
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
