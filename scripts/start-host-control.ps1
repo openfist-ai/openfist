@@ -28,6 +28,22 @@ if ($Staging) {
     $env:OPENFIST_FLEET_ADVERTISE = "off"
 }
 
+# 10bc PU2b part 2: the restart door (host-control-agent\agent_restart.py) lets only the agent its supervisor runs restart
+# itself. The word is OPENFIST_SUPERVISED_BY=task:<this PowerShell's pid>, set only when this pid is the engine Task
+# Scheduler reports for the running \OpenFist\OpenFist Host Control instance (hidden tasks included); cleared for
+# staging and for a start by hand. The Mac's launchd plist sets "launchd"; start-host-control.sh clears it for staging.
+$env:OPENFIST_SUPERVISED_BY = ""
+if (-not $Staging -and -not $Background) {
+    try {
+        $sched = New-Object -ComObject Schedule.Service
+        $sched.Connect()
+        foreach ($r in $sched.GetRunningTasks(1)) {
+            if ($r.Path -eq "\OpenFist\OpenFist Host Control" -and $r.EnginePID -eq $PID) { $env:OPENFIST_SUPERVISED_BY = "task:$PID" }
+        }
+    } catch { }
+}
+if ($env:OPENFIST_SUPERVISED_BY) { Write-Host "[info] supervised: $($env:OPENFIST_SUPERVISED_BY)" }
+
 # -Background: start the agent detached and RETURN, so this can be chained with post-audit.ps1.
 # Without it the script runs uvicorn in the foreground and never exits ("Press Ctrl+C to stop"), so a
 # second command typed after it simply never runs -- which looks like a failure and is not one.

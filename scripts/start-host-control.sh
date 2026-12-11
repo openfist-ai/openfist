@@ -56,6 +56,12 @@ if [[ "${STAGING}" == "true" ]]; then
   export OPENFIST_HOST_ADDRESS_NOTE="off"
   export OPENFIST_FLEET_ADVERTISE="off"
 fi
+# 10bc PU2b part 2: the restart door lets only the agent its supervisor runs restart itself. launchd's plist sets
+# OPENFIST_SUPERVISED_BY=launchd (scripts/macos_services.py); a staging agent is never the supervised one. Keep
+# start-host-control.ps1's rule identical (it sets task:<pid> only when Task Scheduler runs it).
+if [[ "${STAGING}" == "true" ]]; then
+  unset OPENFIST_SUPERVISED_BY
+fi
 
 # ---------- host-side keys from .env (parity with start-host-control.ps1; a key missing here never reaches the agent) ----------
 HOST_KEYS="OPENFIST_HOST_CONTROL_API_KEY OPENFIST_HOST_FILE_ROOT OPENFIST_HOST_ALLOWED_PATHS OPENFIST_HOST_TYPING_GUARD \

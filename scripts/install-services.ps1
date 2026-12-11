@@ -67,6 +67,11 @@ if ($Uninstall) {
             Write-Host "[ok]   removed $($s.Name)"
         }
     }
+    # 10bc PU2b part 2: the on-demand task the agent's restart door registers (host-control-agent\agent_restart.py)
+    if (Get-ScheduledTask -TaskPath $taskPath -TaskName "OpenFist Host Control Restart" -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskPath $taskPath -TaskName "OpenFist Host Control Restart" -Confirm:$false
+        Write-Host "[ok]   removed OpenFist Host Control Restart"
+    }
     exit 0
 }
 

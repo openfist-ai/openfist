@@ -51,6 +51,7 @@ import log_reads         # 11dt: logs as they grow, the event log for a window (
 import host_jobs         # 11du: what this PC is doing right now (detached job records)
 import gpu_users         # 11dv: which programs are using the graphics card (so OpenFist can give it back)
 import gpu_backstop      # 10bd GW1: the game check's backstop -- no courtesy beat for 2 min during a game = unload here
+import agent_restart     # 10bc PU2b part 2: the agent restarts itself under its supervisor at a quiet minute
 import proc_tree         # W1 (F8): a script and everything it starts, killed as one
 import script_exec       # W1 (F6/F7/F8): one way to run a script -- a file, a tree, output to files, head + tail
 import warm_ps           # A9: a warm PowerShell for small sync scripts (run_script warm: true)
@@ -428,7 +429,7 @@ W2_READ_TOOLS = {"job_wait", "job_tail", "job_list", "job_result", "holds_status
 W2_ACT_TOOLS = {"job_start", "job_kill", "job_pin", "file_put", "patch_apply", "archive", "git", "key_create", "key_list", "key_revoke",
                 "changeset_apply", "changeset_rollback", "file_trash", "trash_restore",
                 "service_start", "service_stop", "service_renew", "look_start",
-                "shell_open", "shell_send", "shell_close", "claude_context_hook", "claude_connect"}
+                "shell_open", "shell_send", "shell_close", "claude_context_hook", "claude_connect", "agent_restart"}
 TRUST_PROFILE_TOOLSETS["observe_only"] |= W2_READ_TOOLS
 TRUST_PROFILE_TOOLSETS["desktop_assist"] |= W2_READ_TOOLS | W2_ACT_TOOLS
 # H1-H6 (11fc): "anything the user can do". Reading the PC is observation; changing it is the run_script level, and the
@@ -6029,10 +6030,16 @@ def on_startup() -> None:
     # 10bd GW1: the game check's backstop; its state beside this agent's jobs (a staging agent's is its own, and gets no beats)
     gpu_backstop.BACKSTOP.bind(JOBS_DIR.parent / "gpu-backstop.json", env=digest_tools.env_value, users=gpu_users.users)
     gpu_backstop.BACKSTOP.start_in_background(_GPU_BACKSTOP_STOP)
+    # 10bc PU2b part 2: the restart door's record beside this agent's jobs; the agent follows OpenFist's Python by itself
+    agent_restart.RESTARTER.bind(_repo_root(), JOBS_DIR.parent / "agent-restart.json", boot=agent_log.boot_info, setting=digest_tools.env_value,
+                                 running_jobs=lambda: host_jobs.jobs(JOBS_DIR, limit=200, running_only=True, with_tail=False, boot=agent_log.BOOT_ID))
+    agent_restart.RESTARTER.note_boot()
+    agent_restart.RESTARTER.start_in_background(_AGENT_RESTART_STOP)
 
 
 _UPKEEP_STOP = threading.Event()
 _GPU_BACKSTOP_STOP = threading.Event()
+_AGENT_RESTART_STOP = threading.Event()
 
 
 def _job_upkeep_once() -> Dict[str, Any]:
