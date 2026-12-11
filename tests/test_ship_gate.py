@@ -270,6 +270,9 @@ def test_tonights_baseline_is_reused_only_at_the_same_commit(gate):
     night["finished"] = (datetime.now(timezone.utc) - timedelta(hours=13)).strftime("%Y-%m-%dT%H:%M:%SZ")
     (d / "night.json").write_text(json.dumps(night), encoding="utf-8")
     assert L.night_baseline(BASE) is None, "an old night is not tonight's"
+    night.update(finished=L._now(), state="kept")
+    (d / "night.json").write_text(json.dumps(night), encoding="utf-8")
+    assert L.night_baseline(BASE) is None, "a night that kept a setting measured its baseline before what runs now"
 
 
 def test_the_cycle_records_the_commit_and_the_files_its_baseline_came_from():

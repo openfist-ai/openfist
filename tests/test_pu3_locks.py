@@ -172,6 +172,36 @@ def test_every_image_lock_follows_the_host_lock():
     assert images and all(e.get("follows") == "host" for e in images)
 
 
+def _compose_contexts():
+    """docker-compose.yml's services and the folder each is built from (read as text: the suite needs no YAML parser)."""
+    out, svc = {}, None
+    for line in (REPO / "docker-compose.yml").read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+        if m:
+            svc = m.group(1)
+            continue
+        if re.match(r"^\S", line):
+            svc = None
+        c = re.match(r"^\s+context:\s*\./([^\s#]+)", line)
+        if svc and c:
+            out[svc] = c.group(1).rstrip("/")
+    return out
+
+
+def test_every_image_lock_names_the_compose_service_built_from_its_folder():
+    """PU3 part 2c: the night rebuilds and benches an image before a moved lock of it is kept, so each image lock says
+    which compose service its Dockerfile builds; a lock with none (or the wrong one) would be kept unproven."""
+    contexts = _compose_contexts()
+    assert contexts.get("openfist") == "openfist-service", contexts
+    for e in pylocks.LOCKS:
+        if e["python"] == "host":
+            assert "compose" not in e
+            continue
+        svc = e.get("compose")
+        assert svc in contexts, f"{e['name']}: compose service {svc!r} is not in docker-compose.yml"
+        assert contexts[svc] == e["python"].rsplit("/", 1)[0], f"{e['name']}: {svc} is built from {contexts[svc]}, not {e['python']}"
+
+
 def test_an_image_pin_off_the_host_lock_is_named_with_the_command(tmp_path, monkeypatch):
     repo, e, hl = _following(tmp_path, monkeypatch, HEAD + "websockets==17.4\npypdf==7.3.1\nexceptiongroup==1.3.0\n")
     problems = pylocks.check_one(e, repo)

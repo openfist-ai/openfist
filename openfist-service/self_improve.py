@@ -378,6 +378,25 @@ def gate_cycle(before_fixed: Dict[str, Any], after_fixed: Dict[str, Any],
     return out
 
 
+def gate_upkeep(before_fixed: Dict[str, Any], after_fixed: Dict[str, Any],
+                before_heldout: Optional[Dict[str, Any]] = None, after_heldout: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """10bc PU3 part 2c: upkeep (newer packages in an image) is not meant to make anything better, so it needs no task
+    newly passing: it is kept when nothing that passed now fails, on the fixed set and the held-out set alike (the
+    ratchet without the gain; gate_cycle would call a bench at 15/15 "no measurable improvement" every night)."""
+    out = gate_cycle(before_fixed, after_fixed, before_heldout, after_heldout)
+    lost = list(out.get("regressions") or []) + list((out.get("heldout") or {}).get("regressions") or [])
+    out["keep"] = not lost and bool((after_fixed or {}).get("results"))
+    if lost:
+        out["reason"] = f"reverted: {len(lost)} task(s) that used to pass now fail ({', '.join(lost[:4])})"
+    elif not out["keep"]:
+        out["reason"] = "reverted: the bench measured nothing, so nothing says the change is safe"
+    else:
+        held = (out.get("heldout") or {})
+        out["reason"] = (f"kept: nothing that passed now fails ({out.get('after_pass')} of the fixed set passing"
+                         + (f", {held.get('after_pass')} held-out" if held.get("ran") else "") + ")")
+    return out
+
+
 MODEL_MAX_SLOWDOWN = 1.25  # 11fr SI5: a new main model may take at most this much of the old one's bench time
 MODEL_MIN_SPEEDUP = 0.85   # ... and with no task newly passing, it must be at least this much faster to be worth a swap
 

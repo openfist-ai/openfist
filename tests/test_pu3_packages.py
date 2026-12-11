@@ -12,6 +12,11 @@ What these hold, on fakes in a temporary folder (no index, no uv, no git, no hos
     candidate is committed alone (the host lock), pushed through the pre-push suite, activated and recorded in the ledger;
     a refused push or a tree mid-edit puts everything back; "undo the last self change" reverts the commit and puts the
     environment before it back;
+  * PU3 part 2c second step: when image locks moved, the images are proven in the images before the push, in the ship
+    gate's order: a baseline on the images running (the night's when it measured this commit and kept nothing), the
+    commit, the images rebuilt from it, both sets benched, kept only when nothing that passed now fails (si.gate_upkeep),
+    a lost task benched once more before the packages are blamed; red, the owner back, a failure or a refused push =
+    the recorded HEAD and its images back; "undo" rebuilds the images it moved;
   * the service gives the package update its own tray notes.
 """
 import asyncio
@@ -264,7 +269,8 @@ def night(tmp_path, monkeypatch):
     cand = tmp_path / "cand" / "host-py3.13.txt"
     cand.parent.mkdir()
     cand.write_text(LOCK_HEAD + NEW, encoding="utf-8")
-    seen = {"discard": [], "activate": [], "held": [], "back": [], "steps": 0}
+    seen = {"discard": [], "activate": [], "held": [], "back": [], "steps": 0, "red": [], "rebuilds": [], "benches": [],
+            "bench": {}}
     proven = {"command": "packages", "state": "proven", "env": "host-3.13.15-0a1b2c3d", "digest": "0a1b2c3d",
               "changed": ["pypdf 7.2.0 -> 7.3.1"], "lock": str(cand), "suite": "5561 passed", "egress": [{"host": "pypi.org"}],
               "summary": "1 package(s) proven"}
@@ -278,12 +284,27 @@ def night(tmp_path, monkeypatch):
     def night_step(dry_run=False):
         seen["steps"] += 1
         return dict(seen.get("result") or proven)
+    def entry(name):
+        if name not in COMPOSE:
+            raise KeyError(name)
+        return {"name": name, **({"compose": COMPOSE[name]} if COMPOSE[name] else {})}
     fake_pl = SimpleNamespace(
-        pyruntime=fake_py, CANDIDATE_DIR="locks-candidate", night_step=night_step,
-        entry=lambda name: {"name": name}, lock_path=lambda e: repo / "locks" / "host-py3.13.txt",
+        pyruntime=fake_py, CANDIDATE_DIR="locks-candidate", night_step=night_step, RED_WAIT_DAYS=7,
+        entry=entry, lock_path=lambda e: repo / "locks" / "host-py3.13.txt",
         held_head=lambda root, d, head, why: seen["held"].append((d, head)),
+        mark_red=lambda root, d, why, failed: seen["red"].append((d, why, list(failed))),
         env_back=lambda previous: seen["back"].append(previous) or {"state": "active", "env": previous})
     git = Git()
+
+    def bench(label, repeats, tasks, watch, log, poll_s=60.0):
+        seen["benches"].append((label, git.head))
+        got = seen["bench"].get(label, rep_all(("a", "b")) if not label.endswith("heldout") else rep_all(("h",)))
+        if isinstance(got, Exception):
+            raise got
+        return got
+    monkeypatch.setattr(L, "run_bench", bench)
+    monkeypatch.setattr(L, "rebuild", lambda log, services=("openfist",): seen["rebuilds"].append((tuple(services), git.head)))
+    monkeypatch.setattr(L, "heldout_file", lambda now=None: tmp_path / "heldout.json")
     monkeypatch.setattr(L, "ROOT", repo)
     monkeypatch.setattr(L, "STATE_DIR", tmp_path / "state")
     monkeypatch.setattr(L, "_pylocks", lambda: fake_pl)
@@ -295,8 +316,16 @@ def night(tmp_path, monkeypatch):
     return SimpleNamespace(seen=seen, git=git, repo=repo, ledger=tmp_path / "ledger.json", cand=cand, proven=proven)
 
 
-def go(night):
-    return L.packages_step(lambda msg: None, False, str(night.ledger))
+def go(night, **kw):
+    return L.packages_step(lambda msg: None, False, str(night.ledger), **kw)
+
+
+COMPOSE = {"host": "", "service-image": "openfist", "runner-image": "openfist-runner", "orphan-image": ""}
+
+
+def rep_all(tasks, failing=()):
+    return {"results": [{"task": t, "class": "c", "passed": t not in failing, "rep": r, "steps": 3, "wall_s": 2.0}
+                        for t in tasks for r in (0, 1)]}
 
 
 def test_a_proven_update_is_committed_alone_pushed_activated_and_recorded(night):
@@ -315,22 +344,184 @@ def test_a_proven_update_is_committed_alone_pushed_activated_and_recorded(night)
     assert entry["settings_after"] == {} and si.Ledger.load(night.ledger).last_kept() is not None
 
 
-def test_the_image_locks_that_follow_are_committed_with_the_host_lock(night):
-    (night.repo / "openfist-service").mkdir()
-    (night.repo / "openfist-service" / "requirements.lock.txt").write_text("websockets==17.4\n", encoding="utf-8")
-    cand = night.cand.parent / "service-image.txt"
-    cand.write_text("websockets==13.1\n", encoding="utf-8")
-    night.proven["images"] = [{"name": "service-image", "file": "openfist-service/requirements.lock.txt", "candidate": str(cand),
-                               "changed": ["websockets 17.4 -> 13.1"]}]
+def _images(night, *names):
+    files = {"service-image": "openfist-service", "runner-image": "openfist-runner", "orphan-image": "orphan"}
+    night.proven["images"] = []
+    for name in names:
+        (night.repo / files[name]).mkdir(exist_ok=True)
+        (night.repo / files[name] / "requirements.lock.txt").write_text("websockets==17.4\n", encoding="utf-8")
+        cand = night.cand.parent / f"{name}.txt"
+        cand.write_text("websockets==13.1\n", encoding="utf-8")
+        night.proven["images"].append({"name": name, "file": f"{files[name]}/requirements.lock.txt", "candidate": str(cand),
+                                       "changed": ["websockets 17.4 -> 13.1"]})
+
+
+def _order(night):
+    """What happened, in order: benches, git writes, rebuilds (each with the HEAD it saw)."""
+    return night.seen["benches"], [c[0] for c in night.git.calls if c[0] in ("commit", "push", "reset", "revert")]
+
+
+def test_the_image_locks_that_follow_are_committed_with_the_host_lock_and_proven_in_the_images_first(night):
+    _images(night, "service-image")
     out = go(night)
-    assert out["state"] == "updated" and "service-image lock(s) following" in out["summary"], out
+    assert out["state"] == "updated" and "openfist image(s) rebuilt" in out["summary"], out
     commit = next(c for c in night.git.calls if c[0] == "commit")
     assert commit[-3:] == ("--", "locks/host-py3.13.txt", "openfist-service/requirements.lock.txt"), "one commit, one undo"
     assert "openfist-service/requirements.lock.txt: websockets 17.4 -> 13.1" in commit[5]
+    assert "pushed only after the images rebuilt from them passed the bench" in commit[5]
     assert (night.repo / "openfist-service" / "requirements.lock.txt").read_text(encoding="utf-8") == "websockets==13.1\n"
-    pk = si.Ledger.load(night.ledger).entries[-1]["packages"]
+    benches, writes = _order(night)
+    a, b = "a" * 40, "b" * 40
+    assert benches == [("si-pkg-base", a), ("si-pkg-base-heldout", a), ("si-pkg", b), ("si-pkg-heldout", b)], \
+        "the baseline on the images running, the candidate on the images built from the commit"
+    assert night.seen["rebuilds"] == [(("openfist",), b)] and writes == ["commit", "push"], "proven before the push"
+    assert night.seen["activate"] == ["host-3.13.15-0a1b2c3d"] and night.seen["red"] == []
+    entry = si.Ledger.load(night.ledger).entries[-1]
+    pk = entry["packages"]
     assert pk["locks"] == ["locks/host-py3.13.txt", "openfist-service/requirements.lock.txt"]
     assert pk["images"] == [{"name": "service-image", "changed": ["websockets 17.4 -> 13.1"]}]
+    assert pk["images_proof"]["verdict"]["keep"] is True and pk["images_proof"]["services"] == ["openfist"]
+    assert entry["evidence"]["candidate"]["fixed"]["passed"] == 2 and "nothing that passed now fails" in entry["verdict"]["reason"]
+    assert not (L.STATE_DIR / "cycle.lock").exists(), "the cycle lock is released"
+
+
+def test_both_images_are_rebuilt_when_both_locks_moved(night):
+    _images(night, "service-image", "runner-image")
+    assert go(night)["state"] == "updated"
+    assert night.seen["rebuilds"] == [(("openfist", "openfist-runner"), "b" * 40)]
+
+
+def test_tonights_baseline_is_reused_when_it_measured_this_commit_and_kept_nothing(night):
+    _images(night, "service-image")
+    (night.repo / "base.json").write_text(json.dumps(rep_all(("a", "b"))), encoding="utf-8")
+    (night.repo / "held.json").write_text(json.dumps(rep_all(("h",))), encoding="utf-8")
+    L.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    night_json = {"state": "nothing_to_try", "head": "a" * 40, "finished": L._now(),
+                  "baseline_files": {"fixed": str(night.repo / "base.json"), "heldout": str(night.repo / "held.json")}}
+    (L.STATE_DIR / "night.json").write_text(json.dumps(night_json), encoding="utf-8")
+    out = go(night)
+    assert out["state"] == "updated" and out["images_proof"]["reused_baseline"] is True
+    assert [lb for lb, _h in night.seen["benches"]] == ["si-pkg", "si-pkg-heldout"]
+    night_json["state"] = "kept"           # measured before the values it kept, which run now
+    (L.STATE_DIR / "night.json").write_text(json.dumps(night_json), encoding="utf-8")
+    assert L.night_baseline("a" * 40) is None
+
+
+def test_a_task_the_images_lose_twice_puts_head_and_the_images_back_and_marks_the_candidate_red(night):
+    _images(night, "service-image")
+    night.seen["bench"].update({"si-pkg": rep_all(("a", "b"), failing=("b",)),
+                                "si-pkg-again": rep_all(("a", "b"), failing=("b",))})
+    out = go(night)
+    assert out["state"] == "red" and "the images' bench: reverted: 1 task(s)" in out["summary"], out
+    _benches, writes = _order(night)
+    assert writes == ["commit", "reset"] and ("reset", "--keep", "a" * 40) in night.git.calls, "never pushed"
+    assert night.seen["rebuilds"] == [(("openfist",), "b" * 40), (("openfist",), "a" * 40)], "the images back from HEAD"
+    assert night.seen["red"] == [("0a1b2c3d", "the images' bench: " + out["images_proof"]["verdict"]["reason"], ["b"])]
+    assert night.seen["activate"] == [] and night.seen["discard"] == [("host-3.13.15-0a1b2c3d", False)]
+    assert out["images_proof"]["first"]["regressions"] == ["b"] and not night.ledger.exists()
+
+
+def test_a_task_lost_once_is_benched_again_and_that_verdict_stands(night):
+    _images(night, "service-image")
+    night.seen["bench"]["si-pkg"] = rep_all(("a", "b"), failing=("b",))
+    out = go(night)
+    assert out["state"] == "updated", out
+    assert [lb for lb, _h in night.seen["benches"]][-2:] == ["si-pkg-again", "si-pkg-again-heldout"]
+    assert out["images_proof"]["first"]["regressions"] == ["b"] and night.seen["red"] == []
+
+
+def test_a_held_out_task_lost_counts_and_no_gain_is_asked(night):
+    _images(night, "service-image")
+    night.seen["bench"].update({"si-pkg-heldout": rep_all(("h",), failing=("h",)),
+                                "si-pkg-again-heldout": rep_all(("h",), failing=("h",))})
+    out = go(night)
+    assert out["state"] == "red" and night.seen["red"][0][2] == ["h"], out
+
+
+@pytest.mark.parametrize("label", ["si-pkg-base", "si-pkg"])
+def test_the_owner_coming_back_puts_everything_back_and_blames_nothing(night, label):
+    _images(night, "service-image")
+    night.seen["bench"][label] = L.Yielded("the owner is back")
+    out = go(night)
+    assert out["state"] == "yielded" and "the owner is back" in out["summary"], out
+    assert night.seen["red"] == [] and night.seen["activate"] == [] and not night.ledger.exists()
+    _benches, writes = _order(night)
+    if label == "si-pkg-base":
+        assert writes == [] and night.seen["rebuilds"] == [], "stopped before anything changed"
+        assert (night.repo / "openfist-service" / "requirements.lock.txt").read_text(encoding="utf-8") == "websockets==17.4\n"
+    else:
+        assert writes == ["commit", "reset"] and night.seen["rebuilds"][-1] == (("openfist",), "a" * 40)
+
+
+def test_a_build_that_fails_puts_head_back_and_says_so(night, monkeypatch):
+    _images(night, "service-image")
+
+    def broken(log, services=("openfist",)):
+        night.seen["rebuilds"].append((tuple(services), night.git.head))
+        if night.git.head == "b" * 40:
+            raise RuntimeError("docker compose build failed (1)")
+    monkeypatch.setattr(L, "rebuild", broken)
+    out = go(night)
+    assert out["state"] == "failed" and "docker compose build failed" in out["summary"] and night.seen["red"] == []
+    assert [c[0] for c in night.git.calls if c[0] in ("commit", "push", "reset")] == ["commit", "reset"]
+    assert night.seen["rebuilds"][-1] == (("openfist",), "a" * 40)
+
+
+def test_a_refused_push_after_a_green_image_bench_rebuilds_the_images_back(night):
+    _images(night, "service-image")
+    night.git.push_ok = False
+    out = go(night)
+    assert out["state"] == "push_refused" and night.seen["held"] == [("0a1b2c3d", "a" * 40)]
+    assert night.seen["rebuilds"] == [(("openfist",), "b" * 40), (("openfist",), "a" * 40)]
+
+
+def test_an_image_lock_with_no_compose_service_is_never_kept_unproven(night):
+    _images(night, "orphan-image")
+    out = go(night)
+    assert out["state"] == "failed" and "names no compose service" in out["summary"], out
+    assert night.git.calls == [] and night.seen["benches"] == []
+
+
+def test_another_cycle_running_makes_the_images_wait(night):
+    _images(night, "service-image")
+    L.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    (L.STATE_DIR / "cycle.lock").write_text("123", encoding="utf-8")
+    out = go(night)
+    assert out["state"] == "waiting" and "cycle.lock" in out["summary"] and night.seen["benches"] == []
+    assert (L.STATE_DIR / "cycle.lock").read_text(encoding="utf-8") == "123", "another cycle's lock is not ours to remove"
+
+
+def test_undo_of_an_update_that_moved_images_rebuilds_them_after_the_revert(night):
+    _images(night, "service-image", "runner-image")
+    go(night)
+    night.seen["rebuilds"].clear()
+    line, extra = L.undo_newest(si.Ledger.load(night.ledger), "the owner asked", lambda msg: None)
+    assert extra["kind"] == "packages" and extra["rebuilt"] == ["openfist", "openfist-runner"]
+    assert night.seen["rebuilds"] == [(("openfist", "openfist-runner"), "c" * 40)], "rebuilt from the revert"
+
+
+def test_rebuild_builds_each_image_recreates_the_runner_and_restarts_the_service(monkeypatch):
+    calls, restarts = [], []
+
+    def run(cmd, **kw):
+        calls.append([str(c) for c in cmd])
+        if cmd[:2] == ["docker", "inspect"]:
+            return SimpleNamespace(returncode=0, stdout="healthy\n", stderr="")
+        if "ps" in cmd:
+            return SimpleNamespace(returncode=0, stdout="0123abcd\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(L, "quiet_run", run)
+    monkeypatch.setattr(L, "wait_for_quiet", lambda log, give_up_s=None, **k: None)
+    monkeypatch.setattr(L, "restart", lambda candidate, log: restarts.append(candidate))
+    L.rebuild(lambda msg: None, ["openfist", "openfist-runner"])
+    assert calls[0][-3:] == ["build", "openfist", "openfist-runner"]
+    up = next(c for c in calls if "up" in c)
+    assert up[-1] == "openfist-runner" and "--force-recreate" in up and "--no-deps" in up
+    assert any(c[:2] == ["docker", "inspect"] and c[-1] == "0123abcd" for c in calls), "docker's own healthcheck"
+    assert restarts == [False], "the service on the committed settings"
+    calls.clear(), restarts.clear()
+    L.rebuild(lambda msg: None, ["openfist-runner"])
+    assert calls[0][-2:] == ["build", "openfist-runner"] and restarts == [], "only what moved"
 
 
 def test_a_refused_push_puts_head_and_the_lock_back_and_waits_for_the_code(night):

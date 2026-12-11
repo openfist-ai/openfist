@@ -39,8 +39,9 @@ files -- with one result line like every other night step.
 10bc PU3 part 2: the same step then moves the host's Python packages, only on a night the interpreter did not move (one
 change at a time): scripts/pylocks.py's night_step proposes the newest pins the requirements allow and proves them on a
 candidate environment; green = the lock committed (with the image locks that follow it where they share a package, PU3
-part 2c) and pushed (the pre-push suite), the candidate activated, a
-`packages` ledger entry ("undo the last self change" reverts the commit and puts the environment before it back);
+part 2c; when they moved, the images are rebuilt from them and benched first, kept only when nothing that passed now
+fails) and pushed (the pre-push suite), the candidate activated, a `packages` ledger entry ("undo the last self change"
+reverts the commit, puts the environment before it back and rebuilds the images it moved);
 OPENFIST_PACKAGE_UPDATE=false keeps the packages where they are.
 """
 from __future__ import annotations
@@ -57,7 +58,7 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "openfist-service"))
@@ -520,10 +521,43 @@ def _health(timeout_s: float = 180.0) -> bool:
     return False
 
 
-def restart_command(candidate: bool) -> List[str]:
+SERVICE = "openfist"   # the compose service the bench talks to; restart() recreates it, and waits for its /health
+
+
+def restart_command(candidate: bool, service: str = SERVICE) -> List[str]:
     """nightly.ps1's restart, the one way: compose reads .env (and, for a trial, .env.selfimprove after it)."""
     files = ["--env-file", ".env"] + (["--env-file", DEFAULT_ENV.name] if candidate else [])
-    return ["docker", "compose", "-f", "docker-compose.yml", *files, "up", "-d", "--no-deps", "--force-recreate", "openfist"]
+    return ["docker", "compose", "-f", "docker-compose.yml", *files, "up", "-d", "--no-deps", "--force-recreate", service]
+
+
+HEALTH_FORMAT = "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}"
+
+
+def _container_healthy(service: str, timeout_s: float = 180.0) -> bool:
+    """A compose service other than the service itself is ready when docker says so: its own healthcheck's `healthy`,
+    or `running` for one without a healthcheck (PU3 part 2c: the runner)."""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        ids = quiet_run(["docker", "compose", "-f", "docker-compose.yml", "ps", "-q", service], cwd=str(ROOT),
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        cid = (str(getattr(ids, "stdout", "") or "").strip().splitlines() or [""])[0]
+        if cid:
+            st = quiet_run(["docker", "inspect", "--format", HEALTH_FORMAT, cid], cwd=str(ROOT), capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=60)
+            if str(getattr(st, "stdout", "") or "").strip() in ("healthy", "running"):
+                return True
+        time.sleep(5)
+    return False
+
+
+def recreate(service: str, log: Callable[[str], None]) -> None:
+    """Another compose service (the runner) recreated on its new image; done when docker says it is healthy."""
+    res = quiet_run(restart_command(False, service), cwd=str(ROOT), capture_output=True, text=True, timeout=600)
+    if res.returncode != 0:
+        raise RuntimeError(f"docker compose up {service} failed ({res.returncode}): {(res.stderr or res.stdout or '').strip()[-300:]}")
+    if not _container_healthy(service):
+        raise RuntimeError(f"{service} was not healthy within 3 minutes of its restart")
+    log(f"restarted {service}")
 
 
 def restart(candidate: bool, log: Callable[[str], None]) -> None:
@@ -836,16 +870,22 @@ def dirty_files() -> List[str]:
     return [ln[3:].strip() for ln in _git_out(res).splitlines() if ln.strip()]
 
 
-def rebuild(log: Callable[[str], None]) -> None:
-    """A code change reaches the service only through a new image: build it, then the plain restart on the committed
-    settings (restart() waits for other host jobs first, 11fz NG1)."""
+def rebuild(log: Callable[[str], None], services: Sequence[str] = (SERVICE,)) -> None:
+    """A code change (or a moved image lock, PU3 part 2c) reaches a container only through a new image: build each named
+    compose service's image, recreate the others (the runner) on theirs, then the plain restart of the service on the
+    committed settings (restart() waits for other host jobs first, 11fz NG1)."""
+    names = list(dict.fromkeys(str(s) for s in services if s)) or [SERVICE]
     wait_for_quiet(log, give_up_s=None)
-    res = quiet_run(["docker", "compose", "-f", "docker-compose.yml", "build", "openfist"], cwd=str(ROOT), capture_output=True,
+    res = quiet_run(["docker", "compose", "-f", "docker-compose.yml", "build", *names], cwd=str(ROOT), capture_output=True,
                     text=True, encoding="utf-8", errors="replace", timeout=1800)
     if res.returncode != 0:
         raise RuntimeError(f"docker compose build failed ({res.returncode}): {_git_tail(res)}")
-    log("rebuilt the openfist image")
-    restart(False, log)
+    log("rebuilt the " + ", ".join(names) + (" images" if len(names) > 1 else " image"))
+    for name in names:
+        if name != SERVICE:
+            recreate(name, log)
+    if SERVICE in names:
+        restart(False, log)
 
 
 def _push_once() -> Tuple[bool, str]:
@@ -903,14 +943,17 @@ def _parse_iso(value: Any) -> Optional[datetime]:
 
 
 def night_baseline(base: str, now: Optional[datetime] = None) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
-    """The same night's baseline reports (fixed, held-out), when that night measured this very commit and not long ago.
-    Anything else (another commit, an old night, a missing file) is None: the gate measures a fresh baseline first."""
+    """The same night's baseline reports (fixed, held-out), when that night measured this very commit, not long ago, and
+    kept nothing (a kept setting or model runs now, and the baseline was measured before it). Anything else (another
+    commit, an old night, a kept night, a missing file) is None: the gate measures a fresh baseline first."""
     try:
         night = json.loads((STATE_DIR / "night.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     files = night.get("baseline_files") or {}
     if not base or night.get("head") != base or not files.get("fixed") or not files.get("heldout"):
+        return None
+    if night.get("state") == "kept":      # PU3 part 2c: measured before the values it kept, which run now
         return None
     finished = _parse_iso(night.get("finished"))
     now = now or datetime.now(timezone.utc)
@@ -922,15 +965,20 @@ def night_baseline(base: str, now: Optional[datetime] = None) -> Optional[Tuple[
         return None
 
 
-def roll_back_merge(base: str, rebuild_needed: bool, log: Callable[[str], None]) -> str:
+def roll_back_merge(base: str, rebuild_needed: bool, log: Callable[[str], None],
+                    services: Optional[Sequence[str]] = None) -> str:
     """Red at any step: back to the recorded HEAD. `reset --keep` never throws away a file someone changed meanwhile;
-    when it refuses, the merge stays checked out and the owner is told (returned as the reason)."""
+    when it refuses, the merge (or the package commit) stays checked out and the owner is told (returned as the reason).
+    `services`: the images to rebuild (the service's alone when not named)."""
     res = git("reset", "--keep", base)
     if res.returncode != 0:
-        return f"could not put {base[:9]} back ({_git_tail(res, 200)}); the merge is still checked out"
+        return f"could not put {base[:9]} back ({_git_tail(res, 200)}); the commit is still checked out"
     log(f"put {base[:9]} back")
     if rebuild_needed:
-        rebuild(log)
+        if services is None:
+            rebuild(log)
+        else:
+            rebuild(log, services)
     return ""
 
 
@@ -1123,6 +1171,10 @@ def undo_newest(ledger: si.Ledger, reason: str, log: Callable[[str], None], dry_
         back = _pylocks().env_back(str(pk.get("previous") or ""))
         extra["env"] = back.get("env") or back.get("why")
         log(f"the host environment: {extra['env']}")
+        services = image_services(pk.get("images"))   # PU3 part 2c: the images the night rebuilt go back with their locks
+        if services:
+            rebuild(log, services)
+            extra["rebuilt"] = services
     else:
         ledger.save()
         extra["kept_values"] = _commit_block(ledger, log)
@@ -1184,7 +1236,8 @@ def cmd_python(args: argparse.Namespace) -> int:
     state.update(state=str(out.get("state") or "failed"), summary=str(out.get("summary") or "")[:400], python=out, egress=egress)
     if str(out.get("state")) in PACKAGES_AFTER and packages_enabled():   # PU3 part 2: one change a night
         try:
-            pk = packages_step(log, bool(args.dry_run), str(args.ledger))
+            pk = packages_step(log, bool(args.dry_run), str(args.ledger), repeats=int(args.repeats),
+                               yield_to_owner=not args.no_yield)
         except Exception as exc:  # noqa: BLE001 -- the interpreter step's result stands
             pk = {"command": "packages", "state": "failed", "summary": f"{type(exc).__name__}: {exc}"[:400]}
         log("packages: " + str(pk.get("summary") or pk.get("state")))
@@ -1217,17 +1270,65 @@ def _message(changed: List[str], env: str, suite: str, images: Optional[List[Dic
     body = ("Proven before it was committed: the pre-push suite was green on " + env + " (" + str(suite or "") + "), built "
             "from this lock on the interpreter in use.\n\n" + "\n".join(changed[:60]) +
             ("\n..." if len(changed) > 60 else "") +
-            ("\n\nThe image locks follow where they share a package (PU3 part 2c), taken at each image's next build:" + follow
-             if follow else "") +
+            ("\n\nThe image locks follow where they share a package (PU3 part 2c); pushed only after the images rebuilt from "
+             "them passed the bench (nothing that passed before fails):" + follow if follow else "") +
             "\n\nUndo: \"undo the last self change\" reverts this commit and puts the environment before it back.")
     return title, body
 
 
-def packages_step(log: Callable[[str], None], dry_run: bool, ledger_path: str) -> Dict[str, Any]:
+def image_services(images: Optional[List[Dict[str, Any]]]) -> List[str]:
+    """PU3 part 2c: the compose services built from the image locks named (pylocks.LOCKS' `compose`). An image lock that
+    names none raises: a moved image is never kept without its bench."""
+    pl, out = _pylocks(), []
+    for i in images or []:
+        name = str(i.get("name") or "")
+        try:
+            svc = str(pl.entry(name).get("compose") or "")
+        except KeyError:
+            svc = ""
+        if not svc:
+            raise RuntimeError(f"the image lock {name or '?'} names no compose service to rebuild and bench it in")
+        out.append(svc)
+    return list(dict.fromkeys(out))
+
+
+def _benches(label: str, repeats: int, watch: Optional[PresenceWatch], log: Callable[[str], None]
+             ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Both sets, the fixed one first (the ship gate's pair)."""
+    return run_bench(label, repeats, None, watch, log), run_bench(label + "-heldout", repeats, heldout_file(), watch, log)
+
+
+def prove_images(services: List[str], baseline: Tuple[Dict[str, Any], Dict[str, Any]], repeats: int,
+                 watch: Optional[PresenceWatch], log: Callable[[str], None], proof: Dict[str, Any]) -> Dict[str, Any]:
+    """PU3 part 2c: the images rebuilt from the committed image locks and benched against what ran before them, through
+    the ship gate's path with the upkeep gate (si.gate_upkeep: nothing that passed may fail, no gain asked). A red verdict
+    is benched once more and that run's verdict stands (PU2c's rule: a flaky task is not the packages'). `proof` is filled
+    as it goes (`built` before the first build), so a caller cut short knows what to put back. Raises Yielded."""
+    base_fixed, base_held = baseline
+    proof["built"] = True                      # a half-built image is rebuilt from the recorded HEAD too
+    rebuild(log, services)
+    cand_fixed, cand_held = _benches("si-pkg", repeats, watch, log)
+    proof["candidate"] = {"fixed": bench_summary(cand_fixed), "heldout": bench_summary(cand_held)}
+    verdict = si.gate_upkeep(base_fixed, cand_fixed, base_held, cand_held)
+    if not verdict["keep"]:
+        log("the images' bench: " + str(verdict.get("reason")) + "; benched once more before the packages are blamed")
+        proof["first"] = {k: verdict.get(k) for k in ("reason", "regressions", "heldout")}
+        cand_fixed, cand_held = _benches("si-pkg-again", repeats, watch, log)
+        proof["again"] = {"fixed": bench_summary(cand_fixed), "heldout": bench_summary(cand_held)}
+        verdict = si.gate_upkeep(base_fixed, cand_fixed, base_held, cand_held)
+    proof["verdict"] = {k: verdict.get(k) for k in ("keep", "reason", "regressions", "heldout")}
+    return verdict
+
+
+def packages_step(log: Callable[[str], None], dry_run: bool, ledger_path: str, repeats: int = 2,
+                  yield_to_owner: bool = True) -> Dict[str, Any]:
     """The night's package step: pylocks.night_step proves a candidate; a proven one is committed (the host lock, and the
     image locks that follow it where they share a package: PU3 part 2c, so the suite's check of the shared pins holds),
-    pushed through the pre-push suite and activated, with a `packages` ledger entry. Anything that refuses puts the
-    recorded HEAD and the locks back and removes the candidate environment (never the active one)."""
+    pushed through the pre-push suite and activated, with a `packages` ledger entry. When image locks moved, the images
+    are proven first, in the ship gate's order (PU3 part 2c second step): a baseline on the images running, the commit,
+    the images rebuilt from it, both sets benched, kept only when nothing that passed now fails, then the push. Anything
+    that refuses puts the recorded HEAD, the locks and the images back and removes the candidate environment (never the
+    active one); a bench the images lose marks the candidate red, like a red suite."""
     pl = _pylocks()
     py = pl.pyruntime
     out = pl.night_step(dry_run=dry_run)
@@ -1236,10 +1337,15 @@ def packages_step(log: Callable[[str], None], dry_run: bool, ledger_path: str) -
     name, d, changed = str(out["env"]), str(out["digest"]), list(out.get("changed") or [])
     lock_rel = pl.lock_path(pl.entry("host")).relative_to(ROOT).as_posix()
 
-    def drop(st: str, why: str) -> Dict[str, Any]:
+    def drop(st: str, why: str, **more: Any) -> Dict[str, Any]:
         py.discard(py.ROOT, name, why, red=False)
         shutil.rmtree(str(py.ROOT / pl.CANDIDATE_DIR), ignore_errors=True)
-        return {**out, "state": st, "summary": why[:400]}
+        return {**out, **more, "state": st, "summary": why[:400]}
+    images = [i for i in (out.get("images") or []) if i.get("file") and i.get("candidate")]
+    try:
+        services = image_services(images)
+    except RuntimeError as exc:
+        return drop("failed", f"{exc}; the packages are where they were")
     try:
         wait_for_quiet(log, give_up_s=QUIET_GIVE_UP_S)
     except Yielded as why:
@@ -1248,7 +1354,38 @@ def packages_step(log: Callable[[str], None], dry_run: bool, ledger_path: str) -
     if dirty or not base:
         return drop("waiting", "tracked files have uncommitted changes (" + ", ".join(dirty[:3]) + "); the packages wait"
                     if dirty else "git could not say which commit is checked out; the packages wait")
-    images = [i for i in (out.get("images") or []) if i.get("file") and i.get("candidate")]
+    if services and not _acquire_lock():
+        return drop("waiting", "another self-improvement cycle is still running (evaluation/self-improve/cycle.lock); "
+                               "the packages wait")
+    try:
+        return _commit_prove_push(out, name, d, changed, lock_rel, images, services, base, repeats, yield_to_owner,
+                                  ledger_path, drop, log)
+    finally:
+        if services:
+            _release_lock()
+
+
+def _commit_prove_push(out: Dict[str, Any], name: str, d: str, changed: List[str], lock_rel: str,
+                       images: List[Dict[str, Any]], services: List[str], base: str, repeats: int, yield_to_owner: bool,
+                       ledger_path: str, drop: Callable[..., Dict[str, Any]], log: Callable[[str], None]) -> Dict[str, Any]:
+    pl = _pylocks()
+    py = pl.pyruntime
+    watch = PresenceWatch() if services and yield_to_owner else None
+    proof: Dict[str, Any] = {"services": services} if services else {}
+    if services:                               # the baseline: what runs now, before anything changes
+        try:
+            reuse = night_baseline(base)
+            proof["reused_baseline"] = reuse is not None
+            baseline = reuse or _benches("si-pkg-base", repeats, watch, log)
+            proof["baseline"] = {"fixed": bench_summary(baseline[0]), "heldout": bench_summary(baseline[1])}
+            wait_for_quiet(log, give_up_s=QUIET_GIVE_UP_S)
+        except Yielded as why:
+            return drop("yielded", f"stopped before the commit: {why}; the packages are where they were", images_proof=proof)
+        except Exception as exc:  # noqa: BLE001 -- a baseline that cannot be measured changes nothing
+            return drop("failed", f"the images' baseline could not be measured ({type(exc).__name__}: {exc}); the packages "
+                                  f"are where they were", images_proof=proof)
+        if dirty_files() or head() != base:
+            return drop("waiting", "the repo changed while the baseline ran; the packages wait", images_proof=proof)
     moves = [(lock_rel, Path(str(out["lock"])))] + [(str(i["file"]), Path(str(i["candidate"]))) for i in images]
     before = {rel: (ROOT / rel).read_bytes() for rel, _src in moves}
     for rel, src in moves:
@@ -1263,32 +1400,60 @@ def packages_step(log: Callable[[str], None], dry_run: bool, ledger_path: str) -
                               f"they were")
     commit = head()
     log(f"committed {', '.join(rels)} as {commit[:9]}")
+
+    def put_back() -> str:
+        stuck = roll_back_merge(base, bool(proof.get("built")), log, services)
+        return f"; {stuck}" if stuck else ""
+    if services:
+        try:
+            verdict = prove_images(services, baseline, repeats, watch, log, proof)
+        except Yielded as why:
+            return drop("yielded", f"stopped while the images were proven: {why}; {base[:9]} is back{put_back()}",
+                        images_proof=proof)
+        except Exception as exc:  # noqa: BLE001 -- the step ends with the recorded HEAD and its images
+            try:
+                back = put_back()
+            except Exception as exc2:  # noqa: BLE001
+                back = f"; putting {base[:9]} back failed too ({exc2})"
+            return drop("failed", f"the images' proof failed ({type(exc).__name__}: {exc}); {base[:9]} is back{back}",
+                        images_proof=proof)
+        if not verdict["keep"]:
+            why = "the images' bench: " + str(verdict.get("reason") or "")
+            back = put_back()
+            lost = list(verdict.get("regressions") or []) + list((verdict.get("heldout") or {}).get("regressions") or [])
+            pl.mark_red(py.ROOT, d, why, lost)
+            return drop("red", f"{len(changed)} package(s) not used: {why}; {base[:9]} and its images are back{back}, "
+                               f"tried again in {pl.RED_WAIT_DAYS} days", images_proof=proof)
     ok, tail = push(log)
     if not ok:
-        res = git("reset", "--keep", base)
-        stuck = "" if res.returncode == 0 else f"; could not put {base[:9]} back ({_git_tail(res, 200)})"
+        back = put_back()
         pl.held_head(py.ROOT, d, base, tail)
         return drop("push_refused", f"the pre-push suite refused the push ({tail}); {base[:9]} is back, the packages wait "
-                                    f"until the code changes{stuck}")
+                                    f"until the code changes{back}", **({"images_proof": proof} if proof else {}))
     act = py.activate(py.ROOT, name)
     sync = py.release_sync(quiet_run, act.get("python"))
     shutil.rmtree(str(py.ROOT / pl.CANDIDATE_DIR), ignore_errors=True)
     ledger = si.Ledger.load(Path(ledger_path))
-    verdict = {"keep": True, "reason": f"{len(changed)} host package(s) moved; the suite was green on {name} ({out.get('suite')})"[:300]}
+    verdict = {"keep": True, "reason": (f"{len(changed)} host package(s) moved; the suite was green on {name} "
+                                        f"({out.get('suite')})" + (f"; the images: {proof['verdict']['reason']}"
+                                                                   if proof.get("verdict") else ""))[:300]}
     entry = ledger.record([], verdict, {}, {}, [], label=f"packages {_now()[:10]}")
     entry["kind"] = "packages"
     entry["packages"] = {"commit": commit, "base": base, "lock": lock_rel, "env": name, "previous": act.get("previous"),
-                         "digest": d, "changed": changed[:60], "pushed": True, "locks": rels,
+                         "digest": d, "changed": changed[:60], "pushed": True, "locks": [rel for rel, _src in moves],
                          "images": [{"name": i.get("name"), "changed": (i.get("changed") or [])[:20]} for i in images]}
+    if proof:
+        entry["packages"]["images_proof"] = {k: proof.get(k) for k in ("services", "reused_baseline", "verdict")}
+        entry["evidence"] = {"baseline": proof.get("baseline"), "candidate": proof.get("again") or proof.get("candidate")}
     ledger.save()
     return {**out, "state": "updated", "commit": commit, "previous": act.get("previous"), "release_sync": sync,
-            "cycle": entry["cycle"],
+            "cycle": entry["cycle"], **({"images_proof": proof} if proof else {}),
             "summary": (f"{len(changed)} host package(s) moved ({', '.join(changed[:4])}{', ...' if len(changed) > 4 else ''}): "
-                        f"green on {name}, committed {commit[:9]} and pushed" +
-                        (f" with the {', '.join(str(i.get('name')) for i in images)} lock(s) following (each image takes "
-                         f"them at its next build)" if images else "") +
-                        f"; the night's scripts and the pre-push suite run on it now, the host agent from a quiet minute; "
-                        f"\"undo the last self change\" takes it back")[:400]}
+                        f"green on {name}" +
+                        (f"; the {', '.join(services)} image(s) rebuilt with the locks that follow and benched "
+                         f"({proof['verdict']['reason']})" if services else "") +
+                        f"; committed {commit[:9]} and pushed; the night's scripts and the pre-push suite run on it now, "
+                        f"the host agent from a quiet minute; \"undo the last self change\" takes it back")[:400]}
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
@@ -1345,6 +1510,8 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     py = sub.add_parser("python", help="10bc PU2: the night's Python step (the newest patch, proven by the suite, switched to only on green)")
     py.add_argument("--dry-run", action="store_true", help="say what it would do; no guard waits, no download")
     py.add_argument("--ledger", default=str(DEFAULT_LEDGER), help="PU3 part 2: where a package update is recorded")
+    py.add_argument("--repeats", type=int, default=2, help="PU3 part 2c: bench repeats when moved image locks are proven")
+    py.add_argument("--no-yield", action="store_true", help="do not stop the images' bench when the owner comes back")
     py.set_defaults(func=cmd_python)
 
     s = sub.add_parser("status", help="what the loop has changed so far, and why")

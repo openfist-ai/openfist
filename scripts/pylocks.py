@@ -66,10 +66,12 @@ LOCKS: Tuple[Dict[str, Any], ...] = (
     {"name": "host", "python": "host", "inputs": tuple(p.relative_to(REPO).as_posix() for p in
                                                      (pyruntime.AGENT_DIR / "requirements.txt",) + tuple(pyruntime.SUITE))},
     {"name": "service-image", "python": "openfist-service/Dockerfile", "inputs": ("openfist-service/requirements.txt",),
-     "lock": "openfist-service/requirements.lock.txt", "follows": "host"},
+     "lock": "openfist-service/requirements.lock.txt", "follows": "host", "compose": "openfist"},
     {"name": "runner-image", "python": "openfist-runner/Dockerfile", "inputs": ("openfist-runner/requirements.txt",),
-     "lock": "openfist-runner/requirements.lock.txt", "follows": "host"},
+     "lock": "openfist-runner/requirements.lock.txt", "follows": "host", "compose": "openfist-runner"},
 )
+# An image lock's `compose` is the docker-compose.yml service built from its Dockerfile's folder: the night rebuilds and
+# benches that service before a moved image lock is kept (PU3 part 2c; tests/test_pu3_locks.py holds the pairing).
 # Images that install a requirements file with no lock yet, and why (tests/test_pu3_locks.py fails on any other).
 UNLOCKED_IMAGES = {
     "openfist-voice": "torch and torchaudio come from torch's own CUDA index and the image's own base; locked in a later part",
@@ -421,7 +423,9 @@ def _night_step(root: Path, run: Run, dry_run: bool, repo: Path = REPO) -> Dict[
     if dry_run:
         shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
         return {**out, "state": "dry_run", "summary": (f"{moved}{also}: would build them beside {active} on its Python, run "
-                                                       f"the suite and use them only on green")[:400]}
+                                                       f"the suite and use them only on green" +
+                                                       (", the images rebuilt and benched first" if out["images"] else
+                                                        ""))[:400]}
     name = f"host-{version}-{d}"
     built = pyruntime.build(root, run, pyruntime.MINOR, lock=Path(cand["candidate"]), name=name, interpreter_path=interp)
     if built.get("state") != "built":
@@ -429,7 +433,7 @@ def _night_step(root: Path, run: Run, dry_run: bool, repo: Path = REPO) -> Dict[
         real = why.startswith("the check failed")   # the packages do not work together: the candidate's fault
         pyruntime.discard(root, name, why, red=False)
         if real:
-            _mark_red(root, d, why, [])
+            mark_red(root, d, why, [])
         shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
         return {**out, "state": "red" if real else "failed", "env": name, "seconds": round(time.time() - t0),
                 "summary": f"{moved}: not used: {why}; removed"[:400]}
@@ -449,7 +453,7 @@ def _night_step(root: Path, run: Run, dry_run: bool, repo: Path = REPO) -> Dict[
     if proved.get("state") != "green":
         why = "the suite was red: " + str(proved.get("summary") or proved.get("why") or "")
         pyruntime.discard(root, name, why, red=False)
-        _mark_red(root, d, why, list(proved.get("failed") or []))
+        mark_red(root, d, why, list(proved.get("failed") or []))
         shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
         return {**out, "state": "red", "env": name, "failed": proved.get("failed") or [], **evidence,
                 "seconds": round(time.time() - t0),
@@ -459,7 +463,8 @@ def _night_step(root: Path, run: Run, dry_run: bool, repo: Path = REPO) -> Dict[
             "summary": f"{len(changed)} package(s) proven on {name} ({proved.get('summary')})"[:400]}
 
 
-def _mark_red(root: Path, d: str, why: str, failed: List[str]) -> None:
+def mark_red(root: Path, d: str, why: str, failed: List[str]) -> None:
+    """A candidate that lost (its suite here; its images' bench in loop.py, PU3 part 2c): it waits RED_WAIT_DAYS."""
     rec = _record(root)
     rec["packages"]["red"][d] = {"at": pyruntime._now(), "why": str(why)[:300], "failed": failed[:5]}
     pyruntime.save(root, rec)

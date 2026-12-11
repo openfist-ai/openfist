@@ -156,6 +156,21 @@ def test_a_task_that_passes_only_some_repeats_does_not_count_as_passing():
     assert verdict["keep"] and verdict["fixed"] == ["t1"]
 
 
+def test_upkeep_asks_no_gain_only_that_nothing_that_passed_fails():
+    """10bc PU3 part 2c: newer packages in an image are upkeep. gate_cycle would call a bench at 15/15 "no measurable
+    improvement" every night and never keep one; the upkeep gate is the ratchet without the gain, on both sets."""
+    same, held = _report("a", [("t1", True), ("t2", False)]), _report("h", [("h1", True)])
+    assert not si.gate_cycle(same, same, held, held)["keep"], "the cycle's gate would never keep upkeep"
+    kept = si.gate_upkeep(same, _report("b", [("t1", True), ("t2", False)]), held, _report("h", [("h1", True)]))
+    assert kept["keep"] and kept["reason"].startswith("kept: nothing that passed now fails") and "1 held-out" in kept["reason"]
+    lost = si.gate_upkeep(same, _report("b", [("t1", False), ("t2", True)]), held, held)
+    assert not lost["keep"] and "t1" in lost["reason"], "a task newly passing never buys a lost one"
+    held_lost = si.gate_upkeep(same, same, held, _report("h", [("h1", False)]))
+    assert not held_lost["keep"] and "h1" in held_lost["reason"], "the held-out set may not lose anything either"
+    nothing = si.gate_upkeep(_report("a", []), _report("b", []))
+    assert not nothing["keep"] and "measured nothing" in nothing["reason"]
+
+
 # --------------------------------------------------------------------------- the ledger
 def test_every_cycle_is_recorded_and_a_reverted_one_leaves_the_settings_alone(tmp_path):
     ledger = si.Ledger.load(tmp_path / "ledger.json")
