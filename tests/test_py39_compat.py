@@ -29,8 +29,8 @@ FLOORS: Dict[str, Tuple[Floor, str]] = {
     "host-control-agent": ((3, 9), "the ladder's PC rung (pyruntime.choose) starts the agent on the PC's Python at or above "
                                    "pyruntime.HOST_FLOOR: lift the two together (PU5 part 4)"),
     "scripts": ((3, 9), "the door runs the night's scripts on the ladder's choice, the PC's Python at or above HOST_FLOOR (PU5 part 4)"),
-    "openfist-service": ((3, 9), "the launcher's native .venv-service is on the PC's 3.9.6 (PU5 part 3)"),
-    "openfist-runner": ((3, 9), "the launcher's native .venv-runner is on the PC's 3.9.6 (PU5 part 3)"),
+    "openfist-service": ((3, 9), "the launcher's native .venv-service, made from the PC's Python on an older install, until scripts/pyvenvs.py moves it (the night, PU5 part 3); part 4 lifts it"),
+    "openfist-runner": ((3, 9), "the launcher's native .venv-runner, made from the PC's Python on an older install, until scripts/pyvenvs.py moves it (the night, PU5 part 3); part 4 lifts it"),
     "image-backend": ((3, 9), "imaged.py runs on .venv-image, on the PC's 3.9.6 (PU5 part 3)"),
     "openfist-voice": ((3, 9), "the suite imports it, and the door runs the suite on the PC's Python at or above HOST_FLOOR (PU5 part 4)"),
     "openfist_import_stubs.py": ((3, 9), "the suite loads it, at or above HOST_FLOOR (PU5 part 4)"),

@@ -66,6 +66,8 @@ PROTECTED_PATHS: Tuple[str, ...] = (
     # 11ga PU4: what moves the images' base Python (the Dockerfiles stay a code change's: tests/test_pu4_base.py holds
     # every python base to an exact patch)
     "scripts/pybase.py",
+    # 11ga PU5 part 3: what moves the launcher's native venvs onto OpenFist's own Python
+    "scripts/pyvenvs.py",
     "locks/",
     "openfist-service/requirements.lock.txt",
     "openfist-runner/requirements.lock.txt",

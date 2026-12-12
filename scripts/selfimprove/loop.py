@@ -1246,7 +1246,32 @@ def cmd_python(args: argparse.Namespace) -> int:
         log("packages: " + str(pk.get("summary") or pk.get("state")))
         egress += pk.pop("egress", None) or []
         state["packages"] = pk
+    native = native_step(log, bool(args.dry_run))   # PU5 part 3: the launcher's native venvs follow OpenFist's Python
+    egress += native.pop("egress", None) or []
+    state["native"] = native
     return _finish(state, PY_STATE)
+
+
+# --------------------------------------------------------------------------- 10bc PU5 part 3: the launcher's native venvs
+def _pyvenvs() -> Any:
+    """scripts/pyvenvs.py, a protected path (what moves the native venvs is out of the night's and SI4's reach)."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import pyvenvs  # noqa: WPS433
+    return pyvenvs
+
+
+def native_step(log: Callable[[str], None], dry_run: bool) -> Dict[str, Any]:
+    """The native venvs (.venv-service, .venv-runner: start-stack's fallback when Docker is down) follow OpenFist's own
+    Python: one made from the PC's Python, or on another minor, is made again on the active environment's interpreter
+    from the host lock, the one before kept a week (scripts/pyvenvs.py). Nothing in the tree moves, so it is not the
+    night's one change; a venv a program runs from waits. Its egress lines join the step's."""
+    try:
+        out = _pyvenvs().night_step(dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001 -- the interpreter's and the packages' results stand
+        out = {"command": "native", "state": "failed", "summary": f"{type(exc).__name__}: {exc}"[:400]}
+    if out.get("state") not in ("current", "skipped"):
+        log("native venvs: " + str(out.get("summary") or out.get("state")))
+    return out
 
 
 # --------------------------------------------------------------------------- 10bc PU3 part 2: the host's packages

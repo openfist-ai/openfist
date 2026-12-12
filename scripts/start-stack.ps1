@@ -693,7 +693,9 @@ function Test-NativeServiceStale {
 function Find-BasePython {
     # 10bc PU3 part 2b (install.py's new_venv_base, PU1c): OpenFist's own interpreter first -- the base of the environment
     # the agent pointer names -- so a venv built here is on the minor the host lock is for; then the PC's Python.
-    # Keep start-stack.sh's find_base_python identical.
+    # PU5 part 3: between the two, the rest of the one ladder (scripts\pyruntime.py choose --no-heal: runtime.json's
+    # previous, any environment under envs\ that starts, newest first; the PC's python only at or above the floor), the
+    # base of the environment it names; it builds nothing. Keep start-stack.sh's find_base_python identical.
     $pointer = Join-Path $rootDir ".openfist-python\agent-python.txt"
     if (Test-Path -LiteralPath $pointer) {
         $named = "$(Get-Content -LiteralPath $pointer -TotalCount 1)".Trim()
@@ -702,6 +704,29 @@ function Find-BasePython {
             try { $own = ("" + (& $named -c "import sys; print(sys._base_executable)" 2>$null)).Trim() } catch { $own = "" }
             if ($own -and (Test-Path -LiteralPath $own)) { return $own }
         }
+    }
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"   # a Python's stderr is not a failure here
+    try {
+        $chosenMark = "=== openfist python chosen: "
+        foreach ($launcher in @("python", "python3")) {
+            $cmd = Get-Command $launcher -ErrorAction SilentlyContinue
+            if (-not $cmd) { continue }
+            $chosen = ""
+            try {
+                foreach ($ln in @(& $cmd.Source -B (Join-Path $rootDir "scripts\pyruntime.py") choose --no-heal 2>$null | ForEach-Object { "$_" })) {
+                    if ($ln.StartsWith($chosenMark)) { $chosen = $ln.Substring($chosenMark.Length).Trim() }
+                }
+            } catch { $chosen = "" }
+            if ($chosen -and (Test-Path -LiteralPath $chosen)) {
+                $own = ""
+                try { $own = ("" + (& $chosen -c "import sys; print(sys._base_executable)" 2>$null)).Trim() } catch { $own = "" }
+                if ($own -and (Test-Path -LiteralPath $own)) { return $own }
+            }
+            if ($chosen) { break }
+        }
+    } finally {
+        $ErrorActionPreference = $previous
     }
     foreach ($name in @("python", "python3")) {
         $cmd = Get-Command $name -ErrorAction SilentlyContinue

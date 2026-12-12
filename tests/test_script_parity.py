@@ -71,6 +71,7 @@ STEPS = [
     ("native shape can be stopped from the start script", "function Stop-NativeStack", "stop_native_stack()"),
     ("the launcher builds missing venvs itself (11bo)", "function Ensure-NativeVenv", "ensure_native_venv()"),
     ("the Store alias / python2 is rejected", "function Find-BasePython", "find_base_python()"),
+    ("a venv's base walks the one ladder after the pointer (PU5 part 3)", "choose --no-heal 2>$null", "choose --no-heal 2>/dev/null"),
     ("children are recorded when started", "Record-NativePid", "record_native_pid"),
     ("a stale native build restarts on its own", "function Test-NativeServiceStale", "native_service_stale()"),
     ("staleness is which-build's verdict, exit 1", "which-build.py", "which-build.py"),

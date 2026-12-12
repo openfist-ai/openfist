@@ -408,10 +408,12 @@ find_native_ollama() {
 }
 
 find_base_python() {
-  local n named own
+  local n named own chosen
   # 10bc PU3 part 2b (install.py's new_venv_base, PU1c): OpenFist's own interpreter first -- the base of the environment
   # the agent pointer names -- so a venv built here is on the minor the host lock is for; then the PC's Python.
-  # Keep start-stack.ps1's Find-BasePython identical.
+  # PU5 part 3: between the two, the rest of the one ladder (scripts/pyruntime.py choose --no-heal: runtime.json's
+  # previous, any environment under envs/ that starts, newest first; the PC's python only at or above the floor), the
+  # base of the environment it names; it builds nothing. Keep start-stack.ps1's Find-BasePython identical.
   if [[ -f "${ROOT_DIR}/.openfist-python/agent-python.txt" ]]; then
     named="$(head -n 1 "${ROOT_DIR}/.openfist-python/agent-python.txt" | tr -d '\r')"
     if [[ -n "${named}" && -x "${named}" ]]; then
@@ -419,6 +421,15 @@ find_base_python() {
       if [[ -n "${own}" && -x "${own}" ]]; then printf '%s\n' "${own}"; return 0; fi
     fi
   fi
+  for n in python3 python; do
+    command -v "${n}" >/dev/null 2>&1 || continue
+    chosen="$("${n}" -B "${ROOT_DIR}/scripts/pyruntime.py" choose --no-heal 2>/dev/null | sed -n 's/^=== openfist python chosen: //p' | tail -n 1 | tr -d '\r' || true)"
+    if [[ -n "${chosen}" && -x "${chosen}" ]]; then
+      own="$("${chosen}" -c 'import sys; print(sys._base_executable)' 2>/dev/null || true)"
+      if [[ -n "${own}" && -x "${own}" ]]; then printf '%s\n' "${own}"; return 0; fi
+    fi
+    if [[ -n "${chosen}" ]]; then break; fi
+  done
   for n in python3 python; do
     if command -v "${n}" >/dev/null 2>&1 && [[ "$("${n}" -c 'import sys; print(sys.version_info[0])' 2>/dev/null)" == "3" ]]; then
       command -v "${n}"; return 0
