@@ -9,12 +9,36 @@ is scanned for the runtime-only ones, here, on any Python: file N+1 is in by bei
 fallback when that one is missing or broken. So what only 3.9 rejects is scanned for here too, where a 3.13 run would
 never see it: syntax newer than 3.9, `X | Y` in an annotation Python evaluates, and standard modules 3.9 does not have.
 The floor is lifted (PLAN 10bc PU5) once nothing loads on 3.9 any more.
+
+2026-12-12 (PU5 part 1): each top-level tree has its own floor in FLOORS, the oldest Python that still loads it, with
+the reason; a tracked .py file in a tree without a floor fails here, and the bootstrap set (what a new machine's own
+Python starts: the door, the installer, the client Claude Code's hooks run, and everything they import) keeps 3.9 for
+good. Part 1 lifts nothing: it also brought in the trees the old list missed (the image backend runs on the PC's 3.9.6).
 """
 import ast
 from pathlib import Path
+from typing import Dict, Iterator, List, Set, Tuple
+
+import repo_git
 
 REPO = Path(__file__).resolve().parent.parent
 TREES = ("tests", "scripts", "host-control-agent", "openfist-service")
+Floor = Tuple[int, int]
+# top-level tree (or root file) -> (the oldest Python that loads it, why). Lift one only when its reason is gone (PLAN 10bc PU5).
+FLOORS: Dict[str, Tuple[Floor, str]] = {
+    "host-control-agent": ((3, 9), "start-host-control.ps1/.sh fall back to the PC's Python when OpenFist's is missing (PU5 part 2)"),
+    "scripts": ((3, 9), "pyruntime.own_python falls back to the asking Python, the PC's (PU5 part 2)"),
+    "openfist-service": ((3, 9), "the launcher's native .venv-service is on the PC's 3.9.6 (PU5 part 3)"),
+    "openfist-runner": ((3, 9), "the launcher's native .venv-runner is on the PC's 3.9.6 (PU5 part 3)"),
+    "image-backend": ((3, 9), "imaged.py runs on .venv-image, on the PC's 3.9.6 (PU5 part 3)"),
+    "openfist-voice": ((3, 9), "the suite imports it, and the suite can fall back to the PC's Python (PU5 part 2)"),
+    "openfist_import_stubs.py": ((3, 9), "the suite loads it (PU5 part 2)"),
+    "tests": ((3, 9), "the pre-push hook and the night run the suite on own_python, which can fall back to the PC's (PU5 part 2)"),
+}
+BOOTSTRAP_FLOOR: Floor = (3, 9)
+# what a new machine's own Python starts; their local imports join them by themselves
+BOOTSTRAP_ENTRIES = ("scripts/pyruntime.py", "scripts/install.py", "host-control-agent/openfist_client.py")
+_IMPORT_DIRS = ("scripts", "host-control-agent", "openfist-service")
 # call name -> keywords that need Python 3.10 or later
 NEWER_KEYWORDS = {"write_text": {"newline"}, "read_text": {"newline"}, "zip": {"strict"}}
 
@@ -79,17 +103,84 @@ def rejected_by_39(source: str):
     return out
 
 
+def _local_imports(source: str) -> Iterator[str]:
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                yield a.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            yield node.module.split(".")[0]
+
+
+def bootstrap_set(root: Path = REPO) -> Set[str]:
+    """The bootstrap entries and every OpenFist module they import, anywhere in them (a module is found by name in the
+    folders the entries put on sys.path)."""
+    seen: Set[str] = set()
+    todo = list(BOOTSTRAP_ENTRIES)
+    while todo:
+        rel = todo.pop()
+        if rel in seen or not (root / rel).is_file():
+            continue
+        seen.add(rel)
+        for name in _local_imports((root / rel).read_text(encoding="utf-8-sig", errors="replace")):
+            for folder in _IMPORT_DIRS:
+                cand = f"{folder}/{name}.py"
+                if (root / cand).is_file():
+                    todo.append(cand)
+                    break
+    return seen
+
+
+def floor_of(rel: str, boot: Set[str]) -> Floor:
+    """The floor a file is held to: its tree's (3.9 for a tree without one, which its own test names), lower in the
+    bootstrap set."""
+    tree = FLOORS.get(rel.split("/")[0], ((3, 9), ""))[0]
+    return min(BOOTSTRAP_FLOOR, tree) if rel in boot else tree
+
+
+def _loaded_files() -> List[str]:
+    return [rel for rel in repo_git.tracked("*.py")
+            if "host-files/" not in rel and not rel.startswith(("vendor/", "_to_delete/"))]
+
+
+def test_every_tree_has_a_floor_with_its_reason():
+    missing = sorted({rel.split("/")[0] for rel in _loaded_files()} - set(FLOORS))
+    assert not missing, f"a tree without a Python floor (add it to FLOORS with the reason): {missing}"
+    assert all(floor >= (3, 9) and why.strip() for floor, why in FLOORS.values())
+    assert set(TREES) <= set(FLOORS)
+
+
+def test_the_bootstrap_set_is_what_a_new_machines_python_starts_and_keeps_39():
+    boot = bootstrap_set()
+    assert set(BOOTSTRAP_ENTRIES) <= boot, "an entry moved: fix BOOTSTRAP_ENTRIES"
+    assert "host-control-agent/quiet_spawn.py" in boot          # pulled in by an import, not listed
+    assert BOOTSTRAP_FLOOR == (3, 9)
+    assert all(floor_of(rel, boot) == (3, 9) for rel in boot)
+
+
+def test_the_bootstrap_closure_follows_imports(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "host-control-agent").mkdir()
+    (tmp_path / "scripts" / "pyruntime.py").write_text("import helper_a\n", encoding="utf-8")
+    (tmp_path / "scripts" / "helper_a.py").write_text("def f():\n    from helper_b import x\n", encoding="utf-8")
+    (tmp_path / "host-control-agent" / "helper_b.py").write_text("import os\n", encoding="utf-8")
+    (tmp_path / "scripts" / "unrelated.py").write_text("", encoding="utf-8")
+    assert bootstrap_set(tmp_path) == {"scripts/pyruntime.py", "scripts/helper_a.py", "host-control-agent/helper_b.py"}
+
+
 def test_nothing_the_hosts_python_39_loads_uses_a_310_only_keyword():
+    """Every tracked file at its tree's floor; at 3.9 that is what 3.9 rejects and the 3.10-only keywords."""
     hits = []
-    for top in TREES:
-        for path in sorted((REPO / top).rglob("*.py")):
-            if "__pycache__" in path.parts or "node_modules" in path.parts:
-                continue
-            if "host-files" in path.parts:   # the agent's file sandbox (git-ignored): bench output, his files, not code it loads
-                continue
-            source = path.read_text(encoding="utf-8-sig", errors="replace")
-            for line, what in newer_than_39(source) + rejected_by_39(source):
-                hits.append(f"{path.relative_to(REPO)}:{line} {what}")
+    boot = bootstrap_set()
+    for rel in _loaded_files():
+        path = REPO / rel
+        if not path.is_file():
+            continue
+        if floor_of(rel, boot) > (3, 9):
+            continue   # PU5 part 4 adds the scans for a higher floor when the first tree is lifted
+        source = path.read_text(encoding="utf-8-sig", errors="replace")
+        for line, what in newer_than_39(source) + rejected_by_39(source):
+            hits.append(f"{rel}:{line} {what}")
     assert not hits, "Python 3.10+ only, and the host runs 3.9 (use open(path, 'w', newline='') instead): " + "; ".join(hits)
 
 
