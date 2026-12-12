@@ -27,6 +27,8 @@ import io
 import re
 from pathlib import Path
 
+import repo_git
+
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = io.open(REPO / "scripts" / "start-stack.ps1", encoding="utf-8-sig").read()
 
@@ -102,12 +104,7 @@ def test_the_diag_folder_is_gitignored():
     # Ask git, not the file: a pattern that LOOKS like it covers _diag/ may not (the first version
     # of this test matched `_*.tgz` and called it covered). check-ignore evaluates the patterns
     # against a path that need not exist, so nothing is written into the repo to find out.
-    import os
-    import subprocess
-    rc = subprocess.run(["git", "check-ignore", "-q", "_diag/rancher-20260917-000000/background.log"],
-                        cwd=str(REPO), env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
-                        capture_output=True).returncode
-    assert rc == 0, "the diagnostics folder would be committed"
+    assert repo_git.ignored("_diag/rancher-20260917-000000/background.log"), "the diagnostics folder would be committed"
 
 
 def test_the_final_message_no_longer_leads_with_a_manual_step():

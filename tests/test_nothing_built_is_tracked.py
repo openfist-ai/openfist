@@ -5,16 +5,16 @@ builds .venv-runner / .venv-service itself) and 3,332 site-packages files went i
 are untracked again and ignored; this test keeps every build product out, whatever the next launcher makes.
 """
 import re
-import subprocess
 from pathlib import Path
+
+import repo_git
 
 REPO = Path(__file__).resolve().parent.parent
 _BUILT = re.compile(r"(^|/)(\.venv[^/]*|__pycache__|node_modules|site-packages)/|\.pyc$|(^|/)pyvenv\.cfg$")
 
 
 def _tracked():
-    out = subprocess.run(["git", "ls-files", "-z"], cwd=str(REPO), capture_output=True, check=True).stdout
-    return [p.decode("utf-8", "replace") for p in out.split(b"\0") if p]
+    return repo_git.tracked()
 
 
 def test_no_build_product_is_tracked():

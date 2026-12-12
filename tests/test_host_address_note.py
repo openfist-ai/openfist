@@ -8,8 +8,6 @@ The note is addresses only (no key, nothing sent anywhere), out of git (the repo
 only on change, and it can never take the agent down.
 """
 import json
-import os
-import subprocess
 import sys
 import time
 import types
@@ -22,6 +20,7 @@ sys.path.insert(0, str(REPO / "host-control-agent"))
 
 import address_note as A  # noqa: E402
 import fleet_beacon as B  # noqa: E402
+import repo_git  # noqa: E402
 
 
 def _fake_ifaddr(ips):
@@ -114,5 +113,4 @@ def test_the_note_stays_out_of_the_public_repo():
     lines = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert A.NOTE_NAME in lines and A.NOTE_NAME + ".tmp" in lines
     if (REPO / ".git").exists():
-        r = subprocess.run(["git", "check-ignore", "-q", A.NOTE_NAME], cwd=REPO, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
-        assert r.returncode == 0, "git ignores it"
+        assert repo_git.ignored(A.NOTE_NAME), "git ignores it"

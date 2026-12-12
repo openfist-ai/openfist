@@ -18,17 +18,17 @@ from typing import List, Set
 
 import pytest
 
+import repo_git
 import sqlite_conn
-from quiet_spawn import quiet_run
 
 REPO = Path(__file__).resolve().parent.parent
 
 
 def _tracked_py() -> List[Path]:
-    done = quiet_run(["git", "ls-files", "-z", "--", "*.py"], cwd=str(REPO), capture_output=True, timeout=120)
-    if done.returncode != 0:
+    try:
+        names = repo_git.tracked("*.py")
+    except RuntimeError:
         pytest.skip("not a git checkout: the tracked-file scan needs git")
-    names = [n for n in done.stdout.decode("utf-8", "replace").split("\0") if n]
     return [REPO / n for n in names if (REPO / n).is_file()]
 
 
