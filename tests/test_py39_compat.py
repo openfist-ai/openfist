@@ -31,7 +31,8 @@ FLOORS: Dict[str, Tuple[Floor, str]] = {
     "scripts": ((3, 9), "the door runs the night's scripts on the ladder's choice, the PC's Python at or above HOST_FLOOR (PU5 part 4)"),
     "openfist-service": ((3, 9), "the launcher's native .venv-service, made from the PC's Python on an older install, until scripts/pyvenvs.py moves it (the night, PU5 part 3); part 4 lifts it"),
     "openfist-runner": ((3, 9), "the launcher's native .venv-runner, made from the PC's Python on an older install, until scripts/pyvenvs.py moves it (the night, PU5 part 3); part 4 lifts it"),
-    "image-backend": ((3, 9), "imaged.py runs on .venv-image, on the PC's 3.9.6 (PU5 part 3)"),
+    "image-backend": ((3, 9), "imaged.py runs on .venv-image, made from the PC's Python on an older install, until "
+                              "scripts/pyvenvs.py image moves it beside the running one (PU5 part 3b); part 4 lifts it"),
     "openfist-voice": ((3, 9), "the suite imports it, and the door runs the suite on the PC's Python at or above HOST_FLOOR (PU5 part 4)"),
     "openfist_import_stubs.py": ((3, 9), "the suite loads it, at or above HOST_FLOOR (PU5 part 4)"),
     "tests": ((3, 9), "the door runs the suite on the ladder's choice, the PC's Python at or above HOST_FLOOR (PU5 part 4)"),

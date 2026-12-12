@@ -35,6 +35,7 @@ _*.tgz
 _commit_msg.txt
 _do_commit.ps1
 .venv-image/
+.venv-image.new/
 .venv-host/
 .venv-trainer/
 .openfist-python/

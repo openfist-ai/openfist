@@ -22,22 +22,41 @@ by hand:
     python scripts/pyvenvs.py prune [--dry-run]
 
 Every download's egress line is written before pip starts (the package index; no credentials go anywhere). Where
-OpenFist's own Python was never installed (no runtime.json) nothing is moved. .venv-image is reported, not moved here
-(torch on the card, in use by the image backend: it is made beside the running one, with its own smoke, PU5 part 3's
-own step); .venv-host is read by nothing since PU1 and is left alone.
+OpenFist's own Python was never installed (no runtime.json) nothing is moved. .venv-host is read by nothing since PU1 and
+is left alone.
+
+.venv-image (torch on the card; the image backend serves from it) is never moved by `move` or the night. `image` makes it
+again BESIDE the running one (PU5 part 3b), on OpenFist's own Python of install.IMAGE_MINOR (torch's CUDA index has no
+wheels past it), with the running one's own versions as pins (one variable per change: only the interpreter moves):
+
+    1. the game check (loop.py playing): never while a program of the owner's has the card;
+    2. .venv-image.new: torch from its index as install.py gives it to a new machine, then the image packages; pip check;
+       torch must see the same device the running one sees;
+    3. the smoke: the running backend lets go of the card (/unload; it loads again on its next picture), imaged.py from
+       the new venv on a spare port of 127.0.0.1, its /health and one small picture;
+    4. the switch, only when the image backend can be stopped and started again (its Windows task) or nothing runs from
+       it: stopped, the old one moved aside into kept/ (a week, then `prune`), the new one renamed into place, started,
+       its /health; anything red puts the old one back and starts it again.
+
+    python scripts/pyvenvs.py image [--dry-run]
+
+The queue runs it by hand, never in the night window.
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
@@ -56,10 +75,10 @@ NATIVE: Dict[str, Dict[str, str]] = {
                                "tzdata"},
     ".venv-runner": {"requirements": "openfist-runner/requirements.txt", "check": "import fastapi, uvicorn, httpx"},
 }
-# reported by `status`, never moved here: why
+# reported by `status`, never moved by `move` or the night: why
 REPORTED: Dict[str, str] = {
-    ".venv-image": ("torch on the card, in use by the image backend: made beside the running one with its own smoke "
-                    "(PU5 part 3)"),
+    ".venv-image": ("torch on the card, in use by the image backend: made beside the running one with its own smoke, "
+                    "by `pyvenvs.py image` (PU5 part 3b), never by the night"),
     ".venv-host": "read by nothing since PU1 (the agent runs on OpenFist's own Python): left alone",
 }
 _STAMP = re.compile(r"-(\d{8}T\d{6}Z)$")
@@ -179,6 +198,8 @@ def status(repo: Path = REPO, root: Path = ROOT) -> Dict[str, Any]:
             item["behind"] = behind(venv, tgt, root)
         else:
             item["not_moved_here"] = REPORTED[name]
+            if name == IMAGE:
+                item["behind"] = behind(venv, {"minor": _install().IMAGE_MINOR}, root)
         venvs[name] = item
     return {"command": "status", "state": "status", "target": tgt, "venvs": venvs, "kept": kept(root)}
 
@@ -336,20 +357,331 @@ def night_step(repo: Path = REPO, root: Path = ROOT, run: Run = pr.quiet_run, wi
     return out
 
 
+# --------------------------------------------------------------------------- PU5 part 3b: .venv-image, beside the running one
+IMAGE = ".venv-image"
+IMAGE_NEW = ".venv-image.new"      # made beside the running one; renamed into place only on green
+IMAGE_TASK = "\\OpenFist\\OpenFist Image Backend"   # scripts/install-services.ps1's: start-image-backend.ps1 serves from .venv-image
+TORCH_HOST = "download.pytorch.org"
+IMAGE_REASON = pr.REASON + " (the image backend's venv on OpenFist's own Python, PLAN 10bc PU5 part 3b)"
+IMAGE_CHECK = ("import torch, diffusers, transformers, accelerate, safetensors, sentencepiece, fastapi, uvicorn, PIL; "
+               "mps = getattr(torch.backends, 'mps', None); "
+               "print('cuda' if torch.cuda.is_available() else 'mps' if mps is not None and mps.is_available() else 'cpu')")
+PINS_FILE = "openfist-pins.txt"     # inside the new venv: the running one's versions it was made with
+SKIP_PINS = {"pip", "setuptools", "wheel", "distribute"}
+SMOKE_PROMPT = "a small red cube on a white table"
+SMOKE_LOG = "image-backend-smoke.log"
+HEALTH_WAIT_S = 240
+STOP_WAIT_S = 60
+PICTURE_TIMEOUT_S = 300
+Http = Callable[..., Optional[Dict[str, Any]]]
+
+
+def _install() -> Any:
+    """scripts/install.py: the image venv's minor, torch's index and the image packages -- one source for a new machine
+    (install_image_backend) and a move. Standard library only; nothing runs at import."""
+    import install  # noqa: WPS433
+    return install
+
+
+def http_json(url: str, body: Optional[Dict[str, Any]] = None, timeout: float = 10) -> Optional[Dict[str, Any]]:
+    """GET (or POST `body`) on this machine: the answer's JSON, or None when it does not answer 200."""
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(url, data=data, method="POST" if data is not None else "GET",
+                                 headers={"Content-Type": "application/json"} if data is not None else {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:  # nosec B310 -- 127.0.0.1 only
+            if getattr(res, "status", 200) != 200:
+                return None
+            got = json.loads(res.read().decode("utf-8", "replace") or "{}")
+            return got if isinstance(got, dict) else {"value": got}
+    except (OSError, ValueError):
+        return None
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def image_port() -> int:
+    """The image backend's port (OPENFIST_IMAGE_PORT, as start-image-backend.ps1 and the installer serve it)."""
+    try:
+        return int(os.environ.get("OPENFIST_IMAGE_PORT") or 7860)
+    except ValueError:
+        return 7860
+
+
+def game_check(run: Run = pr.quiet_run) -> str:
+    """'' when no program of the owner's has the graphics card (loop.py playing, 10bd GW3); else why not -- including
+    when it could not tell."""
+    res = run([sys.executable, "-B", str(REPO / "scripts" / "selfimprove" / "loop.py"), "playing"],
+              capture_output=True, text=True, timeout=180)
+    rc = getattr(res, "returncode", 2)
+    if rc == 0:
+        return ""
+    lines = [ln.strip() for ln in (getattr(res, "stdout", "") or "").splitlines() if ln.strip()]
+    return (lines[-1] if lines else "") or ("in use" if rc == 1 else "unknown: the game check said nothing")
+
+
+def task(action: str, run: Run, windows: bool) -> bool:
+    """The image backend's Windows task: 'query' (is it there), 'end', 'run'. False off Windows (nothing restarts it here)."""
+    if not windows:
+        return False
+    flag = {"query": "/query", "end": "/end", "run": "/run"}[action]
+    return _ok(run(["schtasks", flag, "/tn", IMAGE_TASK], capture_output=True, text=True, timeout=60))
+
+
+def pins(py: Path, run: Run) -> Optional[List[str]]:
+    """The venv's installed versions as pins (pip freeze, less pip's own tools and anything not `name==version`)."""
+    res = run([str(py), "-m", "pip", "freeze", "--disable-pip-version-check"], capture_output=True, text=True, timeout=300)
+    if not _ok(res):
+        return None
+    out = []
+    for line in (getattr(res, "stdout", "") or "").splitlines():
+        line = line.strip()
+        name = re.split(r"[=<>!~ @;\[]", line, maxsplit=1)[0].strip().lower()
+        if line and not line.startswith(("#", "-")) and "==" in line and " @ " not in line and name not in SKIP_PINS:
+            out.append(line)
+    return out
+
+
+def device_of(py: Path, run: Run) -> str:
+    """'cuda', 'mps' or 'cpu' as the venv's torch sees the machine; '' when it cannot import the image packages."""
+    res = run([str(py), "-c", IMAGE_CHECK], capture_output=True, text=True, timeout=600)
+    lines = [ln.strip() for ln in (getattr(res, "stdout", "") or "").splitlines() if ln.strip()]
+    return lines[-1] if _ok(res) and lines and lines[-1] in ("cuda", "mps", "cpu") else ""
+
+
+def _beside(venv: Path, new: Path, tgt: Dict[str, Any], root: Path, run: Run, windows: bool) -> Tuple[str, Dict[str, Any]]:
+    """.venv-image.new made from OpenFist's interpreter with the running one's pins; ('', what) when green, else (why, what).
+    A .new left by a try that stopped before its switch is used again when it is on the target and imports."""
+    inst = _install()
+    old_device = device_of(venv_python(venv, windows), run)
+    info = inst.detect_platform()
+    want = old_device or ("cuda" if info.get("accelerator") == "cuda" else str(info.get("accelerator") or "cpu"))
+    new_py = venv_python(new, windows)
+    if new_py.is_file():
+        if not behind(new, tgt, root) and device_of(new_py, run) == want:
+            return "", {"device": want, "reused": True}
+        _discard(new, root)
+    got = pins(venv_python(venv, windows), run)
+    if got is None:
+        return "could not read the running venv's versions (pip freeze)", {}
+    res = run([tgt["interpreter"], "-m", "venv", str(new)], capture_output=True, text=True, timeout=600)
+    if not _ok(res) or not new_py.is_file():
+        return "could not make the venv: " + pr._tail(res), {}
+    pin_file = new / PINS_FILE
+    pin_file.write_text("\n".join(got) + "\n", encoding="utf-8")
+    for host in (TORCH_HOST,) + tuple(pr.PACKAGE_HOSTS):   # before anything comes down
+        pr.egress(root, host, IMAGE_REASON)
+    pip = [str(new_py), "-m", "pip", "install", "--quiet", "--disable-pip-version-check"]
+    torch_args = inst.torch_install_args(info)
+    # torch (and torchvision) from torch's own index, without their dependencies: that index carries only some of them;
+    # then everything from the package index, where the torch already there satisfies its pin
+    res = run(pip + ["--no-deps"] + torch_args + ["-c", str(pin_file)], capture_output=True, text=True,
+              timeout=INSTALL_TIMEOUT_S)
+    if not _ok(res):
+        return "torch from its index failed: " + pr._tail(res), {}
+    wanted = [a for a in torch_args if not a.startswith("-") and "://" not in a]
+    res = run(pip + wanted + list(inst.IMAGE_PACKAGES) + ["-c", str(pin_file)], capture_output=True, text=True,
+              timeout=INSTALL_TIMEOUT_S)
+    if not _ok(res):
+        return "the image packages failed: " + pr._tail(res), {}
+    res = run([str(new_py), "-m", "pip", "check", "--disable-pip-version-check"], capture_output=True, text=True, timeout=300)
+    if not _ok(res):
+        return "pip check: " + pr._tail(res), {}
+    device = device_of(new_py, run)
+    if device != want:
+        return (f"torch in the new venv sees {device or 'nothing (it cannot import the image packages)'}; "
+                f"the running one sees {want}"), {}
+    return "", {"device": device, "pins": len(got)}
+
+
+def _wait(check: Callable[[], bool], seconds: float, sleep: Callable[[float], None], step: float = 2.0) -> bool:
+    for _ in range(max(1, int(seconds / step))):
+        if check():
+            return True
+        sleep(step)
+    return check()
+
+
+def _log_tail(path: Path, chars: int = 400) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")[-chars:].strip()
+    except OSError:
+        return ""
+
+
+def smoke(repo: Path, new: Path, popen: Run, windows: bool, http: Http, sleep: Callable[[float], None],
+          port: Optional[int] = None) -> Dict[str, Any]:
+    """imaged.py from `new` on a spare port of 127.0.0.1: its /health, then one small picture. Stopped after, either way."""
+    port = port or free_port()
+    url = f"http://127.0.0.1:{port}"
+    log_path = repo / "evaluation" / SMOKE_LOG
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "OPENFIST_IMAGE_HOST": "127.0.0.1", "OPENFIST_IMAGE_PORT": str(port), "PYTHONUNBUFFERED": "1"}
+    with open(log_path, "w", encoding="utf-8") as log:
+        proc = popen([str(venv_python(new, windows)), "-B", "imaged.py"], cwd=str(repo / "image-backend"), env=env,
+                     stdout=log, stderr=subprocess.STDOUT)
+        try:
+            gone = lambda: proc.poll() is not None  # noqa: E731
+            if not _wait(lambda: gone() or bool(http(url + "/health", timeout=4)), HEALTH_WAIT_S, sleep) or gone():
+                return {"ok": False, "why": "imaged.py from the new venv did not answer /health: " + _log_tail(log_path)}
+            started = time.time()
+            pic = http(url + "/sdapi/v1/txt2img", {"prompt": SMOKE_PROMPT, "width": 256, "height": 256, "steps": 1,
+                                                   "seed": 1}, timeout=PICTURE_TIMEOUT_S) or {}
+            took = round(time.time() - started, 1)
+            images = pic.get("images") or []
+            try:
+                png = base64.b64decode(images[0]) if images else b""
+            except (ValueError, TypeError):
+                png = b""
+            if not png.startswith(b"\x89PNG"):
+                return {"ok": False, "why": "no picture from the new venv: " + _log_tail(log_path)}
+            health = http(url + "/health", timeout=4) or {}
+            return {"ok": True, "port": port, "seconds": took, "bytes": len(png), "device": health.get("device")}
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+
+def _switch(venv: Path, new: Path, version: str, root: Path, run: Run, windows: bool, http: Http,
+            sleep: Callable[[float], None]) -> Dict[str, Any]:
+    """The new venv into place, only when the image backend can be stopped and started again (or nothing runs from it);
+    the old one aside into kept/. Red: the old one back where it was, started again."""
+    busy = running(venv, run, windows)
+    if busy is None:
+        return {"state": "waiting", "why": "could not read the running programs"}
+    if busy and not task("query", run, windows):
+        return {"state": "waiting", "why": f"the image backend runs from {IMAGE} and its task ({IMAGE_TASK}) is not "
+                                           "there to stop and start it"}
+    url = f"http://127.0.0.1:{image_port()}/health"
+    stopped = lambda: running(venv, run, windows) is False  # noqa: E731
+    if busy:
+        task("end", run, windows)
+        if not _wait(stopped, STOP_WAIT_S, sleep):
+            task("run", run, windows)
+            return {"state": "waiting", "why": "the image backend did not stop; started again, nothing moved"}
+    aside = root / KEPT / f"{IMAGE.lstrip('.')}-{version or 'unknown'}-{_stamp()}"
+    aside.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(str(venv), str(aside))
+    except OSError as exc:
+        if busy:
+            task("run", run, windows)
+        return {"state": "waiting", "why": f"could not move it aside ({type(exc).__name__}); nothing moved"}
+    try:
+        os.replace(str(new), str(venv))
+    except OSError as exc:
+        os.replace(str(aside), str(venv))
+        if busy:
+            task("run", run, windows)
+        return {"state": "failed", "why": f"could not move the new one into place ({type(exc).__name__}); the old one is back"}
+    if not busy:
+        return {"state": "moved", "kept": aside.name, "restarted": False}
+    task("run", run, windows)
+    if _wait(lambda: running(venv, run, windows) is True and bool(http(url, timeout=4)), HEALTH_WAIT_S, sleep):
+        return {"state": "moved", "kept": aside.name, "restarted": True}
+    task("end", run, windows)
+    _wait(stopped, STOP_WAIT_S, sleep)
+    back = False
+    try:
+        os.replace(str(venv), str(new))
+        os.replace(str(aside), str(venv))
+        back = True
+    except OSError:
+        pass
+    task("run", run, windows)
+    _discard(new, root)
+    return {"state": "failed", "why": "the image backend did not answer /health from the new venv; "
+                                      + ("the old one is back and started again" if back else f"the old one is in {aside.name}"),
+            "put_back": back}
+
+
+def move_image(repo: Path = REPO, root: Path = ROOT, run: Run = pr.quiet_run, popen: Run = pr.quiet_popen,
+               windows: bool = os.name == "nt", dry_run: bool = False, game: Optional[Callable[[], str]] = None,
+               http: Http = http_json, sleep: Callable[[float], None] = time.sleep,
+               smoke_port: Optional[int] = None) -> Dict[str, Any]:
+    """PU5 part 3b: .venv-image onto OpenFist's own Python, made beside the running one, smoked, then switched."""
+    game = game or (lambda: game_check(run))
+    venv, new = repo / IMAGE, repo / IMAGE_NEW
+    minor = _install().IMAGE_MINOR
+    out: Dict[str, Any] = {"command": "image", "venv": IMAGE, "minor": minor}
+    if not (root / pr.RECORD).is_file():
+        return {**out, "state": "skipped", "why": "OpenFist's own Python was never installed here (scripts/install.py makes it)"}
+    if not venv_python(venv, windows).is_file():
+        return {**out, "state": "absent", "why": "not there (the installer makes it, on OpenFist's Python, where there is a GPU)"}
+    version = version_of(venv)
+    why = behind(venv, {"minor": minor}, root)
+    if not why:
+        return {**out, "state": "current", "version": version}
+    out.update({"from": version, "behind": why})
+    if dry_run:
+        return {**out, "state": "dry_run", "summary": f"would make {IMAGE_NEW} on OpenFist's Python {minor} with the running "
+                "one's versions, smoke it on a spare port (one small picture) and switch only on green"}
+    busy = game()
+    if busy:
+        return {**out, "state": "waiting", "why": f"the game check: {busy}"}
+    writable(repo)
+    pr.writable(root)
+    mark = pr.egress_mark(root)
+    got = pr.interpreter(root, run, minor=minor)
+    if got.get("state") != "ready":
+        return {**out, "state": "failed", "why": f"no Python {minor} of OpenFist's own: {got.get('why')}"}
+    tgt = {"minor": minor, "interpreter": got["interpreter"], "version": got["version"]}
+    out["to"] = got["version"]
+
+    def done(state: str, **kw: Any) -> Dict[str, Any]:
+        entry = {"failed": {"at": _now(), "why": str(kw.get("why"))[:300], "to": out["to"]}} if state == "failed" else {}
+        if state == "moved":
+            entry = {"moved": _now(), "from": version, "to": out["to"], "kept": kw.get("kept"), "failed": None,
+                     "smoke": kw.get("smoke")}
+        if entry:
+            _record(root, IMAGE, entry)
+        return {**out, "state": state, **kw, "egress": pr.egress_since(root, mark)}
+
+    failed, built = _beside(venv, new, tgt, root, run, windows)
+    if failed:
+        _discard(new, root)
+        return done("failed", why=failed[:400])
+    out["built"] = built
+    busy = game()
+    if busy:
+        return done("waiting", why=f"the game check: {busy} ({IMAGE_NEW} kept for the next try)")
+    http(f"http://127.0.0.1:{image_port()}/unload", {}, timeout=60)   # the card's room for the smoke; it loads again when asked
+    tried = smoke(repo, new, popen, windows, http, sleep, smoke_port)
+    if not tried.get("ok"):
+        _discard(new, root)
+        return done("failed", why=str(tried.get("why"))[:400])
+    busy = game()
+    if busy:
+        return done("waiting", why=f"the game check: {busy} ({IMAGE_NEW} kept for the next try)", smoke=tried)
+    sw = _switch(venv, new, version, root, run, windows, http, sleep)
+    state = sw.pop("state")
+    return done(state, smoke=tried, **sw)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="the launcher's native venvs on OpenFist's own Python (PLAN 10bc PU5 part 3)")
-    ap.add_argument("command", choices=["status", "move", "prune"])
+    ap.add_argument("command", choices=["status", "move", "prune", "image"])
     ap.add_argument("--venv", default=None, help="move: only this one (.venv-service or .venv-runner)")
     ap.add_argument("--dry-run", action="store_true", help="say what it would do; move or remove nothing")
     a = ap.parse_args(argv)
     if a.command == "move":
         out = move(a.venv, dry_run=a.dry_run)
+    elif a.command == "image":
+        out = move_image(dry_run=a.dry_run)
     elif a.command == "prune":
         out = {"command": "prune", "state": "dry_run" if a.dry_run else "pruned", **prune(dry_run=a.dry_run)}
     else:
         out = status()
     print(RESULT_MARK + json.dumps(out), flush=True)
-    return 0 if out.get("state") in ("status", "moved", "current", "dry_run", "pruned", "skipped") else 1
+    return 0 if out.get("state") in ("status", "moved", "current", "dry_run", "pruned", "skipped", "absent") else 1
 
 
 if __name__ == "__main__":
