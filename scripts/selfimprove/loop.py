@@ -1168,8 +1168,11 @@ def undo_newest(ledger: si.Ledger, reason: str, log: Callable[[str], None], dry_
         pk = entry.get("packages") or {}
         extra["revert"] = revert_commit(str(pk.get("commit") or ""), log)
         ledger.save()
-        back = _pylocks().env_back(str(pk.get("previous") or ""))
-        extra["env"] = back.get("env") or back.get("why")
+        if pk.get("env"):                 # PU3 part 2c third step: an image-only update never moved the host environment
+            back = _pylocks().env_back(str(pk.get("previous") or ""))
+            extra["env"] = back.get("env") or back.get("why")
+        else:
+            extra["env"] = "unchanged (an image-only update)"
         log(f"the host environment: {extra['env']}")
         services = image_services(pk.get("images"))   # PU3 part 2c: the images the night rebuilt go back with their locks
         if services:
@@ -1265,6 +1268,14 @@ def _pylocks() -> Any:
 
 
 def _message(changed: List[str], env: str, suite: str, images: Optional[List[Dict[str, Any]]] = None) -> Tuple[str, str]:
+    if not env:                            # PU3 part 2c third step: the pins only an image has, no host environment
+        title = f"Package update (10bc PU3, the night's package step): {len(changed)} image-only package(s) moved"
+        body = ("The host lock was current; these pins are the images' own (the ones they share with the host lock stay "
+                "the host's, what the suite proves). Pushed only after the images rebuilt from these locks passed the "
+                "bench (nothing that passed before fails):\n\n" + "\n".join(changed[:60]) +
+                ("\n..." if len(changed) > 60 else "") +
+                "\n\nUndo: \"undo the last self change\" reverts this commit and rebuilds the images.")
+        return title, body
     title = f"Package update (10bc PU3, the night's package step): {len(changed)} host package(s) moved"
     follow = "".join(f"\n{i['file']}: " + ", ".join(i.get("changed") or []) for i in images or [])
     body = ("Proven before it was committed: the pre-push suite was green on " + env + " (" + str(suite or "") + "), built "
@@ -1328,17 +1339,21 @@ def packages_step(log: Callable[[str], None], dry_run: bool, ledger_path: str, r
     are proven first, in the ship gate's order (PU3 part 2c second step): a baseline on the images running, the commit,
     the images rebuilt from it, both sets benched, kept only when nothing that passed now fails, then the push. Anything
     that refuses puts the recorded HEAD, the locks and the images back and removes the candidate environment (never the
-    active one); a bench the images lose marks the candidate red, like a red suite."""
+    active one); a bench the images lose marks the candidate red, like a red suite. PU3 part 2c third step: state
+    `images` (the host lock current, pins only an image has moved) takes the same path with no host environment: the
+    image locks committed alone, the images' bench the proof."""
     pl = _pylocks()
     py = pl.pyruntime
     out = pl.night_step(dry_run=dry_run)
-    if out.get("state") != "proven":
+    if out.get("state") not in ("proven", "images"):
         return out
-    name, d, changed = str(out["env"]), str(out["digest"]), list(out.get("changed") or [])
+    host = out.get("state") == "proven"
+    name, d, changed = str(out["env"]) if host else "", str(out["digest"]), list(out.get("changed") or [])
     lock_rel = pl.lock_path(pl.entry("host")).relative_to(ROOT).as_posix()
 
     def drop(st: str, why: str, **more: Any) -> Dict[str, Any]:
-        py.discard(py.ROOT, name, why, red=False)
+        if name:                           # an image-only candidate built no environment
+            py.discard(py.ROOT, name, why, red=False)
         shutil.rmtree(str(py.ROOT / pl.CANDIDATE_DIR), ignore_errors=True)
         return {**out, **more, "state": st, "summary": why[:400]}
     images = [i for i in (out.get("images") or []) if i.get("file") and i.get("candidate")]
@@ -1346,6 +1361,8 @@ def packages_step(log: Callable[[str], None], dry_run: bool, ledger_path: str, r
         services = image_services(images)
     except RuntimeError as exc:
         return drop("failed", f"{exc}; the packages are where they were")
+    if not host and not services:          # never a commit nothing proves
+        return drop("failed", "the image-only candidate names no image lock to prove; the packages are where they were")
     try:
         wait_for_quiet(log, give_up_s=QUIET_GIVE_UP_S)
     except Yielded as why:
@@ -1386,7 +1403,8 @@ def _commit_prove_push(out: Dict[str, Any], name: str, d: str, changed: List[str
                                   f"are where they were", images_proof=proof)
         if dirty_files() or head() != base:
             return drop("waiting", "the repo changed while the baseline ran; the packages wait", images_proof=proof)
-    moves = [(lock_rel, Path(str(out["lock"])))] + [(str(i["file"]), Path(str(i["candidate"]))) for i in images]
+    moves = (([(lock_rel, Path(str(out["lock"])))] if name else []) +    # image-only: the image locks alone
+             [(str(i["file"]), Path(str(i["candidate"]))) for i in images])
     before = {rel: (ROOT / rel).read_bytes() for rel, _src in moves}
     for rel, src in moves:
         (ROOT / rel).write_bytes(src.read_bytes())
@@ -1430,22 +1448,30 @@ def _commit_prove_push(out: Dict[str, Any], name: str, d: str, changed: List[str
         pl.held_head(py.ROOT, d, base, tail)
         return drop("push_refused", f"the pre-push suite refused the push ({tail}); {base[:9]} is back, the packages wait "
                                     f"until the code changes{back}", **({"images_proof": proof} if proof else {}))
-    act = py.activate(py.ROOT, name)
-    sync = py.release_sync(quiet_run, act.get("python"))
+    act: Dict[str, Any] = py.activate(py.ROOT, name) if name else {}   # image-only: the host environment is untouched
+    sync = py.release_sync(quiet_run, act.get("python")) if name else None
     shutil.rmtree(str(py.ROOT / pl.CANDIDATE_DIR), ignore_errors=True)
     ledger = si.Ledger.load(Path(ledger_path))
-    verdict = {"keep": True, "reason": (f"{len(changed)} host package(s) moved; the suite was green on {name} "
-                                        f"({out.get('suite')})" + (f"; the images: {proof['verdict']['reason']}"
-                                                                   if proof.get("verdict") else ""))[:300]}
+    said = (f"{len(changed)} host package(s) moved; the suite was green on {name} ({out.get('suite')})" if name else
+            f"{len(changed)} image-only package(s) moved; the host lock was current")
+    verdict = {"keep": True, "reason": (said + (f"; the images: {proof['verdict']['reason']}"
+                                                if proof.get("verdict") else ""))[:300]}
     entry = ledger.record([], verdict, {}, {}, [], label=f"packages {_now()[:10]}")
     entry["kind"] = "packages"
-    entry["packages"] = {"commit": commit, "base": base, "lock": lock_rel, "env": name, "previous": act.get("previous"),
-                         "digest": d, "changed": changed[:60], "pushed": True, "locks": [rel for rel, _src in moves],
+    entry["packages"] = {"commit": commit, "base": base, "lock": lock_rel if name else "", "env": name,
+                         "previous": act.get("previous"), "digest": d, "changed": changed[:60], "pushed": True,
+                         "kind": "host" if name else "images", "locks": [rel for rel, _src in moves],
                          "images": [{"name": i.get("name"), "changed": (i.get("changed") or [])[:20]} for i in images]}
     if proof:
         entry["packages"]["images_proof"] = {k: proof.get(k) for k in ("services", "reused_baseline", "verdict")}
         entry["evidence"] = {"baseline": proof.get("baseline"), "candidate": proof.get("again") or proof.get("candidate")}
     ledger.save()
+    if not name:
+        return {**out, "state": "updated", "commit": commit, "cycle": entry["cycle"], "images_proof": proof,
+                "summary": (f"{len(changed)} image-only package(s) moved ({', '.join(changed[:4])}"
+                            f"{', ...' if len(changed) > 4 else ''}): the {', '.join(services)} image(s) rebuilt and "
+                            f"benched ({proof['verdict']['reason']}); committed {commit[:9]} and pushed; the host lock and "
+                            f"environment unchanged; \"undo the last self change\" takes it back")[:400]}
     return {**out, "state": "updated", "commit": commit, "previous": act.get("previous"), "release_sync": sync,
             "cycle": entry["cycle"], **({"images_proof": proof} if proof else {}),
             "summary": (f"{len(changed)} host package(s) moved ({', '.join(changed[:4])}{', ...' if len(changed) > 4 else ''}): "

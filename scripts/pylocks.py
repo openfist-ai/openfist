@@ -31,7 +31,10 @@ PU3 part 2, the night's package step (scripts/selfimprove/loop.py python runs it
 candidate environment from it on the interpreter the active environment runs (host-<version>-<digest>), proves it with
 pyruntime.prove, and hands a green one to loop.py, which commits the lock (with the image locks, recompiled against the
 candidate by `follow` where they share a package), pushes it through the pre-push suite and activates the environment;
-`env_back` is the environment half of "undo the last self change" on such an update.
+`env_back` is the environment half of "undo the last self change" on such an update. On a night the host lock is
+`current`, `images_candidate` lets the pins only an image has move (`--upgrade` against the committed host lock as
+constraints, so a shared pin stays the host's): state `images`, no environment, and loop.py proves them in the images
+(rebuilt and benched) before the push; its own red and held HEAD, by `images-<digest>` (PU3 part 2c third step).
 
 `compile` talks to the Python package index (pypi.org, files.pythonhosted.org): the egress lines go to
 .openfist-python/egress.jsonl first (opt-in python:runtime, the owner's words of 2026-12-09; no credentials). One result
@@ -362,6 +365,72 @@ def _record(root: Path) -> Dict[str, Any]:
     return rec
 
 
+def _waits(root: Path, d: str, run: Run, moved: str) -> Optional[str]:
+    """Why a candidate waits (None: it may be tried): OpenFist's own tests were red at this very HEAD (a refused push, or
+    red on the active environment too), or this very candidate lost within RED_WAIT_DAYS."""
+    rec = _record(root)
+    held = rec["packages"].get("head_red") or {}
+    if held.get("digest") == d and held.get("head") and held.get("head") == pyruntime.head(run):
+        return (f"{moved}: waits, OpenFist's own tests were red at {str(held['head'])[:7]}; tried again when the code "
+                f"changes")[:400]
+    red = rec["packages"]["red"].get(d) or {}
+    if red and pyruntime._age_days(red.get("at")) < RED_WAIT_DAYS:
+        return (f"{moved}: these failed on {str(red.get('at'))[:10]} ({red.get('why')}); tried again {RED_WAIT_DAYS} days "
+                f"after")[:400]
+    return None
+
+
+IMAGES_PREFIX = "images-"   # PU3 part 2c third step: an image-only candidate's name, never a host candidate's
+
+
+def images_digest(moved: List[Dict[str, Any]]) -> str:
+    """The name of an image-only candidate: each moved image lock's digest, by its name."""
+    body = "\n".join(f"{i['name']}:{digest(Path(str(i['candidate'])).read_text(encoding='utf-8'))}"
+                     for i in sorted(moved, key=lambda i: str(i["name"])))
+    return IMAGES_PREFIX + hashlib.sha256(body.encode("utf-8")).hexdigest()[:8]
+
+
+def images_candidate(run: Run = pyruntime.quiet_run, root: Path = pyruntime.ROOT, repo: Path = REPO) -> Dict[str, Any]:
+    """PU3 part 2c third step: the pins only an image has (a backport its older Python needs), moved with `--upgrade`
+    against the COMMITTED host lock as uv's constraints, so every pin it shares with the host stays the host's (the
+    suite's) and only the image's own can move. Candidates in root/locks-candidate/, never the locks; `follow`'s result."""
+    lead = lock_path(entry("host"), repo)
+    if not lead.is_file():
+        return {"command": "follow", "state": "failed", "why": f"{lead.name} (the host lock) is missing"}
+    return follow(lead, run=run, root=root, repo=repo, upgrade=True)
+
+
+def _images_only(root: Path, run: Run, dry_run: bool, repo: Path, out: Dict[str, Any]) -> Dict[str, Any]:
+    """The host lock is `current`: the image-only pins may move tonight (one change a night: a host move takes the night,
+    and its images follow it without --upgrade, so a host candidate is never blamed for an image's own pin). `images` =
+    moved, for loop.py to prove in the images (rebuilt and benched before the push); no environment is built."""
+    host = "every pin in the host lock is the newest its requirements allow"
+    imgs = images_candidate(run, root, repo)
+    if imgs.get("state") == "failed":
+        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
+        return {**out, "state": "failed", "summary": (f"{host}; the image locks' own pins could not be compiled "
+                                                      f"({imgs.get('why')}); tried again the next night")[:400]}
+    moved = [i for i in imgs.get("locks") or [] if i.get("changed")]
+    if not moved:
+        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
+        return {**out, "state": "current", "summary": host + "; so is every pin only an image has"}
+    d = images_digest(moved)
+    changed = [f"{i['name']}: {c}" for i in moved for c in i["changed"]]
+    what = (f"{len(changed)} image-only package(s) would move ({', '.join(changed[:6])}"
+            f"{', ...' if len(changed) > 6 else ''})")
+    out = {**out, "kind": "images", "digest": d, "changed": changed[:60], "images": moved}
+    why = _waits(root, d, run, what)
+    if why:
+        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
+        return {**out, "state": "waiting", "summary": why}
+    if dry_run:
+        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
+        return {**out, "state": "dry_run", "summary": (f"{host}; {what}: would rebuild the image(s) from them, bench them "
+                                                       f"and keep them only when nothing that passed fails")[:400]}
+    return {**out, "state": "images", "summary": (f"{what}: proven in the images (rebuilt and benched) before the "
+                                                  f"push")[:400]}
+
+
 def night_step(root: Path = pyruntime.ROOT, run: Run = pyruntime.quiet_run, dry_run: bool = False,
                repo: Path = REPO) -> Dict[str, Any]:
     """The candidate side of the night's package step (scripts/selfimprove/loop.py commits, pushes and activates a
@@ -380,8 +449,9 @@ def _night_step(root: Path, run: Run, dry_run: bool, repo: Path = REPO) -> Dict[
     the active environment already runs (no download, the Python unchanged). `current` = nothing can move; `waiting` =
     this very candidate was red within RED_WAIT_DAYS, or the code's own tests were red at this HEAD; `red` = removed;
     `proven` = a checked environment from the candidate lock, green on the pre-push suite (pyruntime.prove, with its
-    re-check of a red), waiting for loop.py to commit the lock and activate it. A dry run asks the index what would move
-    (metadata only, the egress lines first) and builds nothing."""
+    re-check of a red), waiting for loop.py to commit the lock and activate it; `images` = the host lock is current and
+    pins only an image has moved (PU3 part 2c third step: loop.py proves them in the images). A dry run asks the index
+    what would move (metadata only, the egress lines first) and builds nothing."""
     t0 = time.time()
     base: Dict[str, Any] = {"command": "packages", "dry_run": bool(dry_run)}
     rec = _record(root)
@@ -396,22 +466,15 @@ def _night_step(root: Path, run: Run, dry_run: bool, repo: Path = REPO) -> Dict[
     if cand.get("state") == "failed":
         return {**base, "state": "failed", "summary": ("could not compile a candidate lock: " + str(cand.get("why") or
                                                        "; ".join(cand.get("problems") or [])))[:400]}
-    if cand.get("state") == "current":
-        return {**base, "state": "current", "active": active,
-                "summary": "every pin in the host lock is the newest its requirements allow"}
+    if cand.get("state") == "current":   # PU3 part 2c third step: then the pins only an image has may move
+        return _images_only(root, run, dry_run, repo, {**base, "active": active})
     d, changed = str(cand["digest"]), list(cand.get("changed") or [])
     moved = f"{len(changed)} package(s) would move ({', '.join(changed[:6])}{', ...' if len(changed) > 6 else ''})"
     out: Dict[str, Any] = {**base, "active": active, "digest": d, "changed": changed[:60]}
-    held = rec["packages"].get("head_red") or {}
-    if held.get("digest") == d and held.get("head") and held.get("head") == pyruntime.head(run):
+    why = _waits(root, d, run, moved)
+    if why:
         shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
-        return {**out, "state": "waiting", "summary": (f"{moved}: waits, OpenFist's own tests were red at "
-                                                       f"{str(held['head'])[:7]}; tried again when the code changes")[:400]}
-    red = rec["packages"]["red"].get(d) or {}
-    if red and pyruntime._age_days(red.get("at")) < RED_WAIT_DAYS:
-        shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
-        return {**out, "state": "waiting", "summary": (f"{moved}: these failed on {str(red.get('at'))[:10]} "
-                                                       f"({red.get('why')}); tried again {RED_WAIT_DAYS} days after")[:400]}
+        return {**out, "state": "waiting", "summary": why}
     imgs = follow(Path(cand["candidate"]), run=run, root=root, repo=repo)   # PU3 part 2c: the images' shared pins follow
     if imgs.get("state") == "failed":
         shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
