@@ -63,6 +63,9 @@ PROTECTED_PATHS: Tuple[str, ...] = (
     # 11ga PU3: the package locks and what compiles and checks them: a dependency moves through the package step, never
     # inside a code change
     "scripts/pylocks.py",
+    # 11ga PU4: what moves the images' base Python (the Dockerfiles stay a code change's: tests/test_pu4_base.py holds
+    # every python base to an exact patch)
+    "scripts/pybase.py",
     "locks/",
     "openfist-service/requirements.lock.txt",
     "openfist-runner/requirements.lock.txt",

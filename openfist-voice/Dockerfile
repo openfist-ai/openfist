@@ -1,4 +1,6 @@
-FROM python:3.11-slim
+# 11ga PU4: an exact patch (scripts/pybase.py PINNED_ONLY: torch comes from its own CUDA index; this base moves
+# with that lock, later)
+FROM python:3.11.18-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1

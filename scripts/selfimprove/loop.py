@@ -1267,7 +1267,17 @@ def _pylocks() -> Any:
     return pylocks
 
 
-def _message(changed: List[str], env: str, suite: str, images: Optional[List[Dict[str, Any]]] = None) -> Tuple[str, str]:
+def _message(changed: List[str], env: str, suite: str, images: Optional[List[Dict[str, Any]]] = None,
+             kind: str = "") -> Tuple[str, str]:
+    if kind == "base":                     # 10bc PU4: the images' base Python, no host environment
+        moves = sorted({f"{i['from']} -> {i['to']}" for i in images or [] if i.get("from") and i.get("to")})
+        title = f"Package update (10bc PU4, the night's package step): the images' base Python moved ({'; '.join(moves)})"
+        body = ("The host lock and the images' own pins were current. Pushed only after the images rebuilt from these "
+                "Dockerfiles (and, for a new minor, their locks compiled for it against the host lock, so every pin they "
+                "share stays the host's) passed the bench (nothing that passed before fails):\n\n" + "\n".join(changed[:60]) +
+                ("\n..." if len(changed) > 60 else "") +
+                "\n\nUndo: \"undo the last self change\" reverts this commit and rebuilds the images.")
+        return title, body
     if not env:                            # PU3 part 2c third step: the pins only an image has, no host environment
         title = f"Package update (10bc PU3, the night's package step): {len(changed)} image-only package(s) moved"
         body = ("The host lock was current; these pins are the images' own (the ones they share with the host lock stay "
@@ -1341,11 +1351,13 @@ def packages_step(log: Callable[[str], None], dry_run: bool, ledger_path: str, r
     that refuses puts the recorded HEAD, the locks and the images back and removes the candidate environment (never the
     active one); a bench the images lose marks the candidate red, like a red suite. PU3 part 2c third step: state
     `images` (the host lock current, pins only an image has moved) takes the same path with no host environment: the
-    image locks committed alone, the images' bench the proof."""
+    image locks committed alone, the images' bench the proof. 10bc PU4: state `base` (the images' base Python, on a
+    night everything else is current) takes the same path: the Dockerfiles and, for a new minor, the image locks in one
+    commit."""
     pl = _pylocks()
     py = pl.pyruntime
     out = pl.night_step(dry_run=dry_run)
-    if out.get("state") not in ("proven", "images"):
+    if out.get("state") not in ("proven", "images", "base"):
         return out
     host = out.get("state") == "proven"
     name, d, changed = str(out["env"]) if host else "", str(out["digest"]), list(out.get("changed") or [])
@@ -1408,7 +1420,8 @@ def _commit_prove_push(out: Dict[str, Any], name: str, d: str, changed: List[str
     before = {rel: (ROOT / rel).read_bytes() for rel, _src in moves}
     for rel, src in moves:
         (ROOT / rel).write_bytes(src.read_bytes())
-    title, body = _message(changed, name, str(out.get("suite") or ""), images)
+    kind = "host" if name else ("base" if out.get("kind") == "base" else "images")
+    title, body = _message(changed, name, str(out.get("suite") or ""), images, kind)
     rels = [rel for rel, _src in moves]
     res = git("commit", "-q", "-m", title, "-m", body, "--", *rels)
     if res.returncode != 0:
@@ -1452,15 +1465,19 @@ def _commit_prove_push(out: Dict[str, Any], name: str, d: str, changed: List[str
     sync = py.release_sync(quiet_run, act.get("python")) if name else None
     shutil.rmtree(str(py.ROOT / pl.CANDIDATE_DIR), ignore_errors=True)
     ledger = si.Ledger.load(Path(ledger_path))
+    what = (f"the images' base Python moved ({', '.join(changed[:4])}{', ...' if len(changed) > 4 else ''})"
+            if kind == "base" else
+            f"{len(changed)} image-only package(s) moved ({', '.join(changed[:4])}{', ...' if len(changed) > 4 else ''})")
     said = (f"{len(changed)} host package(s) moved; the suite was green on {name} ({out.get('suite')})" if name else
-            f"{len(changed)} image-only package(s) moved; the host lock was current")
+            ("the images' base Python moved; the host lock and the images' own pins were current" if kind == "base" else
+             f"{len(changed)} image-only package(s) moved; the host lock was current"))
     verdict = {"keep": True, "reason": (said + (f"; the images: {proof['verdict']['reason']}"
                                                 if proof.get("verdict") else ""))[:300]}
     entry = ledger.record([], verdict, {}, {}, [], label=f"packages {_now()[:10]}")
     entry["kind"] = "packages"
     entry["packages"] = {"commit": commit, "base": base, "lock": lock_rel if name else "", "env": name,
                          "previous": act.get("previous"), "digest": d, "changed": changed[:60], "pushed": True,
-                         "kind": "host" if name else "images", "locks": [rel for rel, _src in moves],
+                         "kind": kind, "locks": [rel for rel, _src in moves],
                          "images": [{"name": i.get("name"), "changed": (i.get("changed") or [])[:20]} for i in images]}
     if proof:
         entry["packages"]["images_proof"] = {k: proof.get(k) for k in ("services", "reused_baseline", "verdict")}
@@ -1468,8 +1485,7 @@ def _commit_prove_push(out: Dict[str, Any], name: str, d: str, changed: List[str
     ledger.save()
     if not name:
         return {**out, "state": "updated", "commit": commit, "cycle": entry["cycle"], "images_proof": proof,
-                "summary": (f"{len(changed)} image-only package(s) moved ({', '.join(changed[:4])}"
-                            f"{', ...' if len(changed) > 4 else ''}): the {', '.join(services)} image(s) rebuilt and "
+                "summary": (f"{what}: the {', '.join(services)} image(s) rebuilt and "
                             f"benched ({proof['verdict']['reason']}); committed {commit[:9]} and pushed; the host lock and "
                             f"environment unchanged; \"undo the last self change\" takes it back")[:400]}
     return {**out, "state": "updated", "commit": commit, "previous": act.get("previous"), "release_sync": sync,

@@ -34,7 +34,9 @@ candidate by `follow` where they share a package), pushes it through the pre-pus
 `env_back` is the environment half of "undo the last self change" on such an update. On a night the host lock is
 `current`, `images_candidate` lets the pins only an image has move (`--upgrade` against the committed host lock as
 constraints, so a shared pin stays the host's): state `images`, no environment, and loop.py proves them in the images
-(rebuilt and benched) before the push; its own red and held HEAD, by `images-<digest>` (PU3 part 2c third step).
+(rebuilt and benched) before the push; its own red and held HEAD, by `images-<digest>` (PU3 part 2c third step). When
+those are current too, scripts/pybase.py may move the images' base Python (state `base`, PU4): the Dockerfiles and, for
+a new minor, the image locks compiled for it (`compile_lock(..., minor=)`), proven by loop.py the same way.
 
 `compile` talks to the Python package index (pypi.org, files.pythonhosted.org): the egress lines go to
 .openfist-python/egress.jsonl first (opt-in python:runtime, the owner's words of 2026-12-09; no credentials). One result
@@ -155,6 +157,23 @@ def _specifier(spec: str) -> Optional[Any]:
         return None
 
 
+_PLATFORMS = (("win32", "Windows", "nt"), ("linux", "Linux", "posix"), ("darwin", "Darwin", "posix"))
+
+
+def never_applies(marker: str, minor: str) -> bool:
+    """PU4: a requirement whose marker holds on no platform of this Python (a backport an older one needs) needs no pin
+    in its lock: uv's universal resolution for this minor leaves it out. Anything it cannot read applies."""
+    if not marker:
+        return False
+    try:
+        from packaging.markers import Marker   # tests/requirements.txt (it comes with pytest as well)
+        m = Marker(marker)
+        return not any(m.evaluate({"python_version": minor, "python_full_version": minor + ".0", "sys_platform": sp,
+                                   "platform_system": ps, "os_name": on}) for sp, ps, on in _PLATFORMS)
+    except Exception:  # noqa: BLE001 -- an unreadable marker is checked like any requirement
+        return False
+
+
 def header(e: Dict[str, Any], minor: str) -> str:
     return f"{MARK}{e['name']}; python {minor}; from {', '.join(e['inputs'])}; made by python scripts/pylocks.py compile {e['name']}"
 
@@ -192,12 +211,14 @@ def drift(e: Dict[str, Any], text: str, lead: str, rel: str, lead_rel: str) -> L
     return out
 
 
-def check_text(e: Dict[str, Any], text: str, rel: str, repo: Path = REPO, lead: Optional[Tuple[str, str]] = None) -> List[str]:
+def check_text(e: Dict[str, Any], text: str, rel: str, repo: Path = REPO, lead: Optional[Tuple[str, str]] = None,
+               minor: Optional[str] = None) -> List[str]:
     """What does not hold for a lock's text (the committed lock, or the night's candidate before it is used). `lead`:
-    the text and path of the lock it follows (the night's candidate host lock); default the committed one."""
+    the text and path of the lock it follows (the night's candidate host lock); default the committed one. `minor`: the
+    Python it is for (PU4: an image lock made for the base the night proposes); default its Dockerfile's."""
     fix = f"run `python scripts/pylocks.py compile {e['name']}`"
     problems: List[str] = []
-    minor = minor_of(e, repo)
+    minor = minor or minor_of(e, repo)
     first = text.splitlines()[0] if text.strip() else ""
     m = re.match(re.escape(MARK) + r"([\w-]+); python (\d+\.\d+);", first)
     if not m or m.group(1) != e["name"]:
@@ -210,7 +231,9 @@ def check_text(e: Dict[str, Any], text: str, rel: str, repo: Path = REPO, lead: 
         path = repo / inp
         if not path.is_file():
             continue
-        for name, spec, _marker in requirements(path.read_text(encoding="utf-8")):
+        for name, spec, marker in requirements(path.read_text(encoding="utf-8")):
+            if never_applies(marker, minor):
+                continue
             have = got.get(name)
             if not have:
                 problems.append(f"{inp} asks for {name}{spec} and {rel} has no pin for it: {fix}")
@@ -253,14 +276,15 @@ def _seed(prefer: Path) -> str:
 
 def compile_lock(name: str, prefer: Optional[Path] = None, upgrade: bool = False, run: Run = pyruntime.quiet_run,
                  root: Path = pyruntime.ROOT, repo: Path = REPO, out: Optional[Path] = None,
-                 lead: Optional[Path] = None) -> Dict[str, Any]:
+                 lead: Optional[Path] = None, minor: Optional[str] = None) -> Dict[str, Any]:
     """uv's universal resolution of the lock's inputs for its Python, the lock's own pins (or `prefer`, for a lock that
     does not exist yet) as preferences. Writes the egress lines first; the lock is replaced only when uv succeeded.
     `out` (PU3 part 2, the night's candidate): the result goes there and the lock is never touched; `changed` is still
     against the lock. An image lock is resolved with the lock it follows as uv's constraints (`lead`, the night's
-    candidate host lock; default the committed one), so a package both pin lands on the lead's version."""
+    candidate host lock; default the committed one), so a package both pin lands on the lead's version. `minor` (PU4):
+    resolve for that Python instead of the Dockerfile's (the base the night proposes; with `out` only)."""
     e = entry(name)
-    minor = minor_of(e, repo)
+    minor = (minor if out else None) or minor_of(e, repo)
     lp = lock_path(e, repo)
     rel = lp.relative_to(repo).as_posix()
     target = out or lp
@@ -303,7 +327,7 @@ def compile_lock(name: str, prefer: Optional[Path] = None, upgrade: bool = False
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
     shutil.rmtree(str(work), ignore_errors=True)
-    problems = check_text(e, text, rel, repo, lead_pair)
+    problems = check_text(e, text, rel, repo, lead_pair, minor)
     return {**base, "state": "failed" if problems else ("compiled" if changed or not before else "current"),
             "changed": changed if before else [], "pins": len(pins(text)[0]), "problems": problems, "at": _now(),
             **({"candidate": str(target), "digest": digest(text)} if out else {})}
@@ -411,9 +435,10 @@ def _images_only(root: Path, run: Run, dry_run: bool, repo: Path, out: Dict[str,
         return {**out, "state": "failed", "summary": (f"{host}; the image locks' own pins could not be compiled "
                                                       f"({imgs.get('why')}); tried again the next night")[:400]}
     moved = [i for i in imgs.get("locks") or [] if i.get("changed")]
-    if not moved:
+    if not moved:   # PU4: then the images' base Python may move (scripts/pybase.py; the last of the night's four)
         shutil.rmtree(str(root / CANDIDATE_DIR), ignore_errors=True)
-        return {**out, "state": "current", "summary": host + "; so is every pin only an image has"}
+        import pybase  # noqa: E402,WPS433 -- imports this module: asked here, never at load
+        return pybase.night_base(root, run, dry_run, repo, out, host + "; so is every pin only an image has")
     d = images_digest(moved)
     changed = [f"{i['name']}: {c}" for i in moved for c in i["changed"]]
     what = (f"{len(changed)} image-only package(s) would move ({', '.join(changed[:6])}"
