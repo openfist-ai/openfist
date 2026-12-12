@@ -20,9 +20,13 @@ folder). Everything lives in one git-ignored folder, .openfist-python:
     egress.jsonl             one line per download host, written before anything comes down (no credentials go anywhere)
     proofs/                  the whole output of each suite run `prove` made, the newest PROOFS_KEEP (the record names it)
 
-The start scripts read the two pointer files and fall back to the PC's python when the named interpreter is missing or
-cannot import the agent's packages, so the agent always comes up. Deleting .openfist-python puts the agent back on the
-PC's python at its next start. Commands (one result line, RESULT_MARK + JSON):
+The start scripts run the agent on the pointer's interpreter when it passes the start check; otherwise they ask `choose`,
+the one ladder (PU5 part 2) the door (`run`) walks too: runtime.json's previous, any environment under envs/ that passes
+the same check (newest first), the PC's python only at or above HOST_FLOOR (the oldest Python the agent, the door's
+scripts and the suite load), and below that or when it cannot import the agent's packages, a heal (OpenFist's Python
+built again with its own uv and the lock, egress lines first) where OpenFist's Python was installed before. The agent
+always comes up: when nothing else will, on the PC's python, said. Deleting .openfist-python puts the agent back on the
+PC's python at its next start (nothing is healed where no record is). Commands (one result line, RESULT_MARK + JSON):
 
     python scripts/pyruntime.py build      # the interpreter and its environment, checked; staging runs it, production not yet
     python scripts/pyruntime.py activate   # the production agent runs on it from its next start (the one before is kept)
@@ -37,6 +41,9 @@ PC's python at its next start. Commands (one result line, RESULT_MARK + JSON):
                                            # then `prune` (PU2b); its result carries the egress lines it wrote
     python scripts/pyruntime.py prune [--dry-run]   # PU2b: environments older than the one before, after a green week,
                                            # removed only when nothing outside this folder names them and none runs
+    python scripts/pyruntime.py choose [--staging] [--no-heal]   # PU5 part 2: which Python the agent starts on (the ladder
+                                           # above); prints CHOSEN_MARK + its path before the result line
+    python scripts/pyruntime.py heal       # PU5 part 2: build OpenFist's Python again and make it the agent's, now
 
 `run` is the door everything else OpenFist runs on the host with "python" moves to, all in one step once the full suite
 is green on OpenFist's own Python (PLAN 10bc PU1b): the pre-push suite, the night's scripts the service starts (loop.py,
@@ -101,6 +108,15 @@ LOCKS_DIR = REPO / "locks"
 PROOFS_KEEP = 20          # the newest suite outputs kept in proofs/
 RERUN_TIMEOUT_S = 900     # the failed tests alone, again (on the candidate, then on the active environment)
 TAIL_CHARS = 1500         # the first failure's short traceback, in the record
+# PU5 part 2: the oldest Python the host agent, the door's scripts and the suite load (tests/test_py39_compat.py's FLOORS
+# for those trees; a test holds the two equal). The PC's own Python is a rung of the ladder only at or above it; below it
+# the ladder heals instead, so the way back never starts the agent on a Python it cannot load. Part 4 lifts both.
+HOST_FLOOR = (3, 9)
+HOST_TREES = ("host-control-agent", "scripts", "tests", "openfist-voice", "openfist_import_stubs.py")
+CHOSEN_MARK = "=== openfist python chosen: "   # the start scripts read this line of `choose`
+HEAL_RETRY_MINUTES = 60   # a heal that failed (the network) is not tried again before this: each start would wait on it
+HEAL_LOCK = "heal.lock"   # one heal at a time (the door and the agent's start may both find nothing that starts)
+HEAL_LOCK_STALE_S = 7200  # a lock older than this was left by a heal that died
 _FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+)")
 _SECTION = re.compile(r"^_{3,} .+ _{3,}$")
 
@@ -884,32 +900,220 @@ def _update(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, dry_run
                         f"`python scripts/pyruntime.py rollback` goes back")[:400]}
 
 
-def own_python(root: Path = ROOT, run: Run = quiet_run) -> str:
-    """The Python OpenFist's host scripts and the pre-push suite run on: the production agent's (the pointer), when it is
-    there and passes the start scripts' own check; else the Python asking (the PC's, as before PU1)."""
+# --------------------------------------------------------------------------- PU5 part 2: the ladder, and the heal
+def _pointer_text(root: Path, name: str) -> str:
     try:
-        named = (root / AGENT_POINTER).read_text(encoding="utf-8").strip()
+        lines = (root / name).read_text(encoding="utf-8-sig").splitlines()
     except OSError:
-        named = ""
-    if named and Path(named).is_file():
+        return ""
+    return lines[0].strip() if lines else ""
+
+
+def starts(python: str, run: Run = quiet_run) -> str:
+    """'' when `python` is there and passes the start scripts' own check (START_CHECK); else why not."""
+    if not Path(python).is_file():
+        return "not there"
+    try:
+        res = run([python, "-c", START_CHECK], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"did not start ({type(exc).__name__})"
+    return "" if getattr(res, "returncode", 1) == 0 else "cannot import the agent's packages"
+
+
+def _env_rungs(root: Path, rec: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """Every environment under envs/ with an interpreter, newest Python first (the newest made first within one)."""
+    found = []
+    try:
+        dirs = [d for d in (root / "envs").iterdir() if d.is_dir()]
+    except OSError:
+        dirs = []
+    for d in dirs:
+        py = env_python(d)
+        if not py.is_file():
+            continue
+        named = re.match(r"host-(\d+\.\d+\.\d+)", d.name)
+        version = str((rec["envs"].get(d.name) or {}).get("version") or (named.group(1) if named else ""))
         try:
-            res = run([named, "-c", START_CHECK], capture_output=True, text=True, timeout=120)
+            made = py.stat().st_mtime
+        except OSError:
+            made = 0.0
+        found.append((_parts(version), made, d.name, str(py)))
+    found.sort(reverse=True)
+    return [("env:" + name, py) for _v, _m, name, py in found]
+
+
+def _below_floor(version: str) -> bool:
+    return _parts(version)[:2] < HOST_FLOOR
+
+
+def choose(root: Path = ROOT, run: Run = quiet_run, staging: bool = False, heal_ok: bool = True,
+           pc: Optional[str] = None) -> Dict[str, Any]:
+    """The one ladder the start scripts (after their pointer) and the door walk: the pointer (staging's first, for
+    --staging), runtime.json's previous, every other environment under envs/ (newest first), each when it passes
+    START_CHECK; then the PC's python (`pc`, the Python asking) at or above HOST_FLOOR when it passes it too. Below the
+    floor, or when it cannot import the agent's packages, OpenFist's Python is built again (`heal`) where it was
+    installed before (a record here) or where the PC's cannot load the agent at all; staging never heals (it never
+    changes what production runs). When nothing else will, the PC's python, said: the agent always comes up."""
+    pc = pc or sys.executable
+    rec = load(root)
+    base: Dict[str, Any] = {"command": "choose", "staging": bool(staging)}
+    skipped: List[Dict[str, str]] = []
+    tried = set()
+
+    def chosen(rung: str, python: str, **more: Any) -> Dict[str, Any]:
+        return {**base, "state": more.pop("state", "chosen"), "rung": rung, "python": python, "skipped": skipped, **more}
+
+    def ladder():
+        if staging:
+            yield "staging", _pointer_text(root, STAGING_POINTER)
+        yield "pointer", _pointer_text(root, AGENT_POINTER)
+        yield "previous", str((rec["envs"].get(rec.get("previous") or "") or {}).get("python") or "")
+        for rung in _env_rungs(root, rec):
+            yield rung
+
+    for rung, python in ladder():
+        if not python or _norm(python) in tried:
+            continue
+        tried.add(_norm(python))
+        why = starts(python, run)
+        if not why:
+            return chosen(rung, python)
+        skipped.append({"rung": rung, "python": Path(python).as_posix(), "why": why})
+    below = False
+    if _norm(pc) not in tried:   # the PC's python: only at or above the floor of what the agent loads
+        try:
+            version = _version(run, pc)
         except (OSError, subprocess.SubprocessError):
-            res = None
-        if res is not None and getattr(res, "returncode", 1) == 0:
-            return named
-    return sys.executable
+            version = ""
+        below = bool(version) and _below_floor(version)
+        why = ("did not say its version" if not version else
+               f"Python {version} is below {'.'.join(str(x) for x in HOST_FLOOR)}, the oldest the agent loads" if below else
+               starts(pc, run))
+        if not why:
+            return chosen("pc", pc)
+        skipped.append({"rung": "pc", "python": Path(pc).as_posix(), "why": why})
+    installed = (root / RECORD).is_file()
+    if staging:
+        note = "staging never heals"
+    elif not heal_ok:
+        note = "asked not to heal"
+    elif not installed and not below:
+        note = "OpenFist's Python was never installed here (scripts/install.py makes it)"
+    else:
+        try:
+            healed = heal(root, run, why="; ".join(f"{s['rung']}: {s['why']}" for s in skipped)[:300])
+        except Exception as exc:  # noqa: BLE001 -- the agent always comes up: a heal that could not even start is said
+            healed = {"command": "heal", "state": "failed", "why": f"{type(exc).__name__}: {exc}"[:300]}
+        if healed.get("state") == "healed":
+            return chosen("healed", str(healed["python"]), state="healed", heal=healed)
+        return chosen("pc", pc, state="last_resort", heal=healed, why="nothing else starts and the heal did not")
+    return chosen("pc", pc, state="last_resort", why=f"nothing else starts; {note}")
+
+
+@contextlib.contextmanager
+def _one_heal(root: Path):
+    """True while this process holds the heal lock (an exclusive file in this folder), False when another heal does."""
+    path = root / HEAL_LOCK
+    try:
+        if time.time() - path.stat().st_mtime > HEAL_LOCK_STALE_S:
+            path.unlink()
+    except OSError:
+        pass
+    try:
+        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except OSError:
+        yield False
+        return
+    try:
+        os.write(fd, json.dumps({"pid": os.getpid(), "at": _now()}).encode("utf-8"))
+        os.close(fd)
+        yield True
+    finally:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def heal(root: Path = ROOT, run: Run = quiet_run, minor: str = MINOR, why: str = "", force: bool = False) -> Dict[str, Any]:
+    """OpenFist's Python built again and made the agent's, when nothing on the ladder starts: uv (OpenFist's own in
+    tools/, got with the asking Python's pip when there is none), its CPython `minor`, the environment from the lock, the
+    check, activate; the Release Sync task follows, as after a switch. Every download's egress line is written before it.
+    An environment of the same name that is there but does not start is never removed or reused: the healed one gets a
+    name of its own. One heal at a time; one that failed waits HEAL_RETRY_MINUTES (`force`, the command: now)."""
+    t0 = time.time()
+    base: Dict[str, Any] = {"command": "heal", "minor": minor}
+    writable(root)
+    root.mkdir(parents=True, exist_ok=True)
+    last = load(root).get("heal") or {}
+    if not force and last.get("state") == "failed" and _age_days(last.get("at")) * 1440 < HEAL_RETRY_MINUTES:
+        return {**base, "state": "waiting",
+                "why": f"the heal at {last.get('at')} failed ({last.get('why')}); tried again {HEAL_RETRY_MINUTES} minutes after"[:400]}
+    with _one_heal(root) as mine:
+        if not mine:
+            return {**base, "state": "busy", "why": "another heal is running"}
+        _say("nothing on the ladder starts" + (f" ({why})" if why else "") + ": building OpenFist's Python again")
+        try:
+            out = _heal(root, run, minor)
+        except Exception as exc:  # noqa: BLE001 -- a heal cut short is recorded and the ladder's last rung still answers
+            out = {"state": "failed", "why": f"{type(exc).__name__}: {exc}"[:300]}
+        out = {**base, **out, "seconds": round(time.time() - t0)}
+        rec = load(root)
+        rec["heal"] = {"at": _now(), "state": out["state"], "why": str(out.get("why") or why)[:300], "env": out.get("env"),
+                       "seconds": out["seconds"]}
+        save(root, rec)
+    return out
+
+
+def _heal(root: Path, run: Run, minor: str) -> Dict[str, Any]:
+    uv, why = get_uv(root, run)
+    if not uv:
+        return {"state": "failed", "why": why}
+    got = interpreter(root, run, minor, uv=uv)
+    if got.get("state") != "ready":
+        return {"state": "failed", "why": str(got.get("why"))}
+    name = f"host-{got['version']}"
+    there = env_python(root / "envs" / name)
+    if there.is_file() and starts(str(there), run):
+        name += "-healed"
+    built = build(root, run, minor, name=name, interpreter_path=str(got["interpreter"]))
+    if built.get("state") != "built":
+        return {"state": "failed", "env": name, "why": str(built.get("why") or "the build failed")}
+    act = activate(root, name)
+    if act.get("state") != "active":
+        return {"state": "failed", "env": name, "why": str(act.get("why"))}
+    return {"state": "healed", "env": name, "python": act["python"], "version": got["version"],
+            "previous": act.get("previous"), "release_sync": release_sync(run, act.get("python"))}
+
+
+def own_python(root: Path = ROOT, run: Run = quiet_run, heal_ok: bool = True) -> str:
+    """The Python OpenFist's host scripts and the pre-push suite run on: the ladder's choice (`choose`)."""
+    return str(choose(root, run, heal_ok=heal_ok)["python"])
+
+
+def said(out: Dict[str, Any]) -> List[str]:
+    """`choose`'s result as the lines a person reads: each rung passed over and why, a heal, the last resort."""
+    lines = [f"skipped {s['rung']} ({s['python']}): {s['why']}" for s in out.get("skipped") or []]
+    healed = out.get("heal") or {}
+    if healed:
+        lines.append(f"heal: {healed.get('state')}" + (f", {healed.get('env')}" if healed.get("env") else "")
+                     + (f" ({healed.get('why')})" if healed.get("why") else ""))
+    if out.get("state") == "last_resort":
+        lines.append(f"last resort, the PC's python: {out.get('why')}")
+    return lines
 
 
 def run_on_own(args: Sequence[str], root: Path = ROOT, run: Run = quiet_run, popen: Run = quiet_popen,
                sink: Any = None) -> int:
-    """`args` on own_python(); its output (stdout and stderr together) passes through as it comes, its exit code is
+    """`args` on the ladder's choice (own_python); its output (stdout and stderr together) passes through as it comes, its exit code is
     returned. Streamed through a pipe, not inherited: a child started without a window cannot write to its parent's
     console, and the hook and the job logs must see every line."""
-    py = own_python(root, run)
+    picked = choose(root, run)
+    py = str(picked["python"])
     out = sink if sink is not None else getattr(sys.stdout, "buffer", None)   # pythonw has no stdout: read and drop
     if out is not None:
-        out.write(("[python] " + Path(py).as_posix() + "\n").encode("utf-8"))
+        for line in said(picked) + [Path(py).as_posix()]:
+            out.write(("[python] " + line + "\n").encode("utf-8"))
         out.flush()
     proc = popen([py, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     for chunk in iter(proc.stdout.readline, b""):
@@ -935,11 +1139,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
         return run_on_own(argv[1:])
     ap = argparse.ArgumentParser(description="OpenFist's own Python, in .openfist-python")
-    ap.add_argument("command", choices=["build", "activate", "rollback", "prove", "status", "interpreter", "update", "prune"])
+    ap.add_argument("command", choices=["build", "activate", "rollback", "prove", "status", "interpreter", "update", "prune",
+                                        "choose", "heal"])
     ap.add_argument("--minor", default=MINOR, help=f"the Python minor version to build (default {MINOR})")
     ap.add_argument("--env", default=None, help="an environment by name (host-<version>) for activate and prove")
     ap.add_argument("--dry-run", action="store_true", help="update, prune: say what it would do; download or remove nothing")
+    ap.add_argument("--staging", action="store_true", help="choose: the staging agent's (its pointer first; never heals)")
+    ap.add_argument("--no-heal", action="store_true", help="choose: say what the ladder finds; build nothing")
     a = ap.parse_args(argv)
+    if a.command == "choose":
+        out = choose(staging=a.staging, heal_ok=not a.no_heal)
+        for line in said(out):
+            _say(line)
+        print(CHOSEN_MARK + Path(str(out["python"])).as_posix(), flush=True)
+        print(RESULT_MARK + json.dumps(out), flush=True)
+        return 0
     if a.command == "build":
         out = build(minor=a.minor)
     elif a.command == "activate":
@@ -952,13 +1166,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         out = interpreter(minor=a.minor)
     elif a.command == "update":
         out = update(minor=a.minor, dry_run=a.dry_run)
+    elif a.command == "heal":
+        out = heal(minor=a.minor, why="asked by hand", force=True)
     elif a.command == "prune":
         out = {"command": "prune", "state": "dry_run" if a.dry_run else "pruned", **prune(dry_run=a.dry_run)}
     else:
         out = status()
     print(RESULT_MARK + json.dumps(out), flush=True)
     return 0 if out.get("state") in ("built", "active", "rolled_back", "green", "not_active", "ready", "current", "switched",
-                                     "waiting", "dry_run", "skipped", "pruned") else 1
+                                     "waiting", "dry_run", "skipped", "pruned", "healed") else 1
 
 
 if __name__ == "__main__":

@@ -83,26 +83,46 @@ if (-not (Test-Path $agentDir)) {
 Set-Location $agentDir
 
 # 11ga PU1: the agent runs on OpenFist's own Python (scripts\pyruntime.py) once one is built and active: the pointer file
-# names its interpreter, and -Staging runs the newest one built, so it is tried before production runs it. A named
-# interpreter that is missing, or that cannot import the agent's packages, falls back to the PC's python: the agent
-# always comes up. Keep start-host-control.sh's choice identical.
+# names its interpreter, and -Staging runs the newest one built, so it is tried before production runs it.
+# PU5 part 2: a pointer that is missing, or whose interpreter cannot import the agent's packages, no longer means the PC's
+# python: scripts\pyruntime.py `choose` walks the rest of the one ladder the door walks too (runtime.json's previous, any
+# environment under envs\ that passes the same check, newest first; the PC's python only at or above the oldest Python
+# the agent loads; else it builds OpenFist's Python again, the heal, where it was installed before; -Staging never heals)
+# and names the choice on its "=== openfist python chosen: " line. It is asked by the PC's python, or by the pointer's
+# own interpreter when the PC has none; when no Python answers, the PC's python, as before. Keep start-host-control.sh's
+# choice identical.
 $py = "python"
 $runtimeDir = Join-Path $rootDir ".openfist-python"
 $pointer = Join-Path $runtimeDir "agent-python.txt"
 if ($Staging -and (Test-Path (Join-Path $runtimeDir "staging-python.txt"))) { $pointer = Join-Path $runtimeDir "staging-python.txt" }
-if (Test-Path $pointer) {
-    $named = "$(Get-Content -LiteralPath $pointer -TotalCount 1)".Trim()
-    if ($named -and (Test-Path -LiteralPath $named)) {
-        $eapBefore = $ErrorActionPreference
-        $ErrorActionPreference = "Continue"
-        $importsOk = $false
-        try { & $named -c "import fastapi, uvicorn, pydantic" 2>&1 | Out-Null; $importsOk = ($LASTEXITCODE -eq 0) } catch { $importsOk = $false }
-        $ErrorActionPreference = $eapBefore
-        if ($importsOk) { $py = $named } else { Write-Host "[warn] OpenFist's Python ($named) cannot import the agent's packages; starting on the PC's python" }
-    } else {
-        Write-Host "[warn] $pointer names a Python that is not there; starting on the PC's python"
-    }
+$named = ""
+if (Test-Path $pointer) { $named = "$(Get-Content -LiteralPath $pointer -TotalCount 1)".Trim() }
+$chooseSaid = @()
+$eapBefore = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+$importsOk = $false
+if ($named -and (Test-Path -LiteralPath $named)) {
+    try { & $named -c "import fastapi, uvicorn, pydantic" 2>&1 | Out-Null; $importsOk = ($LASTEXITCODE -eq 0) } catch { $importsOk = $false }
 }
+if ($importsOk) { $py = $named } else {
+    if ($named) { Write-Host "[warn] OpenFist's Python ($named) is not there or cannot import the agent's packages; asking pyruntime.py choose" }
+    $chosenMark = "=== openfist python chosen: "
+    $chooseArgs = @("-B", (Join-Path $scriptDir "pyruntime.py"), "choose")
+    if ($Staging) { $chooseArgs += "--staging" }
+    $chosen = ""
+    foreach ($launcher in @("python", $named)) {
+        if (-not $launcher) { continue }
+        try {
+            foreach ($ln in @(& $launcher @chooseArgs 2>&1 | ForEach-Object { "$_" })) {
+                if ($ln.StartsWith($chosenMark)) { $chosen = $ln.Substring($chosenMark.Length).Trim() }
+                elseif ($ln -and -not $ln.StartsWith("=== openfist python")) { Write-Host $ln; $chooseSaid += $ln }
+            }
+        } catch { }
+        if ($chosen) { break }
+    }
+    if ($chosen) { $py = $chosen } else { Write-Host "[warn] no Python answered pyruntime.py choose; starting on the PC's python" }
+}
+$ErrorActionPreference = $eapBefore
 Write-Host "[info] Python: $py"
 # 10bc PU3 part 2b: every install of the agent's requirements here is constrained by the lock of this Python's minor
 # (locks\host-py<minor>.txt, scripts\pylocks.py): the versions the suite proved. No lock for that minor = as written.
@@ -237,6 +257,7 @@ for ($i = 8; $i -ge 1; $i--) {
 }
 if (Test-Path $logFile) { Move-Item -Force -LiteralPath $logFile -Destination "$logFile.1" -ErrorAction SilentlyContinue }
 "[start] python: $py" | Out-File -FilePath $logFile -Append -Encoding utf8   # 11ga PU1: which Python this boot runs on
+foreach ($ln in $chooseSaid) { "[start] $ln" | Out-File -FilePath $logFile -Append -Encoding utf8 }   # PU5 part 2: why not the pointer
 # W1 (F13): PowerShell 5.1 wraps each line a native program writes to stderr as an ErrorRecord ("NativeCommandError"),
 # which made every start look like a crash. The agent sends its stderr lines down stdout; anything that still arrives
 # as a record is written as its plain text.

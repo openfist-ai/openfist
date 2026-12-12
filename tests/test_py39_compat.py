@@ -26,14 +26,15 @@ TREES = ("tests", "scripts", "host-control-agent", "openfist-service")
 Floor = Tuple[int, int]
 # top-level tree (or root file) -> (the oldest Python that loads it, why). Lift one only when its reason is gone (PLAN 10bc PU5).
 FLOORS: Dict[str, Tuple[Floor, str]] = {
-    "host-control-agent": ((3, 9), "start-host-control.ps1/.sh fall back to the PC's Python when OpenFist's is missing (PU5 part 2)"),
-    "scripts": ((3, 9), "pyruntime.own_python falls back to the asking Python, the PC's (PU5 part 2)"),
+    "host-control-agent": ((3, 9), "the ladder's PC rung (pyruntime.choose) starts the agent on the PC's Python at or above "
+                                   "pyruntime.HOST_FLOOR: lift the two together (PU5 part 4)"),
+    "scripts": ((3, 9), "the door runs the night's scripts on the ladder's choice, the PC's Python at or above HOST_FLOOR (PU5 part 4)"),
     "openfist-service": ((3, 9), "the launcher's native .venv-service is on the PC's 3.9.6 (PU5 part 3)"),
     "openfist-runner": ((3, 9), "the launcher's native .venv-runner is on the PC's 3.9.6 (PU5 part 3)"),
     "image-backend": ((3, 9), "imaged.py runs on .venv-image, on the PC's 3.9.6 (PU5 part 3)"),
-    "openfist-voice": ((3, 9), "the suite imports it, and the suite can fall back to the PC's Python (PU5 part 2)"),
-    "openfist_import_stubs.py": ((3, 9), "the suite loads it (PU5 part 2)"),
-    "tests": ((3, 9), "the pre-push hook and the night run the suite on own_python, which can fall back to the PC's (PU5 part 2)"),
+    "openfist-voice": ((3, 9), "the suite imports it, and the door runs the suite on the PC's Python at or above HOST_FLOOR (PU5 part 4)"),
+    "openfist_import_stubs.py": ((3, 9), "the suite loads it, at or above HOST_FLOOR (PU5 part 4)"),
+    "tests": ((3, 9), "the door runs the suite on the ladder's choice, the PC's Python at or above HOST_FLOOR (PU5 part 4)"),
 }
 BOOTSTRAP_FLOOR: Floor = (3, 9)
 # what a new machine's own Python starts; their local imports join them by themselves

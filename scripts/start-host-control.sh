@@ -22,24 +22,38 @@ fi
 cd "${AGENT_DIR}"
 
 # 11ga PU1: the agent runs on OpenFist's own Python (scripts/pyruntime.py) once one is built and active: the pointer file
-# names its interpreter, and --staging runs the newest one built, so it is tried before production runs it. A named
-# interpreter that is missing, or that cannot import the agent's packages, falls back to the PC's python: the agent
-# always comes up. Keep start-host-control.ps1's choice identical.
+# names its interpreter, and --staging runs the newest one built, so it is tried before production runs it.
+# PU5 part 2: a pointer that is missing, or whose interpreter cannot import the agent's packages, no longer means the PC's
+# python: scripts/pyruntime.py `choose` walks the rest of the one ladder the door walks too (runtime.json's previous, any
+# environment under envs/ that passes the same check, newest first; the PC's python only at or above the oldest Python
+# the agent loads; else it builds OpenFist's Python again, the heal, where it was installed before; --staging never heals)
+# and names the choice on its "=== openfist python chosen: " line. It is asked by the PC's python, or by the pointer's
+# own interpreter when the PC has none; when no Python answers, the PC's python, as before. Keep start-host-control.ps1's
+# choice identical.
 PY="python"
 RUNTIME_DIR="${ROOT_DIR}/.openfist-python"
 POINTER="${RUNTIME_DIR}/agent-python.txt"
 if [[ "${STAGING}" == "true" && -f "${RUNTIME_DIR}/staging-python.txt" ]]; then POINTER="${RUNTIME_DIR}/staging-python.txt"; fi
-if [[ -f "${POINTER}" ]]; then
-  NAMED="$(head -n 1 "${POINTER}" | tr -d '\r')"
-  if [[ -n "${NAMED}" && -x "${NAMED}" ]]; then
-    if "${NAMED}" -c "import fastapi, uvicorn, pydantic" >/dev/null 2>&1; then
-      PY="${NAMED}"
-    else
-      echo "[warn] OpenFist's Python (${NAMED}) cannot import the agent's packages; starting on the PC's python"
-    fi
-  else
-    echo "[warn] ${POINTER} names a Python that is not there; starting on the PC's python"
+NAMED=""
+if [[ -f "${POINTER}" ]]; then NAMED="$(head -n 1 "${POINTER}" | tr -d '\r')"; fi
+if [[ -n "${NAMED}" && -x "${NAMED}" ]] && "${NAMED}" -c "import fastapi, uvicorn, pydantic" >/dev/null 2>&1; then
+  PY="${NAMED}"
+else
+  if [[ -n "${NAMED}" ]]; then
+    echo "[warn] OpenFist's Python (${NAMED}) is not there or cannot import the agent's packages; asking pyruntime.py choose"
   fi
+  CHOSEN=""
+  CHOOSE_STAGING=""
+  if [[ "${STAGING}" == "true" ]]; then CHOOSE_STAGING="--staging"; fi
+  for LAUNCHER in python python3 "${NAMED}"; do
+    [[ -n "${LAUNCHER}" ]] || continue
+    command -v "${LAUNCHER}" >/dev/null 2>&1 || continue
+    SAID="$("${LAUNCHER}" -B "${SCRIPT_DIR}/pyruntime.py" choose ${CHOOSE_STAGING} 2>&1 || true)"
+    CHOSEN="$(printf '%s\n' "${SAID}" | sed -n 's/^=== openfist python chosen: //p' | tail -n 1 | tr -d '\r')"
+    printf '%s\n' "${SAID}" | grep -v '^=== openfist python' | grep . || true
+    if [[ -n "${CHOSEN}" ]]; then break; fi
+  done
+  if [[ -n "${CHOSEN}" ]]; then PY="${CHOSEN}"; else echo "[warn] no Python answered pyruntime.py choose; starting on the PC's python"; fi
 fi
 echo "[info] Python: ${PY}"
 # 10bc PU3 part 2b: every install of the agent's requirements here is constrained by the lock of this Python's minor

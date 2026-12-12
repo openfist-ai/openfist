@@ -242,36 +242,7 @@ def test_both_start_scripts_choose_the_same_way_and_run_the_agent_on_the_choice(
     assert '"[start] python: $py"' in PS1
 
 
-def _choose_block(sh):
-    start = sh.index("# 11ga PU1")
-    end = sh.index('echo "[info] Python: ${PY}"', start) + len('echo "[info] Python: ${PY}"')
-    return sh[start:end]
-
-
-@pytest.mark.skipif(os.name == "nt" or not Path("/bin/bash").exists(), reason="runs the shell script's choice with fake interpreters")
-@pytest.mark.parametrize("case,expect", [("none", "python"), ("good", "good"), ("broken", "python"), ("gone", "python"),
-                                         ("staging", "candidate")])
-def test_the_shell_choice_falls_back_to_the_pcs_python(tmp_path, case, expect):
-    runtime = tmp_path / ".openfist-python"
-    runtime.mkdir()
-    def fake(name, code):
-        p = tmp_path / name
-        p.write_text("#!/bin/sh\nexit %d\n" % code)
-        p.chmod(0o755)
-        return p
-    good, broken, candidate = fake("good", 0), fake("broken", 1), fake("candidate", 0)
-    target = {"good": good, "broken": broken, "gone": tmp_path / "gone", "staging": good}.get(case)
-    if target is not None:
-        (runtime / "agent-python.txt").write_text(str(target) + "\r\n")
-    if case == "staging":
-        (runtime / "staging-python.txt").write_text(str(candidate) + "\n")
-    script = tmp_path / "choose.sh"
-    script.write_text("set -euo pipefail\nROOT_DIR=%s\nSTAGING=%s\n%s\necho \"CHOSE=${PY}\"\n"
-                      % (tmp_path, "true" if case == "staging" else "false", _choose_block(SH)))
-    r = subprocess.run(["/bin/bash", str(script)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    assert r.returncode == 0, r.stdout
-    chosen = r.stdout.strip().splitlines()[-1].split("=", 1)[1]
-    assert chosen == ("python" if expect == "python" else str(tmp_path / expect)), r.stdout
+# the shell script's choice, run with fake Pythons: tests/test_pu5_ladder.py (PU5 part 2)
 
 
 def test_the_runtime_folder_is_git_ignored():
@@ -358,7 +329,9 @@ def _pointer(root, target):
 
 
 @pytest.mark.parametrize("case", ["none", "gone", "broken", "good"])
-def test_own_python_is_the_production_pointer_only_when_it_passes_the_start_scripts_check(tmp_path, case):
+def test_own_python_is_the_production_pointer_when_it_passes_the_start_scripts_check(tmp_path, case):
+    """PU5 part 2: past the pointer, the ladder (tests/test_pu5_ladder.py, a rung per test). Here no environment and no
+    record: nothing is built, and the Python asking answers."""
     root, named = tmp_path / ".openfist-python", tmp_path / "own" / "python.exe"
     named.parent.mkdir()
     if case != "gone":
@@ -374,9 +347,10 @@ def test_own_python_is_the_production_pointer_only_when_it_passes_the_start_scri
     got = pyruntime.own_python(root, run)
     assert got == (str(named) if case == "good" else sys.executable)
     if case in ("good", "broken"):
-        assert asked == [[str(named), "-c", pyruntime.START_CHECK]]
-    else:
-        assert asked == [], "nothing to check: the Python asking runs it"
+        assert asked[0] == [str(named), "-c", pyruntime.START_CHECK]
+    if case == "good":
+        assert len(asked) == 1, "nothing else asked when the pointer starts"
+    assert not (root / "runtime.json").exists() and not [c for c in asked if c[:1] == ["uv"]]
 
 
 def test_the_start_scripts_check_the_pointer_the_same_way():
