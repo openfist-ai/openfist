@@ -59,6 +59,7 @@ COPY community_discord.py /app/community_discord.py
 COPY deliverable.py /app/deliverable.py
 COPY feeds.py /app/feeds.py
 COPY fleet.py /app/fleet.py
+COPY static_assets.py /app/static_assets.py
 COPY catalog_refresh.py /app/catalog_refresh.py
 COPY task_engine.py /app/task_engine.py
 COPY task_tools.py /app/task_tools.py

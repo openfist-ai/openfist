@@ -110,6 +110,7 @@ import community_discord   # 11fm: the community Discord -- docs-only answers, n
 import deliverable   # 11fo: what the owner asked to get back decides the road (a text, a file, an act), not the nouns in his sentence
 import feeds
 import fleet
+import static_assets  # 11fv.5: every script and picture the page names, served by one route
 import task_engine  # noqa: F401  11dh: imported here so the build digest covers it
 import task_tools  # noqa: F401  11dj: likewise
 import fresh_facts  # H7 (11et): a question about today's world is a web lookup, asked before the documents lane
@@ -14798,6 +14799,9 @@ async def serve_logo():
         media_type="image/jpeg",
         headers={"Cache-Control": "public, max-age=86400"},
     )
+
+
+static_assets.register_routes(app, _STATIC_DIR, no_cache_headers)   # after the routes above, which keep their names
 
 
 @app.get("/", response_class=HTMLResponse)

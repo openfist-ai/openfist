@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 STATIC = REPO / "openfist-service" / "static"
+sys.path.insert(0, str(REPO / "openfist-service"))
+import static_assets  # noqa: E402  11fv.5: the browser gets what the service serves, nothing more
 
 pytest.importorskip("playwright", reason="the browser checks need Playwright")
 from playwright.sync_api import sync_playwright  # noqa: E402
@@ -49,10 +52,12 @@ def _open(browser, width, height, calls):
         if path in ("/", "/index.html"):
             html = (STATIC / "index.html").read_text(encoding="utf-8").replace("__UI_VERSION__", "test")
             return route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
-        if path.startswith("/static/") and (STATIC / path[len("/static/"):]).is_file():
-            f = STATIC / path[len("/static/"):]
-            return route.fulfill(status=200, content_type="application/javascript" if f.suffix == ".js" else "text/plain",
-                                 body=f.read_text(encoding="utf-8"))
+        if path.startswith("/static/"):
+            # 11fv.5: the service's own rule, so a script the service would 404 is a 404 here too (dictation.js was)
+            found = static_assets.asset(STATIC, path[len("/static/"):])
+            if found is None:
+                return route.fulfill(status=404, body="")
+            return route.fulfill(status=200, content_type=found[1], body=found[0])
         if path.startswith("/api/"):
             calls.append((req.method, path))
             if path == "/api/voice/transcribe":
@@ -173,6 +178,40 @@ def test_dictation_says_why_when_there_is_no_microphone(browser):
     finally:
         ctx.close()
 
+
+
+@pytest.mark.parametrize("width,height", [(390, 844), (1440, 900)])
+def test_voice_mode_turns_on_from_its_button_and_opens_the_voice_socket(browser, width, height):
+    """11fv.5: Voice mode, a spoken conversation, is the Voice button (behind "+" on a phone); Dictate is the mic beside
+    Send. On, it asks the voice service for its voices, opens the microphone and dials /ws/voice."""
+    calls = []
+    STUBS["/api/voice/voices"] = {"voices": [{"id": "v1", "name": "Voice", "language": "en-US", "gender": "female"}]}
+    ctx, page = _open(browser, width, height, calls)
+    try:
+        if not page.is_visible("#voiceModeBtn"):
+            page.click("#moreActionsBtn")                                        # the phone keeps it behind "+"
+        # The page's own sockets, recorded in the page: Playwright 1.52 on Windows reports no "websocket" event for one
+        # that cannot connect (nothing listens here), while 1.5x on Linux does.
+        page.evaluate("""() => { const W = window.WebSocket; window.__sockets = [];
+            function Rec(url, protocols) { window.__sockets.push(String(url));
+                return protocols === undefined ? new W(url) : new W(url, protocols); }
+            Rec.prototype = W.prototype; ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'].forEach(k => { Rec[k] = W[k]; });
+            window.WebSocket = Rec; }""")
+        page.click("#voiceModeBtn")                                              # the microphone opens, then the socket
+        try:
+            page.wait_for_function("() => window.__sockets.some(u => u.split('?')[0].endsWith('/ws/voice'))", timeout=10000)
+        except Exception as exc:  # noqa: BLE001 -- say what the page said instead of a bare timeout
+            raise AssertionError(f"no /ws/voice socket: {exc}; chat: {page.inner_text('#chatHistory')[-300:]!r}")
+        assert page.get_attribute("#voiceModeBtn", "aria-pressed") == "true"
+        assert page.evaluate("() => VoiceSystem.isListening") is True
+        assert ("GET", "/api/voice/voices") in calls
+        assert _sent(calls) == []
+        page.click("#voiceModeBtn")                                              # and off again
+        page.wait_for_function("() => document.getElementById('voiceModeBtn').getAttribute('aria-pressed') === 'false'",
+                               timeout=5000)
+    finally:
+        STUBS.pop("/api/voice/voices", None)
+        ctx.close()
 
 def test_the_task_boxes_make_a_new_line_on_enter(browser):
     calls = []
