@@ -95,14 +95,16 @@ def test_no_openfist_python_falls_back_to_the_pcs_venv_as_before(tmp_path, monke
     assert report.failed == [], "a fallback is a warning: the agent still gets an environment"
 
 
-def test_an_existing_venv_is_repaired_on_what_made_it_and_asks_for_nothing(tmp_path):
+def test_an_existing_venv_is_repaired_on_what_made_it_and_asks_for_nothing(tmp_path, monkeypatch):
     venv = tmp_path / ".venv-image"
     py = install.venv_python(venv)
     py.parent.mkdir(parents=True)
     py.write_text("")
-    rt = FakeRuntime(tmp_path)
-    assert install.new_venv_base(venv, "pc-python", install.Report(), minor="3.12", runtime=rt) == "pc-python"
+    monkeypatch.setattr(install, "python_minor", lambda python: (3, 12))
+    rt, report = FakeRuntime(tmp_path), install.Report()
+    assert install.new_venv_base(venv, "pc-python", report, minor="3.12", runtime=rt) == "pc-python"
     assert rt.calls == [], "no download for a venv that is already there"
+    assert report.rows == [], "on its code's minor: nothing to say"
 
 
 def test_a_new_native_venv_is_made_from_the_active_environments_interpreter(tmp_path):
@@ -116,14 +118,15 @@ def test_a_new_image_venv_is_made_from_the_minor_torch_has_wheels_for(tmp_path):
     base = install.new_venv_base(tmp_path / ".venv-image", "pc-python", install.Report(), minor=install.IMAGE_MINOR, runtime=rt)
     assert ("interpreter", "3.12") in rt.calls and base.endswith("cpython-3.12/python.exe")
     ps1 = (REPO / "scripts" / "start-image-backend.ps1").read_text(encoding="utf-8")
-    assert "sys.version_info < (3,13)" in ps1, "the image start script's range and IMAGE_MINOR agree"
+    assert '$imageMinor = "%s"' % install.IMAGE_MINOR in ps1, "the image start script's minor and IMAGE_MINOR agree"
 
 
 def test_without_openfist_python_a_new_venv_comes_from_the_pc_with_a_warning(tmp_path):
     report = install.Report()
     base = install.new_venv_base(tmp_path / ".venv-image", "pc-python", report, minor="3.12",
                                  runtime=FakeRuntime(tmp_path, interp_ok=False))
-    assert base == "pc-python" and report.failed == []
+    assert base == "" and report.failed == [], "PU5 part 4c: the image's venv is made only on OpenFist's own 3.12"
+    assert [c for c, st, _ in report.rows if st == install.Report.WARN] == [".venv-image"]
     base = install.new_venv_base(tmp_path / ".venv-service", "pc-python", install.Report(), runtime=FakeRuntime(tmp_path))
     assert base == "pc-python", "no active environment: the PC's Python, as before"
 
@@ -152,7 +155,8 @@ def test_the_agents_environment_is_made_before_the_tasks_start_the_agent():
     assert "agent_environment(" in join and join.count("python=venv_python") == 2
 
 
-def test_the_image_start_script_tries_openfist_interpreters_first():
+def test_the_image_start_script_makes_its_venv_only_from_openfist_python():
+    """PU5 part 4c (it tried OpenFist's interpreters first since PU1c; now only them): tests/test_pu5_image_floor.py."""
     ps1 = (REPO / "scripts" / "start-image-backend.ps1").read_text(encoding="utf-8")
-    body = ps1[ps1.index("function Find-Python"):]
-    assert body.index(".openfist-python\\python") < body.index("Get-Command python")
+    body = ps1[ps1.index("function Find-ImagePython"):ps1.index("if ($InstallDeps -or")]
+    assert "interpreter --minor $imageMinor" in body and "pyenv" not in ps1 and "& py " not in ps1

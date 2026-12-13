@@ -759,10 +759,52 @@ function Get-LockArgs {
     return @()
 }
 
+# PU5 part 4b: the oldest Python the service's and the runner's code may run on (tests\test_py39_compat.py's FLOORS, their
+# images' Python). start-stack.sh's NATIVE_FLOOR and install.py's NATIVE_FLOOR are the same (tests\test_pu5_native_floor.py).
+$nativeFloor = "3.11"
+
+function Get-PythonMinor {
+    # "M.N" as the Python given says it; "" when it does not answer (a venv whose base is gone). Keep start-stack.sh's
+    # python_minor identical.
+    param([string]$Python)
+    $m = ""
+    try { $m = ("" + (& $Python -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)).Trim() } catch { $m = "" }
+    return $m
+}
+
+function Test-NativeFloor {
+    # True when "M.N" is at or above $nativeFloor. Keep start-stack.sh's at_native_floor identical.
+    param([string]$Minor)
+    if ($Minor -notmatch '^\d+\.\d+$') { return $false }
+    return ([version]$Minor -ge [version]$nativeFloor)
+}
+
 function Ensure-NativeVenv {
     param([string]$VenvDir, [string]$Requirements, [string]$Label)
+    # PU5 part 4b: a venv below its code's floor (or whose Python does not answer) is never started: where OpenFist's own
+    # Python is installed the door's scripts\pyvenvs.py makes it again on it (the old one kept a week in
+    # .openfist-python\kept\, put back on red); elsewhere it is set aside there and made new from a base at or above the
+    # floor, or refused with why (the old one stays). Keep start-stack.sh's ensure_native_venv and install.py's
+    # new_venv_base(floor=) the same.
     $py = Join-Path $VenvDir "Scripts\python.exe"
-    if (Test-Path $py) { return $py }
+    $have = ""
+    if (Test-Path $py) {
+        $have = Get-PythonMinor -Python $py
+        if (Test-NativeFloor -Minor $have) { return $py }
+        $said = if ($have) { $have } else { "that does not answer" }
+        Write-Host "[step] $Label venv is on Python $said, below its code's ${nativeFloor}: making it again"
+        if (Test-Path -LiteralPath (Join-Path $rootDir ".openfist-python\runtime.json")) {
+            foreach ($launcher in @("python", "python3")) {
+                $cmd = Get-Command $launcher -ErrorAction SilentlyContinue
+                if (-not $cmd) { continue }
+                & $cmd.Source -B (Join-Path $rootDir "scripts\pyruntime.py") run (Join-Path $rootDir "scripts\pyvenvs.py") move --venv (Split-Path -Leaf $VenvDir) 2>&1 | ForEach-Object { Write-Host "$_" }
+                break
+            }
+            if ((Test-Path $py) -and (Test-NativeFloor -Minor (Get-PythonMinor -Python $py))) { return $py }
+            Write-Host "[FAIL] $Label venv was not made again (python scripts\pyruntime.py run scripts\pyvenvs.py status says why)" -ForegroundColor Red
+            return $null
+        }
+    }
     # 11bo: install.py builds these ahead of time so the fallback is ready before it is needed.
     # But "you pulled and did not re-run the installer" is exactly the day the fallback is
     # needed, so build them here too -- once, out loud -- rather than refuse.
@@ -770,6 +812,22 @@ function Ensure-NativeVenv {
     if (-not $base) {
         Write-Host "[FAIL] $Label venv is missing and no Python 3 was found to build it" -ForegroundColor Red
         return $null
+    }
+    if (-not (Test-NativeFloor -Minor (Get-PythonMinor -Python $base))) {
+        Write-Host "[FAIL] $Label venv needs Python $nativeFloor or newer; the one found ($base) is not: run the installer (python scripts\install.py), which installs OpenFist's own Python" -ForegroundColor Red
+        return $null
+    }
+    if (Test-Path $py) {
+        $tag = if ($have) { $have } else { "unknown" }
+        $aside = Join-Path $rootDir (".openfist-python\kept\" + (Split-Path -Leaf $VenvDir).TrimStart('.') + "-$tag-" + (Get-Date).ToUniversalTime().ToString("yyyyMMdd'T'HHmmss'Z'"))
+        try {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $aside) | Out-Null
+            Move-Item -LiteralPath $VenvDir -Destination $aside -ErrorAction Stop
+        } catch {
+            Write-Host "[FAIL] $Label venv could not be set aside (a program may run from it): $VenvDir" -ForegroundColor Red
+            return $null
+        }
+        Write-Host "[step] the old $Label venv is kept in $aside"
     }
     Write-Host "[step] building $Label venv (first time only; ~1-2 min): $VenvDir"
     & $base -m venv $VenvDir

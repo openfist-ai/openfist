@@ -162,7 +162,7 @@ def test_below_the_floor_the_pcs_python_is_never_started_and_openfists_is_built_
 
 def test_a_pcs_python_that_cannot_import_the_packages_heals_where_openfists_python_was_installed(root, PC):
     point(root, env(root, "host-3.13.9"))
-    run = Ladder(root, versions={PC: "3.9.6"})
+    run = Ladder(root, versions={PC: "%d.%d.6" % pyruntime.HOST_FLOOR})   # at the floor, without the agent's packages
     out = pyruntime.choose(root, run, pc=PC)
     assert out["state"] == "healed" and out["skipped"][-1]["why"] == "cannot import the agent's packages"
     egress = [json.loads(x)["host"] for x in (root / "egress.jsonl").read_text().splitlines()]
@@ -172,7 +172,7 @@ def test_a_pcs_python_that_cannot_import_the_packages_heals_where_openfists_pyth
 
 
 def test_where_openfists_python_was_never_installed_nothing_is_downloaded(root, PC):
-    run = Ladder(root, versions={PC: "3.10.12"})
+    run = Ladder(root, versions={PC: "%d.%d.12" % pyruntime.HOST_FLOOR})   # loads the agent's code, lacks its packages
     out = pyruntime.choose(root, run, pc=PC)
     assert (out["state"], out["python"]) == ("last_resort", PC)
     assert "never installed here" in out["why"] and not root.exists()

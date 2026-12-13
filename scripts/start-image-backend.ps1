@@ -4,7 +4,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\start-image-backend.ps1 -Background  # detach and return
 #   powershell -ExecutionPolicy Bypass -File scripts\start-image-backend.ps1 -InstallDeps # (re)build the venv
 #
-# Builds its own .venv-image so the stack venv is never touched, installs the CUDA build of torch,
+# Builds its own .venv-image (on OpenFist's own Python 3.12, never the PC's: PU5 part 4c) so the stack venv is never
+# touched, installs the CUDA build of torch,
 # and serves image-backend\imaged.py on :7860 with the two endpoints OpenFist already calls.
 #
 # The one thing that silently ruins this: `pip install torch` gives a CPU-only wheel, and an SDXL
@@ -59,55 +60,85 @@ foreach ($procId in $existing) {
 }
 
 # --- venv ----------------------------------------------------------------------------------------
-function Find-Python {
-    # The py launcher is present on this machine but has NO registered interpreters ("No Installed
-    # Pythons Found!"), because Python came from pyenv-win. Look where the interpreters actually are
-    # before trusting the launcher, and skip 2.x and beta builds.
-    $candidates = @()
+# PU5 part 4c: imaged.py is held to Python $imageMinor (tests\test_py39_compat.py's FLOORS["image-backend"]; install.py's
+# IMAGE_MINOR, the newest minor torch's CUDA index has wheels for; tests\test_pu5_image_floor.py holds the three equal).
+# .venv-image is made only from OpenFist's own Python of that minor, which the door gets (scripts\pyruntime.py
+# interpreter: uv's build inside .openfist-python, installed there when missing) where OpenFist's Python is installed;
+# never from the PC's Python. One that is there on another minor is started as it is, with a warning: moving it is
+# scripts\pyvenvs.py image's (made beside, smoked on the card, switched through this task), never this script's. Keep
+# install.py's new_venv_base(minor=IMAGE_MINOR) the same.
+$imageMinor = "3.12"
+$script:imageWhy = ""
 
-    # 11ga PU1c: OpenFist's own interpreters first (uv's CPython builds in .openfist-python\python, which install.py
-    # makes .venv-image from); the version check below still keeps only the minors torch's CUDA index has wheels for.
-    $managed = Join-Path $rootDir ".openfist-python\python"
-    if (Test-Path $managed) {
-        Get-ChildItem $managed -Directory -Filter "cpython-3.*" -ErrorAction SilentlyContinue |
-            Sort-Object { try { [version](($_.Name -split '-')[1]) } catch { [version]"0.0" } } -Descending |
-            ForEach-Object { $candidates += (Join-Path $_.FullName "python.exe") }
+function Get-PythonMinor {
+    # "M.N" as the Python given says it; "" when it does not answer (a venv whose base is gone). start-stack.ps1's own.
+    param([string]$Python)
+    $m = ""
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"   # a Python's stderr is not a failure here
+    try { $m = ("" + (& $Python -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)).Trim() } catch { $m = "" }
+    finally { $ErrorActionPreference = $previous }
+    return $m
+}
+
+function Find-ImagePython {
+    # OpenFist's own Python $imageMinor, from the door; "" when it cannot be had here, and why in $script:imageWhy.
+    if (-not (Test-Path -LiteralPath (Join-Path $rootDir ".openfist-python\runtime.json"))) {
+        $script:imageWhy = "OpenFist's own Python is not installed here; the installer (python scripts\install.py) installs it and makes .venv-image on its Python $imageMinor"
+        return ""
     }
-
-    $onPath = (Get-Command python -ErrorAction SilentlyContinue).Source
-    if ($onPath) { $candidates += $onPath }
-
-    $pyenv = Join-Path $env:USERPROFILE ".pyenv\pyenv-win\versions"
-    if (Test-Path $pyenv) {
-        Get-ChildItem $pyenv -Directory -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -match '^3\.(9|1[0-9])' -and $_.Name -notmatch '[ab]\d' } |
-            Sort-Object Name -Descending |
-            ForEach-Object { $candidates += (Join-Path $_.FullName "python.exe") }
+    $mark = "=== openfist python: "
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"   # a Python's stderr is not a failure here
+    try {
+        foreach ($launcher in @("python", "python3")) {
+            $cmd = Get-Command $launcher -ErrorAction SilentlyContinue
+            if (-not $cmd) { continue }
+            $result = ""
+            try {
+                foreach ($ln in @(& $cmd.Source -B (Join-Path $rootDir "scripts\pyruntime.py") interpreter --minor $imageMinor 2>&1 | ForEach-Object { "$_" })) {
+                    if ($ln.StartsWith($mark)) { $result = $ln.Substring($mark.Length) } elseif ($ln.Trim()) { Write-Host $ln }
+                }
+            } catch { $result = "" }
+            if (-not $result) { continue }   # a launcher that runs nothing (the Store's alias): the next one
+            $got = $null
+            try { $got = $result | ConvertFrom-Json } catch { $got = $null }
+            $state = if ($got -and $got.PSObject.Properties["state"]) { "$($got.state)" } else { "" }
+            $path = if ($got -and $got.PSObject.Properties["interpreter"]) { "$($got.interpreter)" } else { "" }
+            if ($state -eq "ready" -and $path -and (Test-Path -LiteralPath $path)) { return $path }
+            $why = if ($got -and $got.PSObject.Properties["why"]) { "$($got.why)" } else { "it said: $result" }
+            $script:imageWhy = "OpenFist's own Python $imageMinor could not be had ($why)"
+            return ""
+        }
+    } finally {
+        $ErrorActionPreference = $previous
     }
+    $script:imageWhy = "no Python on PATH ran the door (scripts\pyruntime.py interpreter --minor $imageMinor)"
+    return ""
+}
 
-    foreach ($v in @("3.12", "3.11", "3.10", "3.9")) {
-        try {
-            $out = & py "-$v" -c "import sys; print(sys.executable)" 2>$null
-            if ($LASTEXITCODE -eq 0 -and $out) { $candidates += $out.Trim() }
-        } catch { }
+if (Test-Path $py) {
+    $have = Get-PythonMinor -Python $py
+    if (-not $have) {
+        Write-Host "[warn] $venv does not answer (the Python it was made from may be gone): move it aside and run this script again, which makes it on OpenFist's own Python $imageMinor" -ForegroundColor Yellow
+    } elseif ($have -ne $imageMinor) {
+        Write-Host "[warn] $venv is on Python $have, not the image backend's ${imageMinor}: started as it is. To move it (made again beside it on OpenFist's own Python $imageMinor, smoked on the card, then switched; run it when no game is running): python -B scripts\pyruntime.py run scripts\pyvenvs.py image" -ForegroundColor Yellow
     }
-
-    foreach ($c in $candidates) {
-        if (-not $c -or -not (Test-Path $c)) { continue }
-        try {
-            $ok = & $c -c "import sys; raise SystemExit(0 if (3,9) <= sys.version_info < (3,13) else 1)" 2>$null
-            if ($LASTEXITCODE -eq 0) { return $c }
-        } catch { }
-    }
-    return $null
 }
 
 if ($InstallDeps -or -not (Test-Path $py)) {
-    $base = Find-Python
-    if (-not $base) { throw "No Python 3.9-3.12 found (checked PATH, pyenv-win, and the py launcher)." }
     if (-not (Test-Path $py)) {
-        Write-Host "[step] creating $venv with $base"
+        $base = Find-ImagePython
+        if (-not $base) {
+            Write-Host "[FAIL] $venv is not made: it is made only on OpenFist's own Python $imageMinor, never the PC's. $script:imageWhy" -ForegroundColor Red
+            exit 1
+        }
+        Write-Host "[step] creating $venv on OpenFist's own Python $imageMinor ($base)"
         & $base -m venv $venv
+        if (-not (Test-Path $py)) {
+            Write-Host "[FAIL] could not create $venv with $base" -ForegroundColor Red
+            exit 1
+        }
     }
     & $py -m pip install --quiet --upgrade pip
     Write-Host "[step] installing the CUDA build of torch (a few GB, once)..."

@@ -350,8 +350,8 @@ def _install_lines():
 def test_every_native_pip_install_in_the_scripts_reads_the_lock_or_is_named():
     lines = _install_lines()
     files = {f for f, _, _ in lines}
-    assert {"start-stack.ps1", "start-stack.sh", "start-host-control.ps1", "start-host-control.sh", "test-all.ps1",
-            "post-audit.ps1"} <= files, "the scan found the native installs"
+    assert {"start-stack.ps1", "start-stack.sh", "start-host-control.ps1", "start-host-control.sh",
+            "post-audit.ps1"} <= files, "the scan found the native installs"   # test-all.ps1 runs the door since PU5 part 4
     bad = [f"{f}:{n}: {b[:120]}" for f, n, b in lines if f not in NATIVE_UNLOCKED and not any(m in b for m in LOCK_MARKERS)]
     assert not bad, "a native pip install without the lock of its Python's minor: " + "; ".join(bad)
     assert set(NATIVE_UNLOCKED) <= files, "a named exception that installs nothing any more: drop it"
@@ -429,7 +429,7 @@ def test_start_stacks_fallback_tries_openfists_interpreter_first_on_both_sides()
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not Path("/bin/bash").exists(), reason="runs start-stack.sh's functions with a fake python")
-@pytest.mark.parametrize("minor,locked", [("3.13", True), ("3.9", False)])
+@pytest.mark.parametrize("minor,locked", [("3.13", True), ("3.12", False)])   # PU5 part 4b: nothing below 3.11 is made
 def test_start_stack_sh_builds_on_openfists_interpreter_and_reads_its_lock(tmp_path, minor, locked):
     import subprocess
     sh = (REPO / "scripts" / "start-stack.sh").read_text(encoding="utf-8")

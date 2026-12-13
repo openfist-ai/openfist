@@ -6,8 +6,10 @@
 #
 # The offline suite needs no Docker, no Ollama and no host agent: tests\integration fakes all of them
 # (see tests\integration\fakes.py) and drives run_agent end to end against a simulated desktop.
-# Python 3.10+ is required (the service uses 3.10 typing); the script looks for one via the py launcher
-# and builds an isolated .venv-test the first time (about a minute), so the stack's own venv is never touched.
+# 10bc PU5 part 4: the suite runs through the door (scripts\pyruntime.py run), on the Python the pre-push hook and the
+# night run it on: OpenFist's own, whose environment has what the suite imports (the host lock). The tests are held to
+# that Python (tests\test_py39_compat.py's FLOORS), so no other Python runs them; nothing is installed and the stack's own
+# venvs are never touched. (-Recreate is still accepted and does nothing: there is no .venv-test to make any more.)
 param(
     [switch]$Live,
     [string]$Only = "tests",
@@ -17,47 +19,14 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-function Find-Python {
-    foreach ($v in @("3.12", "3.11", "3.10")) {
-        try {
-            $out = & py "-$v" -c "import sys; print(sys.executable)" 2>$null
-            if ($LASTEXITCODE -eq 0 -and $out) { return $out.Trim() }
-        } catch {}
-    }
-    foreach ($cmd in @("python", "python3")) {
-        try {
-            $ok = & $cmd -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" 2>$null
-            if ($LASTEXITCODE -eq 0) { return $cmd }
-        } catch {}
-    }
-    return $null
-}
-
-$venv = Join-Path $root ".venv-test"
-$py = Join-Path $venv "Scripts\python.exe"
-if ($Recreate -and (Test-Path $venv)) { Remove-Item -Recurse -Force $venv }
-if (-not (Test-Path $py)) {
-    $base = Find-Python
-    if (-not $base) {
-        Write-Host "No Python 3.10+ found. Install one from python.org (3.11 or 3.12) and re-run." -ForegroundColor Red
-        exit 2
-    }
-    Write-Host "creating $venv with $base ..."
-    & $base -m venv $venv
-    & $py -m pip install --quiet --upgrade pip
-    # 10bc PU3 part 2b: the lock of this Python's minor constrains the install (the versions the suite proved), when one exists
-    $lockArgs = @(); $pyMinor = ""
-    try { $pyMinor = ("" + (& $py -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)).Trim() } catch { $pyMinor = "" }
-    if ($pyMinor -and (Test-Path (Join-Path $root "locks\host-py$pyMinor.txt"))) { $lockArgs = @("-c", (Join-Path $root "locks\host-py$pyMinor.txt")) }
-    & $py -m pip install --quiet -r openfist-service\requirements.txt pytest @lockArgs
-}
-
 Write-Host ""
 Write-Host "==== offline tests: $Only ====" -ForegroundColor Cyan
-& $py -B -m pytest $Only -q --tb=short -p no:cacheprovider
+$ErrorActionPreference = "Continue"   # the door says on stderr which Python it runs on; that is not a failure
+& python -B "scripts\pyruntime.py" run -B -m pytest $Only -q --tb=short -p no:cacheprovider
 $unit = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
 
-$live = 0
+$liveFail = 0   # not $live: PowerShell names are case-blind, and that one is the [switch] -Live
 if ($Live) {
     Write-Host ""
     Write-Host "==== live smoke against the running stack ====" -ForegroundColor Cyan
@@ -73,10 +42,10 @@ if ($Live) {
             Write-Host ("  OK   {0} ({1})" -f $c.name, $r.StatusCode)
         } catch {
             Write-Host ("  FAIL {0}: {1}" -f $c.name, $_.Exception.Message) -ForegroundColor Red
-            $live = 1
+            $liveFail = 1
         }
     }
-    if ($live -eq 0) {
+    if ($liveFail -eq 0) {
         Write-Host "  running one real agent goal (open Notepad, type a line, close it) ..."
         $body = '{"goal":"open notepad and type exactly: test-all smoke","max_steps":8,"unattended":"bench"}'
         try {
@@ -86,14 +55,14 @@ if ($Live) {
             $accepted = $false
             try { $accepted = [bool]$r.verifier.accepted } catch {}
             Write-Host ("  status={0} verifier_accepted={1} elapsed={2:N1}s" -f $r.status, $accepted, $dt)
-            if (-not $accepted) { $live = 1 }
+            if (-not $accepted) { $liveFail = 1 }
         } catch {
             Write-Host "  agent call failed: $_" -ForegroundColor Red
-            $live = 1
+            $liveFail = 1
         }
     }
 }
 
 Write-Host ""
-if ($unit -eq 0 -and $live -eq 0) { Write-Host "ALL GREEN" -ForegroundColor Green } else { Write-Host "FAILURES (offline=$unit live=$live)" -ForegroundColor Red }
-exit ([int]($unit -ne 0) + [int]($live -ne 0))
+if ($unit -eq 0 -and $liveFail -eq 0) { Write-Host "ALL GREEN" -ForegroundColor Green } else { Write-Host "FAILURES (offline=$unit live=$liveFail)" -ForegroundColor Red }
+exit ([int]($unit -ne 0) + [int]($liveFail -ne 0))

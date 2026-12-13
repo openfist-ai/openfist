@@ -137,5 +137,5 @@ if (-not $SkipSelfImprove) {
 $sections -join "`n" | Set-Content -Path $report -Encoding UTF8
 Write-Host ""
 Write-Host "report: $report" -ForegroundColor Green
-Write-Host "surface: python scripts\selfimprove\loop.py status" -ForegroundColor Green
+Write-Host "surface: python -B scripts\pyruntime.py run scripts\selfimprove\loop.py status" -ForegroundColor Green
 Stop-Transcript | Out-Null

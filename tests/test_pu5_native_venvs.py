@@ -276,11 +276,12 @@ def test_the_nights_python_step_runs_the_native_step_and_reports_its_egress():
     assert "_pyvenvs().night_step(" in step[:2000]
 
 
-def test_the_floors_name_the_move():
-    floors = (REPO / "tests" / "test_py39_compat.py").read_text(encoding="utf-8")
-    for tree in ("openfist-service", "openfist-runner"):
-        line = [ln for ln in floors.splitlines() if ln.strip().startswith('"%s"' % tree)][0]
-        assert "pyvenvs" in line, line
+def test_the_floors_name_what_keeps_the_native_venvs_at_them():
+    """The 3.9 floor waited for this move; PU5 part 4b lifted it, and the reason now names the launcher's and the
+    installer's check that keeps a native venv at it (tests/test_pu5_native_floor.py)."""
+    from test_py39_compat import FLOORS
+    assert "ensure_native_venv" in FLOORS["openfist-service"][1] and "NATIVE_FLOOR" in FLOORS["openfist-service"][1]
+    assert "PU5 part 4b" in FLOORS["openfist-runner"][1]
 
 
 # --------------------------------------------------------------------------- start-stack's venv base walks the ladder

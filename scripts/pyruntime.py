@@ -26,7 +26,8 @@ the same check (newest first), the PC's python only at or above HOST_FLOOR (the 
 scripts and the suite load), and below that or when it cannot import the agent's packages, a heal (OpenFist's Python
 built again with its own uv and the lock, egress lines first) where OpenFist's Python was installed before. The agent
 always comes up: when nothing else will, on the PC's python, said. Deleting .openfist-python puts the agent back on the
-PC's python at its next start (nothing is healed where no record is). Commands (one result line, RESULT_MARK + JSON):
+PC's python at its next start when that one is at or above HOST_FLOOR; below it (PU5 part 4: OpenFist's own minor) the
+heal builds OpenFist's Python again first, and only a heal that fails leaves the agent on the PC's python. Commands (one result line, RESULT_MARK + JSON):
 
     python scripts/pyruntime.py build      # the interpreter and its environment, checked; staging runs it, production not yet
     python scripts/pyruntime.py activate   # the production agent runs on it from its next start (the one before is kept)
@@ -110,8 +111,9 @@ RERUN_TIMEOUT_S = 900     # the failed tests alone, again (on the candidate, the
 TAIL_CHARS = 1500         # the first failure's short traceback, in the record
 # PU5 part 2: the oldest Python the host agent, the door's scripts and the suite load (tests/test_py39_compat.py's FLOORS
 # for those trees; a test holds the two equal). The PC's own Python is a rung of the ladder only at or above it; below it
-# the ladder heals instead, so the way back never starts the agent on a Python it cannot load. Part 4 lifts both.
-HOST_FLOOR = (3, 9)
+# the ladder heals instead, so the way back never starts the agent on a Python it cannot load. Part 4 lifted both to
+# OpenFist's own minor; this file and what it imports (the bootstrap set) still load on 3.9, which starts them.
+HOST_FLOOR = (3, 13)
 HOST_TREES = ("host-control-agent", "scripts", "tests", "openfist-voice", "openfist_import_stubs.py")
 CHOSEN_MARK = "=== openfist python chosen: "   # the start scripts read this line of `choose`
 HEAL_RETRY_MINUTES = 60   # a heal that failed (the network) is not tried again before this: each start would wait on it

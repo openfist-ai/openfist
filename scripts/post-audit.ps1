@@ -95,20 +95,22 @@ try {
 
 if (-not $SkipBench) {
     Step "4/4 Benchmark baseline ($Repeats repeats) - this takes a while; leave the desktop alone"
-    $py = if (Test-Path ".venv\Scripts\python.exe") { ".venv\Scripts\python.exe" } else { "python" }
-    & $py -c "import httpx" 2>$null; if ($LASTEXITCODE -ne 0) { $lockArgs = @(Get-LockArgs $py); & $py -m pip install --quiet httpx @lockArgs }
+    # 10bc PU5 part 4: the bench runs through the door (scripts\pyruntime.py run), on the Python the night's bench runs
+    # on: OpenFist's own, whose environment has httpx from the host lock. Never on the PC's own Python, which may be
+    # older than the bench's code (tests\test_py39_compat.py's FLOORS).
+    function Bench { & python -B "scripts\pyruntime.py" run @args }
     $envRoot = (Select-String -Path .env -Pattern '^OPENFIST_HOST_FILE_ROOT=(.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value })
     if ($envRoot) { $env:OPENFIST_HOST_FILE_ROOT = $envRoot } else { $env:OPENFIST_HOST_FILE_ROOT = Join-Path $root "host-control-agent\host-files" }
     $envKey = (Select-String -Path .env -Pattern '^OPENFIST_HOST_CONTROL_API_KEY=(.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value })
     if ($envKey) { $env:OPENFIST_HOST_CONTROL_API_KEY = $envKey }
-    $benchArgs = @("scripts\bench\run_bench.py", "--repeats", "$Repeats", "--label", $Label)
+    $benchArgs = @("--repeats", "$Repeats", "--label", $Label)
     if ($AllowOpenEditors) { $benchArgs += "--allow-open-editors" }
-    & $py @benchArgs
+    Bench scripts\bench\run_bench.py @benchArgs
 
     Step "Comparing with the previous run"
     $results = Get-ChildItem (Join-Path $root "scripts\bench\results\*.json") | Sort-Object LastWriteTime -Descending
     if ($results.Count -ge 2) {
-        & $py scripts\bench\run_bench.py --compare $results[1].FullName $results[0].FullName
+        Bench scripts\bench\run_bench.py --compare $results[1].FullName $results[0].FullName
     } else {
         Write-Host "(only one results file so far; nothing to compare against)"
     }

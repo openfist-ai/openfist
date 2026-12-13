@@ -448,14 +448,63 @@ lock_for() {
   return 0
 }
 
+# PU5 part 4b: the oldest Python the service's and the runner's code may run on (tests/test_py39_compat.py's FLOORS, their
+# images' Python). start-stack.ps1's $nativeFloor and install.py's NATIVE_FLOOR are the same (tests/test_pu5_native_floor.py).
+NATIVE_FLOOR="3.11"
+
+python_minor() {
+  # Prints "M.N" as the Python given says it; nothing when it does not answer (a venv whose base is gone).
+  "$1" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null | tr -d '\r' | head -n 1 || true
+}
+
+at_native_floor() {
+  # at_native_floor M.N: true when at or above NATIVE_FLOOR. Keep start-stack.ps1's Test-NativeFloor identical.
+  local maj min
+  [[ "$1" =~ ^([0-9]+)\.([0-9]+)$ ]] || return 1
+  maj="${BASH_REMATCH[1]}"; min="${BASH_REMATCH[2]}"
+  (( maj > ${NATIVE_FLOOR%%.*} || (maj == ${NATIVE_FLOOR%%.*} && min >= ${NATIVE_FLOOR#*.}) ))
+}
+
 ensure_native_venv() {
   # Prints the venv's python. 11bo: install.py builds these ahead of time, but "you pulled and did
   # not re-run the installer" is exactly the day the fallback is needed -- build them here too.
-  local venv="$1" req="$2" label="$3" py="$1/bin/python" base lock_c
-  if [[ -x "${py}" ]]; then printf '%s' "${py}"; return 0; fi
+  # PU5 part 4b: a venv below its code's floor (or whose Python does not answer) is never started: where OpenFist's own
+  # Python is installed the door's scripts/pyvenvs.py makes it again on it (the old one kept a week in
+  # .openfist-python/kept/, put back on red); elsewhere it is set aside there and made new from a base at or above the
+  # floor, or refused with why (the old one stays). Keep start-stack.ps1's Ensure-NativeVenv and install.py's
+  # new_venv_base(floor=) the same.
+  local venv="$1" req="$2" label="$3" py="$1/bin/python" base lock_c have n aside
+  if [[ -x "${py}" ]]; then
+    have="$(python_minor "${py}")"
+    if at_native_floor "${have}"; then printf '%s' "${py}"; return 0; fi
+    echo "[step] ${label} venv is on Python ${have:-that does not answer}, below its code's ${NATIVE_FLOOR}: making it again" >&2
+    if [[ -f "${ROOT_DIR}/.openfist-python/runtime.json" ]]; then
+      for n in python3 python; do
+        command -v "${n}" >/dev/null 2>&1 || continue
+        "${n}" -B "${ROOT_DIR}/scripts/pyruntime.py" run "${ROOT_DIR}/scripts/pyvenvs.py" move --venv "$(basename "${venv}")" >&2 || true
+        break
+      done
+      have="$(python_minor "${py}")"
+      if [[ -x "${py}" ]] && at_native_floor "${have}"; then printf '%s' "${py}"; return 0; fi
+      echo "[FAIL] ${label} venv was not made again (python scripts/pyruntime.py run scripts/pyvenvs.py status says why)" >&2
+      return 1
+    fi
+  fi
   if ! base="$(find_base_python)"; then
     echo "[FAIL] ${label} venv is missing and no Python 3 was found to build it" >&2
     return 1
+  fi
+  if ! at_native_floor "$(python_minor "${base}")"; then
+    echo "[FAIL] ${label} venv needs Python ${NATIVE_FLOOR} or newer; the one found (${base}) is not: run the installer (python scripts/install.py), which installs OpenFist's own Python" >&2
+    return 1
+  fi
+  if [[ -x "${py}" ]]; then
+    aside="${ROOT_DIR}/.openfist-python/kept/$(basename "${venv}" | sed 's/^\.//')-${have:-unknown}-$(date -u +%Y%m%dT%H%M%SZ)"
+    if ! mkdir -p "$(dirname "${aside}")" || ! mv "${venv}" "${aside}"; then
+      echo "[FAIL] ${label} venv could not be set aside (a program may run from it): ${venv}" >&2
+      return 1
+    fi
+    echo "[step] the old ${label} venv is kept in ${aside}" >&2
   fi
   echo "[step] building ${label} venv (first time only; ~1-2 min): ${venv}" >&2
   "${base}" -m venv "${venv}" >&2 || return 1

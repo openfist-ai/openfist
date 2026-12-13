@@ -639,6 +639,8 @@ def venv_python(venv_dir: Path) -> Path:
 
 
 def ensure_venv(venv_dir: Path, base_python: str, report: Report, label: str) -> Optional[Path]:
+    if not base_python:
+        return None   # PU5 part 4b: new_venv_base found no base at the venv's floor and said why; nothing is made
     python = venv_python(venv_dir)
     if not python.is_file():
         say(f"creating {label} virtual environment")
@@ -655,14 +657,24 @@ def pip_install(python: Path, packages: Sequence[str], timeout: int = 3600) -> s
     return run([str(python), "-m", "pip", "install", "--quiet", *packages], timeout=timeout)
 
 
+def python_minor(python: str) -> Optional[Tuple[int, int]]:
+    """(major, minor) as the Python itself says it; None when it does not answer (a venv whose base is gone)."""
+    try:
+        done = run([str(python), "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.fullmatch(r"(\d+)\.(\d+)", (done.stdout or "").strip()) if done.returncode == 0 else None
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
 def lock_args(python: Path) -> Tuple[List[str], str]:
     """PU3 part 2b (11ga): `-c locks/host-py<minor>.txt` when the lock of this Python's minor exists (it covers the
     agent's, the service's, the runner's and the tests' requirements: scripts/pylocks.py's "host"), so a native venv gets
     the versions the suite proved; else nothing, and why. The minor is asked of the Python itself."""
-    done = run([str(python), "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], timeout=120)
-    minor = (done.stdout or "").strip() if done.returncode == 0 else ""
-    if not re.fullmatch(r"\d+\.\d+", minor):
+    got = python_minor(str(python))
+    if got is None:
         return [], "unlocked: could not ask the Python its version"
+    minor = "%d.%d" % got
     lock = REPO / "locks" / f"host-py{minor}.txt"
     if lock.is_file():
         return ["-c", str(lock)], f"locked to {lock.relative_to(REPO).as_posix()}"
@@ -679,10 +691,16 @@ def install_requirements(python: Path, files: Sequence[Path], timeout: int = 360
 
 # ----------------------------------------------------------------------------- OpenFist's own Python (11ga, PLAN 10bc PU1c)
 
-# The image venv's minor: torch's CUDA index (cu121) has no wheels past 3.12 -- the same reason start-image-backend.ps1
-# accepts only 3.9-3.12. The service's and the runner's venvs use the active environment's interpreter (the suite runs
-# their code on it every push).
+# The image venv's minor: torch's CUDA index (cu121) has no wheels past 3.12. PU5 part 4c: also the image backend's code
+# floor; start-image-backend.ps1's $imageMinor and tests/test_py39_compat.py's FLOORS["image-backend"] are the same
+# (tests/test_pu5_image_floor.py holds the three equal), and .venv-image is made only on OpenFist's own Python of this
+# minor (new_venv_base(minor=)). The service's and the runner's venvs use the active environment's interpreter (the suite
+# runs their code on it every push).
 IMAGE_MINOR = "3.12"
+# PU5 part 4b: the oldest Python .venv-service and .venv-runner may be on: their code's floor (tests/test_py39_compat.py's
+# FLOORS, their images' Python). start-stack.sh's NATIVE_FLOOR and start-stack.ps1's $nativeFloor are the same
+# (tests/test_pu5_native_floor.py holds the four equal); new_venv_base(floor=) keeps nothing below it.
+NATIVE_FLOOR = (3, 11)
 
 
 def _pyruntime() -> Any:
@@ -736,13 +754,28 @@ def agent_environment(base_python: str, report: Report, runtime: Any = None) -> 
 
 
 def new_venv_base(venv_dir: Path, base_python: str, report: Report, minor: Optional[str] = None,
-                  runtime: Any = None) -> str:
+                  runtime: Any = None, floor: Optional[Tuple[int, int]] = None) -> str:
     """PU1c: the interpreter a NEW .venv-service / .venv-runner / .venv-image is made from: OpenFist's own -- the active
     environment's interpreter, or uv's CPython `minor` when the venv's packages need another minor -- else the PC's
     Python. A venv that exists is repaired in place on whatever made it; moving one is the updater's (PLAN 10bc PU2).
     Every venv the installer makes, other than the .venv-host fallback, gets its base here
-    (tests/test_pu1c_install.py fails on one that does not)."""
+    (tests/test_pu1c_install.py fails on one that does not).
+
+    PU5 part 4b: with `floor` (NATIVE_FLOOR: .venv-service / .venv-runner) nothing below it is kept or made. One that is
+    there below it, or whose Python does not answer, is made again (remake_below_floor); a new one's base must be at or
+    above it. '' when that cannot be had here: a warning says why, and ensure_venv makes nothing.
+
+    PU5 part 4c: with `minor` (IMAGE_MINOR: .venv-image) the venv's code and packages need exactly that minor. A new one is
+    made only on OpenFist's own Python of it, never the PC's ('' and a warning when that cannot be had); one that is there
+    is kept as it is, with a warning when it is on another minor or does not answer (on_minor): moving it needs the card,
+    which is scripts/pyvenvs.py image's. Keep start-image-backend.ps1 the same."""
+    if venv_python(venv_dir).is_file() and floor is not None:
+        have = python_minor(str(venv_python(venv_dir)))
+        if have is None or have < floor:
+            return remake_below_floor(venv_dir, base_python, report, floor, have, runtime)
     if venv_python(venv_dir).is_file():
+        if minor:
+            on_minor(venv_dir, minor, report)
         return base_python
     try:
         pr = runtime if runtime is not None else _pyruntime()
@@ -758,8 +791,86 @@ def new_venv_base(venv_dir: Path, base_python: str, report: Report, minor: Optio
         path, why = "", str(exc)
     if path and Path(path).is_file():
         say(f"{venv_dir.name} from OpenFist's own Python ({path})")
-        return path
+        return at_floor(path, venv_dir, report, floor)
+    if minor:
+        report.add(venv_dir.name, Report.WARN, f"not made: it is made only on OpenFist's own Python {minor}, never the "
+                   f"PC's, and that one could not be had ({(why or 'not found')[:160]}); re-running the installer tries again")
+        return ""
+    if not at_floor(base_python, venv_dir, report, floor):
+        return ""
     report.add(venv_dir.name, Report.WARN, f"made from the PC's Python: OpenFist's own was not there ({why[:160]})")
+    return base_python
+
+
+def on_minor(venv_dir: Path, minor: str, report: Report) -> None:
+    """PU5 part 4c: an existing .venv-image is kept as it is: moving it needs the card (scripts/pyvenvs.py image makes it
+    again beside the running one, smokes it and switches through the image backend's task). On another minor than its
+    code's, or not answering, a warning says so and how. start-image-backend.ps1 says the same when it starts it."""
+    have = python_minor(str(venv_python(venv_dir)))
+    if have is None:
+        report.add(venv_dir.name, Report.WARN, "does not answer (the Python it was made from may be gone): move it aside "
+                   f"and re-run the installer, which makes it on OpenFist's own Python {minor}")
+    elif "%d.%d" % have != minor:
+        report.add(venv_dir.name, Report.WARN, "on Python %d.%d, not its code's %s: kept as it is; `python -B "
+                   "scripts/pyruntime.py run scripts/pyvenvs.py image` makes it again on OpenFist's own Python %s beside it, "
+                   "smokes it on the card and switches (run it when no game is running)" % (have + (minor, minor)))
+
+
+def at_floor(base: str, venv_dir: Path, report: Report, floor: Optional[Tuple[int, int]]) -> str:
+    """PU5 part 4b: `base` when it is at or above `floor` (or there is none); else '' and a warning why."""
+    if floor is None:
+        return base
+    got = python_minor(base)
+    if got is not None and got >= floor:
+        return base
+    report.add(venv_dir.name, Report.WARN, "not made: its code needs Python %d.%d or newer and %s is %s; OpenFist's own "
+               "Python (which this installer makes when it can reach github.com) is" % (
+                   floor + (base, "Python %d.%d" % got if got else "a Python that does not answer")))
+    return ""
+
+
+def remake_below_floor(venv_dir: Path, base_python: str, report: Report, floor: Tuple[int, int],
+                       have: Optional[Tuple[int, int]], runtime: Any = None) -> str:
+    """PU5 part 4b: a native venv below its code's floor (or whose Python does not answer) is never kept. Where
+    OpenFist's own Python is installed the door's scripts/pyvenvs.py makes it again on it (the old one kept a week in
+    .openfist-python/kept/, put back on red); elsewhere it is set aside into kept/ and made new from `base_python` when
+    that one is at the floor. `base_python` when the venv is ready to be repaired or made; '' when not, said why (the
+    old one then stays where it was). Keep start-stack's ensure_native_venv / Ensure-NativeVenv the same."""
+    said = "Python %d.%d" % have if have else "a Python that does not answer"
+    want = "%d.%d" % floor
+    try:
+        pr = runtime if runtime is not None else _pyruntime()
+        root = Path(pr.ROOT)
+        own = (root / pr.RECORD).is_file()
+    except Exception:  # pylint: disable=broad-except
+        pr, root, own = None, REPO / ".openfist-python", False
+    py = venv_python(venv_dir)
+    if own:
+        say(f"{venv_dir.name} is on {said}, below its code's {want}: made again on OpenFist's own Python")
+        done = run([sys.executable, "-B", str(REPO / "scripts" / "pyruntime.py"), "run", str(REPO / "scripts" / "pyvenvs.py"),
+                    "move", "--venv", venv_dir.name], timeout=3600)
+        now = python_minor(str(py)) if py.is_file() else None
+        if now is not None and now >= floor:
+            report.add(venv_dir.name, Report.OK, f"made again on OpenFist's own Python {now[0]}.{now[1]} (it was on {said})")
+            return base_python
+        tail = ((done.stdout or "") + (done.stderr or "")).strip()[-200:]
+        report.add(venv_dir.name, Report.WARN, f"on {said}, below its code's {want}, and not made again ({tail}); "
+                   "`python scripts/pyruntime.py run scripts/pyvenvs.py status` says why")
+        return ""
+    if not at_floor(base_python, venv_dir, report, floor):
+        return ""
+    aside = root / "kept" / ("%s-%s-%s" % (venv_dir.name.lstrip("."), "%d.%d" % have if have else "unknown",
+                                           time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())))
+    try:
+        if pr is not None and hasattr(pr, "writable"):
+            pr.writable(root)
+        aside.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(str(venv_dir), str(aside))
+    except (OSError, RuntimeError) as exc:
+        report.add(venv_dir.name, Report.WARN, f"on {said}, below its code's {want}, and could not be set aside "
+                   f"({type(exc).__name__}: a program may run from it)")
+        return ""
+    say(f"{venv_dir.name} was on {said}, below its code's {want}: set aside into {aside} and made again")
     return base_python
 
 
@@ -1224,7 +1335,7 @@ def install_native_fallback_venvs(base_python: str, report: Report) -> None:
         return
 
     venv = REPO / ".venv-service"
-    python = ensure_venv(venv, new_venv_base(venv, base_python, report), report, "native service venv")
+    python = ensure_venv(venv, new_venv_base(venv, base_python, report, floor=NATIVE_FLOOR), report, "native service venv")
     if python is not None:
         packages = _requirements_list(service_dir / "requirements.txt")
         done, locked = install_requirements(python, [service_dir / "requirements.txt"]) if packages else (None, "")
@@ -1235,7 +1346,7 @@ def install_native_fallback_venvs(base_python: str, report: Report) -> None:
 
     if (runner_dir / "runner_main.py").is_file():
         venv = REPO / ".venv-runner"
-        python = ensure_venv(venv, new_venv_base(venv, base_python, report), report, "native runner venv")
+        python = ensure_venv(venv, new_venv_base(venv, base_python, report, floor=NATIVE_FLOOR), report, "native runner venv")
         if python is not None:
             packages = _requirements_list(runner_dir / "requirements.txt")
             done, locked = install_requirements(python, [runner_dir / "requirements.txt"]) if packages else (None, "")
