@@ -453,3 +453,16 @@ def test_undoing_a_shipped_change_marks_its_request_reverted(db):
 def test_the_scheduler_ticks_when_a_ship_is_due():
     src = (REPO / "openfist-service" / "scheduler.py").read_text(encoding="utf-8")
     assert "self_loop.active(db_path) or self_loop.ship_due(db_path)" in src
+
+
+def test_a_recheck_that_cannot_start_leaves_the_refusal_standing(monkeypatch):
+    """10bg (found 2026-12-15): run alone, the red-push tests ended 'failed', not 'reverted': `_pyruntime()` imported
+    from ROOT/scripts, a test's tmp folder, and the ModuleNotFoundError escaped the re-check (the full suite hid it: an
+    earlier test had imported pyruntime). A re-check that cannot run blames nothing new."""
+    def boom():
+        raise ModuleNotFoundError("No module named 'pyruntime'")
+    monkeypatch.setattr(L, "_pyruntime", boom)
+    assert L.recheck_red_push("FAILED tests/test_x.py::test_y - AssertionError", lambda m: None) == []
+    src = Path(L.__file__).read_text(encoding="utf-8")
+    body = src[src.index("def _pyruntime("):src.index("def cmd_python(")]
+    assert "ROOT" not in body.split('"""')[-1]                          # pyruntime comes from this checkout, never ROOT

@@ -897,8 +897,11 @@ def recheck_red_push(text: str, log: Callable[[str], None]) -> List[str]:
     """10bc PU3 part 2 (PU2c's rule, for the pre-push hook): the tests a refused push names, run again alone on the
     Python the hook runs on (pyruntime's one pytest door). All pass = flaky: they are returned and the push is tried once
     more; anything else (none named, one red again, no answer) = [] and the refusal stands."""
-    rt = _pyruntime()
-    tests = rt.failed_tests([ln.strip() for ln in text.splitlines()])
+    try:      # 10bg: a re-check that cannot even start (no pyruntime to import) is one that cannot run: the refusal stands
+        rt = _pyruntime()
+        tests = rt.failed_tests([ln.strip() for ln in text.splitlines()])
+    except Exception:  # noqa: BLE001
+        return []
     if not tests:
         return []
     try:
@@ -1204,7 +1207,7 @@ PY_STATE = "python.json"
 
 def _pyruntime() -> Any:
     """scripts/pyruntime.py, a protected path (nothing the night or SI4 builds can change which Python judges it)."""
-    sys.path.insert(0, str(ROOT / "scripts"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # this checkout's scripts/, wherever a caller moved the root
     import pyruntime  # noqa: WPS433
     return pyruntime
 

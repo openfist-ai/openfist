@@ -203,3 +203,33 @@ def test_the_harness_takes_the_flag_and_refuses_to_start_without_him_away():
     assert 'ap.add_argument("--away-only"' in src
     main = src[src.index("def main()"):]
     assert main.index("owner_back(owner_presence(), None)") < main.index("report = run_suite(")
+
+
+# ----------------------------------------------------------------------------- the stdlib shim takes what its callers pass
+def test_every_httpx_call_in_the_harness_uses_arguments_the_shim_accepts():
+    """Found by the CAP1 baseline: typing_guard_active() passed headers= to a shim .get() that had none; the TypeError
+    was swallowed and the typing guard read as off, so the bench refused every desktop run while an editor was open.
+    The class: a keyword the shim does not take. Every call site is checked against the shim's own signature."""
+    import ast
+    import inspect
+    tree = ast.parse((REPO / "scripts" / "bench" / "run_bench.py").read_text(encoding="utf-8"))
+    accepted = {name: set(inspect.signature(getattr(RB._http, name)).parameters) for name in ("get", "post")}
+    seen = 0
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "httpx" and node.func.attr in accepted):
+            seen += 1
+            kws = {k.arg for k in node.keywords if k.arg}
+            assert kws <= accepted[node.func.attr], (node.lineno, kws - accepted[node.func.attr])
+    assert seen >= 6
+
+
+def test_the_typing_guard_is_read_with_the_key(monkeypatch):
+    got = {}
+
+    def fake_do(method, url, payload=None, headers=None, timeout=30.0):
+        got["headers"] = headers
+        return RB._Resp(200, b'{"capability_status": {"typing_guard": "launched"}}')
+    monkeypatch.setattr(RB._http, "_do", staticmethod(fake_do))
+    monkeypatch.setattr(RB, "HOST_KEY", "k")
+    assert RB.typing_guard_active() is True and got["headers"] == {"X-Openfist-Api-Key": "k"}

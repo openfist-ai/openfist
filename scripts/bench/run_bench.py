@@ -104,8 +104,10 @@ class _http:
             raise
 
     @classmethod
-    def get(cls, url: str, timeout: float = 30.0) -> _Resp:
-        return cls._do("GET", url, None, None, timeout)
+    def get(cls, url: str, headers: Optional[Dict[str, str]] = None, timeout: float = 30.0) -> _Resp:
+        # 10bg CAP1: headers too. typing_guard_active() passed the host key as headers= since W1 (S4); this shim had
+        # no such argument, the TypeError was swallowed, and every desktop run read the typing guard as off.
+        return cls._do("GET", url, None, headers, timeout)
 
     @classmethod
     def post(cls, url: str, json: Optional[Dict[str, Any]] = None, headers: Optional[Dict[str, str]] = None, timeout: float = 30.0) -> _Resp:  # noqa: A002
