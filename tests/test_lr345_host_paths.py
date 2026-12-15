@@ -29,6 +29,9 @@ import host_paths as HP  # noqa: E402
 import quiet_spawn  # noqa: E402
 import ui_automation as UIA  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("host-control-agent/*.py",)
+
 AGENT_FILES = sorted(list(AGENT.glob("*.py")) + list((AGENT / "platform_backends").glob("*.py")))
 HOST = io.open(AGENT / "host_control_main.py", encoding="utf-8").read()
 

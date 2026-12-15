@@ -20,6 +20,9 @@ from pathlib import Path
 
 import pytest
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("*",)
+
 REPO = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location("openfist_install_env", REPO / "scripts" / "install.py")
 assert SPEC and SPEC.loader

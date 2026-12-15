@@ -20,6 +20,9 @@ import pyruntime  # noqa: E402
 
 from test_pyruntime import FakeRun  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("*/Dockerfile", "scripts/*", "openfist-service/*.py")
+
 
 def test_every_lock_holds_for_its_requirements_and_its_python():
     problems = pylocks.check()

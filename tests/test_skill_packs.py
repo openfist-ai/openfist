@@ -29,6 +29,9 @@ SKILL_DIR = REPO / "skill-packs"
 sys.path.insert(0, str(REPO / "openfist-service"))
 import skill_packs as sp  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("skill-packs/*.json",)
+
 SKILLS, LOAD_ERRORS = sp.load_skill_packs(SKILL_DIR)
 SKILL_FILES = sorted(SKILL_DIR.glob("*.json"))
 

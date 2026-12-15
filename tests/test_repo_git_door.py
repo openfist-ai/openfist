@@ -19,6 +19,9 @@ import pytest
 
 import repo_git
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("tests/*.py",)
+
 REPO = Path(__file__).resolve().parent.parent
 CHECKOUT_NAMES = {"REPO", "ROOT", "REPO_ROOT"}
 DOOR = "tests/repo_git.py"

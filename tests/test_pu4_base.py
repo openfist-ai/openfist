@@ -38,6 +38,9 @@ import self_improve as si  # noqa: E402
 
 from test_pu3_packages import LOCK_HEAD, OLD, PkgFake, go, night, pk, rep_all  # noqa: E402,F401  -- fixtures
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("*/Dockerfile",)
+
 SVC_HEAD_311 = "# openfist lock: svc; python 3.11; from svc/req.txt; made by python scripts/pylocks.py compile svc\n"
 SVC_OLD = OLD + "tomli==2.0.1\n"      # tomli: a backport 3.11 needs and 3.13 does not
 DOCKERFILE = "# a note\r\nFROM python:3.11.18-slim\r\n\r\nRUN pip install -r requirements.lock.txt\r\n"

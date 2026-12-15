@@ -19,6 +19,9 @@ from pathlib import Path
 
 import pytest
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("scripts/*.sh", "install.sh", "docker-compose*.yml")
+
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = sorted(p for p in (REPO / "scripts").glob("*.sh")) + [p for p in (REPO / "install.sh",) if p.exists()]
 _EMPTY_ASSIGN_RE = re.compile(r"(?:^|[\s;(])(?:local\s+-a\s+|declare\s+-a\s+)?([A-Za-z_][A-Za-z0-9_]*)=\(\s*\)", re.M)

@@ -38,6 +38,9 @@ import projects  # noqa: E402
 import run_marker as RM  # noqa: E402
 import scheduler  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("scripts/*.py", "scripts/*.ps1", "scripts/*.sh")
+
 MAIN = io.open(REPO / "openfist-service" / "openfist_main.py", encoding="utf-8").read()
 PROJECT = "C:\\work\\lamp"                    # a registered project; the bench's folder sits inside it, as on his PC
 BENCH_DIR = PROJECT + "\\host-files\\bench\\task\\r1"

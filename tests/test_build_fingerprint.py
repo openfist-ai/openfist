@@ -28,6 +28,9 @@ SERVICE = REPO / "openfist-service"
 sys.path.insert(0, str(SERVICE))
 import openfist_main as mod  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("openfist-service/static/*",)
+
 
 def _load_comparator():
     path = REPO / "scripts" / "which-build.py"

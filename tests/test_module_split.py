@@ -94,6 +94,9 @@ import doc_memory  # noqa: E402
 import run_render  # noqa: E402
 import intent_alignment  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("*",)
+
 EXTRACTED = {
     "answer_formatting": [
         "_FENCED_SCRIPT_RE", "_SCRIPT_LANG_EXTENSIONS", "_POWERSHELL_LINE_RE",

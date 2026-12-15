@@ -22,6 +22,9 @@ import file_requests as fr  # noqa: E402
 import local_files  # noqa: E402
 import openfist_main as mod  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("openfist-service/*.py",)
+
 D = "C:\\bench\\r1"
 
 

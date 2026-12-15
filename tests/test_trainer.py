@@ -24,6 +24,9 @@ import distill as D  # noqa: E402
 import trainer as T  # noqa: E402
 import trainer_setup as S  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("openfist-service/*.py",)
+
 
 def run(coro):
     return asyncio.run(coro)

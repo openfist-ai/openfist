@@ -21,6 +21,9 @@ import pytest
 import repo_git
 import sqlite_conn
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("*.py",)
+
 REPO = Path(__file__).resolve().parent.parent
 
 

@@ -202,6 +202,11 @@ def pytest_sessionfinish(session: Any, exitstatus: int) -> None:
 # files, every test file that names a changed module or file, and a short always-run set. A change to a hub (the big
 # mains, the fakes, this file, pytest.ini, requirements) still runs everything, and the release sync runs the whole
 # suite on every snapshot before it publishes. OPENFIST_PREPUSH_SCOPE=full forces the whole suite.
+# 10be NA2 (2026-12-15): a whole-tree scanner (a test that reads every file of a folder, e.g. every service module)
+# names none of them, so a change it would catch did not select it (c918e6a, 8aafa4b: red only in the release sync).
+# Such a module declares what it scans, `PREPUSH_SCANS = ("openfist-service/*.py", ...)`, and is selected whenever a
+# changed path matches one of those patterns; `tests/test_prepush_scope.py` finds every scanner by its AST and fails
+# on one that declares nothing.
 PREPUSH_HUBS = ("openfist-service/openfist_main.py", "host-control-agent/host_control_main.py", "openfist-runner/runner_main.py",
                 "tests/conftest.py", "tests/integration/fakes.py", "tests/integration/test_agent_loop.py",
                 "tests/openfist_import_stubs.py", "pytest.ini")
@@ -216,6 +221,30 @@ def prepush_changed(repo: Path) -> Optional[List[str]]:
     except Exception:  # noqa: BLE001
         return None
     return [ln.strip().replace("\\", "/") for ln in out.splitlines() if ln.strip()]
+
+
+def prepush_scans(text: str) -> Optional[tuple]:
+    """A test module's `PREPUSH_SCANS` (10be NA2): fnmatch patterns over repo paths with forward slashes (`*` crosses
+    folders), as a literal tuple or list of strings, or the name of one assigned at module level. None when absent."""
+    import ast as _ast
+    if "PREPUSH_SCANS" not in text:
+        return None
+    try:
+        tree = _ast.parse(text.lstrip("\ufeff"))
+    except SyntaxError:
+        return None
+    consts = {node.targets[0].id: node.value for node in tree.body
+              if isinstance(node, _ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], _ast.Name)}
+    value = consts.get("PREPUSH_SCANS")
+    if isinstance(value, _ast.Name):
+        value = consts.get(value.id)
+    try:
+        got = _ast.literal_eval(value) if value is not None else None
+    except ValueError:
+        return None
+    if isinstance(got, (tuple, list)) and got and all(isinstance(p, str) and p for p in got):
+        return tuple(got)
+    return None
 
 
 def prepush_scope(changed: Optional[List[str]], repo: Path) -> Optional[set]:
@@ -234,8 +263,14 @@ def prepush_scope(changed: Optional[List[str]], repo: Path) -> Optional[set]:
         else:
             names.add(base[:-3] if base.endswith(".py") else base)
     pattern = _re.compile(r"(?<!\w)(?:" + "|".join(_re.escape(n) for n in sorted(names)) + r")(?!\w)") if names else None
+    import fnmatch as _fn
     for f in sorted((repo / "tests").rglob("test_*.py")):
-        if pattern is not None and pattern.search(f.read_text(encoding="utf-8", errors="ignore")):
+        text = f.read_text(encoding="utf-8", errors="ignore")
+        if pattern is not None and pattern.search(text):
+            keep.add(f.relative_to(repo).as_posix())
+            continue
+        scans = prepush_scans(text)
+        if scans and any(_fn.fnmatchcase(p, s) for p in changed for s in scans):
             keep.add(f.relative_to(repo).as_posix())
     return keep
 

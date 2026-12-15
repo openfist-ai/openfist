@@ -37,6 +37,9 @@ import self_change as SC  # noqa: E402
 import self_improve as si  # noqa: E402
 import self_loop as S  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("openfist-service/*.py", "host-control-agent/*.py")
+
 NIGHT = datetime(2026, 12, 9, 11, 0, tzinfo=timezone.utc)    # 03:00 in Los Angeles
 DAY = datetime(2026, 12, 9, 20, 0, tzinfo=timezone.utc)      # 12:00 in Los Angeles
 

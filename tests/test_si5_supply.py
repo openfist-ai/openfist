@@ -20,6 +20,9 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "openfist-service"))
 import distill as D  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("openfist-service/*.py", "scripts/*.py", "host-control-agent/*.py")
+
 
 def _calls(db, run_id, *answers, profile="verdict", created_at=None):
     with sqlite_conn.connect(db) as c:

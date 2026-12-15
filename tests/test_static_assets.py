@@ -20,6 +20,9 @@ STATIC = SERVICE / "static"
 sys.path.insert(0, str(SERVICE))
 import static_assets  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("openfist-service/static/*.html",)
+
 MAIN = (SERVICE / "openfist_main.py").read_text(encoding="utf-8")
 EXPLICIT = set(re.findall(r'@app\.get\("/static/([^"{}]+)"', MAIN))
 _REF = re.compile(r'(?:src|href)\s*=\s*["\']/static/([^"\'?#]+)')

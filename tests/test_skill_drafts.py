@@ -13,6 +13,9 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "openfist-service"))
 import skill_packs as sp  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("skill-packs/*",)
+
 SHIPPED, _ = sp.load_skill_packs(REPO / "skill-packs")
 
 

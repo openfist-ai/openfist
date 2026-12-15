@@ -20,6 +20,9 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "openfist-service"))
 import claude_code_lane as CC  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("openfist-service/*", "host-control-agent/*", "scripts/*")
+
 _spec = importlib.util.spec_from_file_location("claude_code_host_11fw", REPO / "host-control-agent" / "claude_code.py")
 H = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(H)

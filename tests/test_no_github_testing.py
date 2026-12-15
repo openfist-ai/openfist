@@ -6,6 +6,9 @@ the guarantee is here, structurally: no workflow in this repo runs a test suite,
 import re
 from pathlib import Path
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("*.yml", "*.yaml")
+
 ROOT = Path(__file__).resolve().parent.parent
 TESTING = re.compile(r"\bpytest\b|\bunittest\b|\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b|\bgo\s+test\b|\bcargo\s+test\b|\bdotnet\s+test\b", re.I)
 

@@ -36,6 +36,9 @@ import ledger  # noqa: E402
 import loop as L  # noqa: E402
 import self_loop as S  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("scripts/*", "openfist-service/*", "host-control-agent/*")
+
 EXE = "python.exe" if os.name == "nt" else "bin/python3"
 URL = "https://releases.example.test/python-build-standalone/cpython-{v}-install_only.tar.gz"
 

@@ -33,6 +33,9 @@ SOURCE_GLOBS = (
     "**/Dockerfile", "tls/Caddyfile", ".env.example", "capabilities/*.json",
 )
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = SOURCE_GLOBS
+
 
 def tracked_sources() -> list[Path]:
     files: list[Path] = []

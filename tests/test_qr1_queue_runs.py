@@ -27,6 +27,9 @@ import job_tools  # noqa: E402
 import queue_runs as Q  # noqa: E402
 import tool_specs  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("host-control-agent/*.py", "openfist-service/*.py", "openfist-runner/*.py", "scripts/*.py")
+
 HOST_MAIN = io.open(AGENT_DIR / "host_control_main.py", encoding="utf-8").read()
 NOON = datetime(2026, 12, 15, 12, 0).timestamp()
 NIGHT = datetime(2026, 12, 16, 2, 0).timestamp()

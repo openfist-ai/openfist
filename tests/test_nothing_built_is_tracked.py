@@ -9,6 +9,9 @@ from pathlib import Path
 
 import repo_git
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("*",)
+
 REPO = Path(__file__).resolve().parent.parent
 _BUILT = re.compile(r"(^|/)(\.venv[^/]*|__pycache__|node_modules|site-packages)/|\.pyc$|(^|/)pyvenv\.cfg$")
 

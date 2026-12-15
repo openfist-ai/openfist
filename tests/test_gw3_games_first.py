@@ -31,6 +31,9 @@ import self_change as SC  # noqa: E402
 import self_loop as S  # noqa: E402
 import loop as L  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("openfist-service/*.py",)
+
 QUIET = {"ok": True, "quick": True, "gpu": {"util": 3.0, "mem_used_mb": 2100.0, "mem_total_mb": 24576.0}, "running": []}
 BUSY = {"ok": True, "quick": True, "gpu": {"util": 71.0, "mem_used_mb": 21000.0, "mem_total_mb": 24576.0}, "running": []}
 GAME = {"ok": True, "source": "windows counters", "processes": [

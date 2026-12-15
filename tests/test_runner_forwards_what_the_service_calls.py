@@ -10,6 +10,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("openfist-service/*.py",)
+
 REPO = Path(__file__).resolve().parent.parent
 RUNNER = (REPO / "openfist-runner" / "runner_main.py").read_text(encoding="utf-8")
 SETS = ("RELEASED_HOST_TOOLS", "ALWAYS_ALLOWED_HOST_TOOLS", "OWNER_LANE_HOST_TOOLS", "OWNER_DIAGNOSIS_HOST_TOOLS",

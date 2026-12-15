@@ -21,6 +21,9 @@ sys.path.insert(0, str(REPO / "host-control-agent"))
 
 import quiet_spawn  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("host-control-agent/*.py",)
+
 # Files that spawn processes ON THE OWNER'S DESKTOP. The service and runner are Linux containers
 # with no desktop to flash at, so they are not in scope.
 GUARDED = [

@@ -37,6 +37,9 @@ import scheduler as sc  # noqa: E402
 import self_loop  # noqa: E402
 import sqlite_conn  # noqa: E402 -- its `with` block closes the connection
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("openfist-service/*.py",)
+
 # the words the 12-13 Python step's log ended with, as the ticker read them back
 LOG_TEXT = ("[2026-12-13T10:45:51Z] Python 3.13.15 -> 3.13.18: the suite was green on it; "
             "`python scripts/pyruntime.py rollback` goes back")

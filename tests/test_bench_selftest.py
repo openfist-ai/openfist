@@ -225,6 +225,9 @@ def test_the_markdown_report_names_the_task_and_the_category():
 import json as _json
 import re as _re
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("skill-packs/*.json",)
+
 _TASKS = _json.loads((Path(__file__).resolve().parent.parent / "scripts" / "bench" / "tasks.json").read_text(encoding="utf-8"))["tasks"]
 _HARNESS = (Path(__file__).resolve().parent.parent / "scripts" / "bench" / "run_bench.py").read_text(encoding="utf-8")
 

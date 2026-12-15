@@ -17,6 +17,9 @@ sys.path.insert(0, str(VOICE))
 
 import tts_process  # noqa: E402  (stdlib only)
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("openfist-voice/*.py",)
+
 STAND_IN = r'''
 import sys, http.server
 class H(http.server.BaseHTTPRequestHandler):

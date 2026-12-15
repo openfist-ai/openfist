@@ -36,6 +36,9 @@ import pytest
 
 import repo_git
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("*.py", "*.ps1", "*.psm1", "*.sh", "*.bat", "*.cmd", "scripts/git-hooks/*")
+
 REPO = Path(__file__).resolve().parent.parent
 TREES = ("tests", "scripts", "host-control-agent", "openfist-service")
 Floor = Tuple[int, int]

@@ -21,6 +21,9 @@ import kill_switch as K  # noqa: E402
 import scheduler  # noqa: E402
 import task_engine  # noqa: E402
 
+# 10be NA2: what this module scans, as repo paths (`*` crosses folders); a pre-push runs it when a change matches.
+PREPUSH_SCANS = ("openfist-service/*.py",)
+
 MAIN = io.open(REPO / "openfist-service" / "openfist_main.py", encoding="utf-8").read()
 HOST = io.open(REPO / "host-control-agent" / "host_control_main.py", encoding="utf-8").read()
 UI = io.open(REPO / "openfist-service" / "static" / "main-ui.js", encoding="utf-8").read()
