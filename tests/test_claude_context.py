@@ -157,6 +157,35 @@ def test_the_next_line_is_the_plans_hand_over_line_never_a_blank_one(env):
         conn.close()
 
 
+def test_a_repos_own_records_file_indexes_its_docs_by_their_path_and_nothing_outside(env, tmp_path):
+    """11fq CC6: a project of the owner's keeps its records under docs/. `.openfist-records` names them; a section is cited by its path
+    in the repo so Claude reads the right lines; a pattern out of the repo (absolute, a drive, `..`) is never followed."""
+    repo = env["repo"]
+    (repo / "docs").mkdir()
+    (repo / "docs" / "STATUS.md").write_text("# Status\n\n## V1920 flicker\nThe floating origin moves every 256 m.\n", encoding="utf-8")
+    (repo / "docs" / "LOG_REVIEW.md").write_text("# Logs\n\n## Flicker\nORIGIN_FRAMES low_frames above 0.\n", encoding="utf-8")
+    outside = tmp_path / "secret_notes"
+    outside.mkdir()
+    (outside / "PLAN_private.md").write_text("# Private\n\n## keys\nnever indexed\n", encoding="utf-8")
+    (repo / C.RECORDS_FILE).write_text(
+        "# the project's records\ndocs/STATUS.md\ndocs/LOG_*.md  # the alarms\n\n../secret_notes/*.md\n"
+        + str(outside / "PLAN_private.md") + "\nC:/Windows/*.md\ndocs\\STATUS.md\n", encoding="utf-8")
+    assert C.repo_record_globs(str(repo)) == ["docs/STATUS.md", "docs/LOG_*.md"]
+    got = C.connect(str(repo))
+    assert got["records"] == ["REQUIREMENTS.md", "PLAN.md", "docs/STATUS.md", "docs/LOG_REVIEW.md"]
+    conn = C._db()
+    try:
+        root = C.norm_root(repo)
+        files = {r[0] for r in conn.execute("SELECT DISTINCT file FROM sections WHERE root=?", (root,))}
+        assert files == {"REQUIREMENTS.md", "PLAN.md", "docs/STATUS.md", "docs/LOG_REVIEW.md"}
+        hit = C.relevant_sections(conn, root, "why does the floating origin flicker every 256 m")
+        assert hit and hit[0]["file"] == "docs/STATUS.md"
+        assert C.clip_section(hit[0], 2000).startswith("[docs/STATUS.md:3-4]")
+        assert not any("never indexed" in r[0] for r in conn.execute("SELECT body FROM sections WHERE root=?", (root,)))
+    finally:
+        conn.close()
+
+
 def test_stop_and_postcompact_store_but_add_nothing(env, tmp_path):
     C.connect(str(env["repo"]))
     out = hook("Stop", env["repo"], last_assistant_message="Done.\n- Decision: the brief stays under 2,000 tokens by default.")

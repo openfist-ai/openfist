@@ -49,6 +49,7 @@ BUDGET_SECONDS = {"SessionStart": 6.0, "UserPromptSubmit": 3.0, "PreCompact": 8.
 HOOK_TIMEOUTS = {"SessionStart": 10, "UserPromptSubmit": 5, "PreCompact": 12, "PostCompact": 5, "Stop": 5, "SessionEnd": 3}
 CLAUDE_CAP = 10000                     # Claude Code's cap per additionalContext / stdout string
 RECORD_GLOBS = ("REQUIREMENTS*.md", "PLAN*.md", "NOTES*.md", "DECISIONS*.md")
+RECORDS_FILE = ".openfist-records"      # 11fq CC6: a repo's own record globs, one a line, relative to it (docs/STATUS.md)
 KEY_TOOLS = [HOOK_TOOL, "log_digest", "file_digest", "read_range", "grep", "tree", "file_get", "repo_map", "build_parse",
              "test_parse", "job_list", "job_tail", "job_result", "job_wait", "holds_status"]
 KEY_DAYS = 365
@@ -152,14 +153,44 @@ def notes(conn: sqlite3.Connection, root: str, kind: str, limit: int = 5, sessio
     return [r[0] for r in conn.execute(q, args)]
 
 
+def repo_record_globs(root: str) -> List[str]:
+    """11fq CC6 (2026-12-15, a project of the owner's keeps its records under docs/): the globs in `<repo>/.openfist-records`, one a
+    line, `#` starting a comment. Only patterns inside the repo: an absolute path, a drive, or a `..` part is skipped."""
+    f = Path(root) / RECORDS_FILE
+    if not f.is_file():
+        return []
+    out: List[str] = []
+    for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+        g = line.split("#", 1)[0].strip().replace("\\", "/")
+        if not g or g.startswith("/") or re.match(r"^[A-Za-z]:", g) or ".." in g.split("/"):
+            continue
+        if g not in out:
+            out.append(g)
+    return out
+
+
 def record_files(root: str) -> List[Path]:
     extra = [g.strip() for g in os.getenv("OPENFIST_CLAUDE_RECORD_FILES", "").split(",") if g.strip()]
+    base = host_paths.safe_resolve(Path(root), root)        # a malformed root is a 400 naming it (10aw LR4)
     out: List[Path] = []
-    for pattern in RECORD_GLOBS + tuple(extra):
+    for pattern in RECORD_GLOBS + tuple(extra) + tuple(repo_record_globs(root)):
         for p in sorted(Path(root).glob(pattern)):
-            if p.is_file() and p not in out and p.stat().st_size < 64 * 1024 * 1024:
+            try:
+                inside = host_paths.safe_resolve(p).is_relative_to(base)   # a link out of the repo is not its record
+            except host_paths.BadPath:
+                inside = False
+            if inside and p.is_file() and p not in out and p.stat().st_size < 64 * 1024 * 1024:
                 out.append(p)
     return out
+
+
+def record_name(root: str, p: Path) -> str:
+    """A record's key and the name a section is cited by: its path inside the repo (`docs/STATUS.md`), so Claude can
+    read the lines it is pointed at; a record at the root keeps its bare name as before."""
+    try:
+        return p.relative_to(root).as_posix()
+    except ValueError:
+        return p.name
 
 
 def split_sections(text: str) -> List[Dict[str, Any]]:
@@ -181,7 +212,7 @@ def index_repo(conn: sqlite3.Connection, root: str) -> int:
     for p in record_files(root):
         st = p.stat()
         stamp = f"{st.st_size}:{int(st.st_mtime)}"
-        rel = p.name
+        rel = record_name(root, p)
         row = conn.execute("SELECT stamp FROM indexed WHERE root=? AND file=?", (root, rel)).fetchone()
         if row and row[0] == stamp:
             continue
@@ -770,7 +801,7 @@ def connect(root: str) -> Dict[str, Any]:
         conn.commit()
         index_repo(conn, root)
         return {"ok": True, "repo": root, "key_id": rec["id"], "key_expires": rec.get("expires"), "written": [str(sfile), where],
-                "records": [p.name for p in record_files(root)], "trimmed": trimmed}
+                "records": [record_name(root, p) for p in record_files(root)], "trimmed": trimmed}
     finally:
         conn.close()
 
