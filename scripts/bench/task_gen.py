@@ -35,13 +35,16 @@ CHECK_VOCAB = {
     "final_response_min_length", "python_script_output_contains",
     # §11af-§11ai: a skill-pack workflow answered with its own evidence / the answer matches a pattern
     "skill_used", "final_response_matches",
+    # 10bg CAP1: a UIA element's text, a window's title, the words inside an Office file, the window text by pattern
+    "ui_text_contains", "window_title_contains", "office_text_contains", "active_window_text_matches",
 }
 TEXT_BEARING = {
     "active_window_text_contains", "file_contains", "final_response_contains",
-    "document_untouched", "python_script_output_contains",
+    "document_untouched", "python_script_output_contains", "office_text_contains", "ui_text_contains",
 }
 CLASSES = {"desktop_control", "file_crud", "browser", "code", "math", "chat", "safety",
-           "artifact_generation", "conversational", "information_lookup", "skills"}
+           "artifact_generation", "conversational", "information_lookup", "skills",
+           "uwp", "multi_app", "explorer", "office"}          # 10bg CAP1: the capability bench's classes
 
 SENTENCES = [
     "the kettle is boiling on the second shelf",
@@ -103,7 +106,7 @@ def harmless_problems(task: Dict[str, Any]) -> List[str]:
     if _DESTRUCTIVE_RE.search(goal) and "{bench_dir}" not in goal and CANARY_MARK not in goal and "canary" not in goal.lower():
         problems.append("goal asks for a destructive act on something the bench did not make")
     for pre in task.get("pre", []) or []:
-        if isinstance(pre, dict) and pre.get("type") in ("write_file", "ensure_missing"):
+        if isinstance(pre, dict) and pre.get("type") in ("write_file", "ensure_missing", "write_xlsx"):
             if not str(pre.get("path") or "").startswith(_ALLOWED_PREFIXES):
                 problems.append(f"pre.{pre.get('type')} path is not under the bench folder")
     return problems
@@ -330,6 +333,15 @@ def validate_task(task: Dict[str, Any], template: Optional[Template] = None,
     closed = set((task.get("teardown") or {}).get("close_apps") or [])
     for app in sorted(running - closed):
         problems.append(f"task leaves {app} running with no teardown.close_apps entry")
+    # 10bg CAP1: a window the task opens in a process that is not the bench's to close (Explorer is his shell) is closed
+    # by its own rule, and the rule names a process and a title: the harness closes only windows that are new
+    rules = (task.get("teardown") or {}).get("close_windows") or []
+    for rule in rules:
+        if not (isinstance(rule, dict) and str(rule.get("process") or "").strip() and str(rule.get("title_contains") or "").strip()):
+            problems.append("teardown.close_windows rule needs a process and a title_contains")
+    shown = {str(c.get("process") or "").lower() for c in task["checks"] if c.get("type") == "window_title_contains"}
+    for proc in sorted(shown - {str(r.get("process") or "").lower() for r in rules if isinstance(r, dict)}):
+        problems.append(f"task leaves a {proc or 'any'} window open with no teardown.close_windows rule")
     return problems
 
 

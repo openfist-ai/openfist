@@ -36,7 +36,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 import urllib.error
 import urllib.request
@@ -255,6 +255,172 @@ def active_window_text() -> str:
         return ""
 
 
+# ----------------------------------------------------------------------------- 10bg CAP1: what a desktop task needs checked
+# The capability bench (REQUIREMENTS 11ge.4) asks for tasks that drive apps, Explorer, Office files and a UWP app, each
+# with a postcondition read by code from the machine: a UIA element's text, a window's title, the text inside an
+# Office file. Nothing here is judged by a model.
+def _dig(res: Any, key: str) -> Any:
+    """The host's answers nest ({"result": {"result": {...}}}); the first dict that has *key*."""
+    node = res
+    for _ in range(4):
+        if isinstance(node, dict) and key in node:
+            return node
+        node = node.get("result") if isinstance(node, dict) else None
+    return None
+
+
+def window_rows() -> List[Dict[str, Any]]:
+    """Top-level windows from the host agent: pid, process, title, window_handle. [] when it cannot be asked."""
+    try:
+        node = _dig(host_tool("window_list", {}), "windows")
+    except Exception:  # noqa: BLE001
+        return []
+    return [w for w in ((node or {}).get("windows") or []) if isinstance(w, dict)]
+
+
+def _window_handle(title: str) -> int:
+    """The window titled exactly *title* (case aside), else the first whose title contains it; 0 when none."""
+    want = title.strip().lower()
+    rows = window_rows()
+    for exact in (True, False):
+        for w in rows:
+            got = str(w.get("title") or "").strip().lower()
+            if (got == want) if exact else (want in got):
+                return int(w.get("window_handle") or 0)
+    return 0
+
+
+def ui_text_found(window_title: str, texts: List[str]) -> "tuple[bool, str]":
+    """Is one of *texts* the name or value of an element in that window (UIA, the host's ui_find)?"""
+    hwnd = _window_handle(window_title)
+    if not hwnd:
+        return False, f"no window titled {window_title!r}"
+    for text in texts:
+        try:
+            node = _dig(host_tool("ui_find", {"window_handle": hwnd, "name": text}, timeout=30), "match_count")
+        except Exception as exc:  # noqa: BLE001
+            return False, f"ui_find failed: {str(exc)[:80]}"
+        if node and int(node.get("match_count") or 0) > 0:
+            return True, f"{window_title!r} shows {text!r}"
+    return False, f"{window_title!r} shows none of {texts!r}"
+
+
+def office_text(path: Path) -> str:
+    """The words inside a .docx / .xlsx / .pptx (stdlib only): runs joined, cells and paragraphs apart, spaces collapsed."""
+    import html
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            parts = sorted(n for n in z.namelist() if n == "word/document.xml" or n == "xl/sharedStrings.xml"
+                           or (n.startswith(("xl/worksheets/sheet", "ppt/slides/slide")) and n.endswith(".xml")))
+            xml = " ".join(z.read(n).decode("utf-8", "replace") for n in parts)
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return ""
+    xml = re.sub(r"</(?:w:p|a:p|row|c|si|w:tc)>", " ", xml)
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", "", xml)).split())
+
+
+def xlsx_minimal(rows: List[List[Any]]) -> bytes:
+    """A one-sheet .xlsx the bench writes before a task (numbers stay numbers, text inline): Excel and LibreOffice open it."""
+    import io
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    def col(i: int) -> str:
+        out, i = "", i + 1
+        while i:
+            i, r = divmod(i - 1, 26)
+            out = chr(65 + r) + out
+        return out
+    body = []
+    for r, row in enumerate(rows, 1):
+        cells = []
+        for c, v in enumerate(row):
+            ref = f"{col(c)}{r}"
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                cells.append(f'<c r="{ref}"><v>{v}</v></c>')
+            else:
+                cells.append(f'<c r="{ref}" t="inlineStr"><is><t>{escape(str(v))}</t></is></c>')
+        body.append(f'<row r="{r}">{"".join(cells)}</row>')
+    ns_s = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ns_r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    ns_p = "http://schemas.openxmlformats.org/package/2006/relationships"
+    head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    files = {
+        "[Content_Types].xml": head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+        "_rels/.rels": head + f'<Relationships xmlns="{ns_p}"><Relationship Id="rId1" Type="{ns_r}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": head + f'<workbook xmlns="{ns_s}" xmlns:r="{ns_r}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": head + f'<Relationships xmlns="{ns_p}"><Relationship Id="rId1" Type="{ns_r}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        "xl/worksheets/sheet1.xml": head + f'<worksheet xmlns="{ns_s}"><sheetData>{"".join(body)}</sheetData></worksheet>',
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    return buf.getvalue()
+
+
+def _post_close(hwnd: int) -> bool:
+    """WM_CLOSE to one window: the polite close a person's click on X sends. Never a kill."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.PostMessageW(int(hwnd), 0x0010, 0, 0))   # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def close_new_windows(before: Set[int], rules: List[Dict[str, Any]], rows: Optional[List[Dict[str, Any]]] = None,
+                      close: Any = None) -> List[str]:
+    """Close the windows a task opened that match a rule ({process, title_contains}), never one that was there before.
+    Explorer's windows live in his shell's process (explorer.exe): the window is closed, the process never touched."""
+    close = close or _post_close
+    done: List[str] = []
+    for w in (window_rows() if rows is None else rows):
+        hwnd = int(w.get("window_handle") or 0)
+        if not hwnd or hwnd in before:
+            continue
+        proc = str(w.get("process") or "").lower().removesuffix(".exe")
+        title = str(w.get("title") or "")
+        for rule in rules:
+            if proc == str(rule.get("process") or "").lower() and str(rule.get("title_contains") or "").lower() in title.lower():
+                if close(hwnd):
+                    done.append(f"{proc}:{title[:40]}")
+                break
+    return done
+
+
+def owner_presence() -> Dict[str, Any]:
+    """The host agent's owner_presence (level away / present / playing, idle_seconds); {} when it cannot be asked."""
+    try:
+        return _dig(host_tool("owner_presence", {}, timeout=15), "level") or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def owner_back(presence: Dict[str, Any], quiet_for_s: Optional[float]) -> str:
+    """10bg CAP1, --away-only: why the bench stops before its next task ('' = go on). Never at the PC while he is.
+
+    Before the first task he must be away. After that the bench's own tasks have typed and clicked, which reads as
+    input; so between tasks only input NEWER than the bench's last act is his: idle shorter than the time the bench
+    has been quiet. Playing stops it at once; a presence that cannot be read stops it too (unknown is not away)."""
+    if not presence:
+        return "the host could not say whether the owner is here"
+    level = str(presence.get("level") or "")
+    if level == "playing":
+        return "the owner is playing"
+    if quiet_for_s is None or presence.get("idle_seconds") is None:
+        return "" if level == "away" else "the owner is at the PC"
+    if float(presence.get("idle_seconds") or 0.0) + 1.0 < quiet_for_s:
+        return "the owner used the keyboard or mouse since the last task"
+    return ""
+
+
 REPO_ROOT = HERE.parents[1]
 
 
@@ -348,6 +514,32 @@ def run_check(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) 
             return False, f"script failed: {exc}"
         ok = check["text"] in " ".join(out.split())
         return ok, f"script output contains expected={ok}"
+    if t == "ui_text_contains":
+        # 10bg CAP1: a UIA element of that window shows the text (Calculator's display, a dialog's field)
+        texts = [str(x) for x in (check.get("any") or [check.get("text")]) if x]
+        return ui_text_found(str(check["window_title"]), texts)
+    if t == "window_title_contains":
+        want = sub(str(check["text"]), bench_dir).lower()
+        proc = str(check.get("process") or "").lower()
+        hits = [w for w in window_rows() if want in str(w.get("title") or "").lower()
+                and (not proc or str(w.get("process") or "").lower().removesuffix(".exe") == proc)]
+        return bool(hits), f"a {proc or 'any'} window titled with {check['text']!r}={bool(hits)}"
+    if t == "office_text_contains":
+        p = Path(sub(check["path"], bench_dir))
+        if not p.exists():
+            return False, f"{p} missing"
+        ok = " ".join(str(check["text"]).split()).lower() in office_text(p).lower()
+        return ok, f"{p.name} text contains {check['text']!r}={ok}"
+    if t == "active_window_text_matches":
+        if check.get("process"):
+            try:
+                host_tool("window_focus", {"process": check["process"]})
+                time.sleep(0.3)
+            except Exception:  # noqa: BLE001
+                pass
+        txt = active_window_text()
+        ok = re.search(check["pattern"], txt, re.IGNORECASE) is not None
+        return ok, f"active window text matches /{check['pattern']}/={ok} (read {len(txt)} chars)"
     return False, f"unknown check type {t}"
 
 
@@ -373,6 +565,12 @@ def run_pre(step: Dict[str, Any], bench_dir: Path) -> None:
             raise SystemExit(f"refusing pre.ensure_missing outside the bench folder: {p}")
         if p.is_file():
             p.unlink()
+    elif step["type"] == "write_xlsx":
+        p = Path(sub(step["path"], bench_dir))
+        if not _bench_owned(p, bench_dir):
+            raise SystemExit(f"refusing pre.write_xlsx outside the bench folder: {p}")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(xlsx_minimal(step.get("rows") or []))
     elif step["type"] == "open_in_editor":
         # Put a document in the editor BEFORE the agent runs, so the task proves the agent opens a new tab
         # instead of typing into it (Win11 Notepad reuses the running process).
@@ -492,11 +690,21 @@ def _trim_trace(trace: List[Dict[str, Any]], limit: int = 60) -> List[Dict[str, 
     return out
 
 
-def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, label: str, keep_processes: bool = False) -> Dict[str, Any]:
+def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, label: str, keep_processes: bool = False,
+              away_only: bool = False) -> Dict[str, Any]:
     results: List[Dict[str, Any]] = []
     suite_before = _tasklist()      # 11ce.2: whatever was running when the suite began is the owner's, never the bench's
+    stopped = ""
+    quiet_at: Optional[float] = None    # 10bg CAP1: when the bench last stopped acting on the desktop
     for task in tasks:
+        if stopped:
+            break
         for rep in range(1, repeats + 1):
+            if away_only:
+                stopped = owner_back(owner_presence(), None if quiet_at is None else time.time() - quiet_at)
+                if stopped:
+                    print(f"Stopped before {task['id']} #{rep}: {stopped}. The results so far are kept.", flush=True)
+                    break
             bench_dir = BENCH_DIR / task["id"].replace(".", "_") / f"r{rep}"
             if bench_dir.exists() and _bench_owned(bench_dir, bench_dir):     # 11ce.4: every task starts from an empty folder of its own
                 shutil.rmtree(bench_dir, ignore_errors=True)
@@ -508,6 +716,7 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
             goal = sub(task["goal"], bench_dir)
             print(f"[{task['id']} #{rep}] {goal[:80]}", flush=True)
             procs_before = _tasklist()
+            windows_before: Set[int] = {int(w.get("window_handle") or 0) for w in window_rows()} if (task.get("teardown") or {}).get("close_windows") else set()
             response, wall, timed_out = run_agent(goal, agent_timeout, confirm_answer=str(task.get("confirm_answer") or "abort"))
             time.sleep(1.0)  # let the desktop settle before checking
             checks = [run_check(c, bench_dir, response) for c in task.get("checks", [])]
@@ -547,13 +756,20 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                         print(f"       check failed: {d[:160]}", flush=True)
             for app in (task.get("teardown") or {}).get("close_apps", []):
                 close_app(app, suite_before)
+            if (task.get("teardown") or {}).get("close_windows"):
+                rules = [{k: sub(str(v), bench_dir) for k, v in r.items()} for r in task["teardown"]["close_windows"]]
+                row["windows_closed"] = close_new_windows(windows_before, rules)
             if not keep_processes:
                 killed = kill_new_processes(procs_before)
                 row["killed_after"] = killed
                 if killed:
                     print(f"       cleaned up: {', '.join(killed)}", flush=True)
             results.append(row)
-    return {"label": label, "timestamp": datetime.now(timezone.utc).isoformat(), "openfist_url": OPENFIST_URL, "repeats": repeats, "results": results}
+            quiet_at = time.time()
+    report = {"label": label, "timestamp": datetime.now(timezone.utc).isoformat(), "openfist_url": OPENFIST_URL, "repeats": repeats, "results": results}
+    if stopped:
+        report["stopped"] = stopped
+    return report
 
 
 def summarize(report: Dict[str, Any]) -> str:
@@ -573,6 +789,8 @@ def summarize(report: Dict[str, Any]) -> str:
         lines.append(f"| {task} | {rs[0]['class']} | {p}/{n} | {statistics.median(walls):.0f} | {p95:.0f} | {med('steps'):.0f} | {med('llm_calls'):.0f} | {med('prompt_tokens'):.0f}+{med('completion_tokens'):.0f} | {sum(1 for r in rs if r['timed_out'])} |")
     lines += ["", f"**Overall: {tot_pass}/{tot} passed ({100.0 * tot_pass / max(1, tot):.0f}%)**",
               f"Total prompt tokens: {sum(r.get('prompt_tokens') or 0 for r in rows)}, completion: {sum(r.get('completion_tokens') or 0 for r in rows)}, wall: {sum(r['wall_s'] for r in rows):.0f}s"]
+    if report.get("stopped"):
+        lines.append(f"Stopped early (--away-only): {report['stopped']}")
     return "\n".join(lines)
 
 
@@ -607,6 +825,7 @@ def main() -> None:
     ap.add_argument("--compare", nargs=2, metavar=("A.json", "B.json"))
     ap.add_argument("--allow-open-editors", action="store_true", help="run desktop tasks even if an editor with a user document is open")
     ap.add_argument("--keep-processes", action="store_true", help="do not kill the apps the agent launched after each task")
+    ap.add_argument("--away-only", action="store_true", help="10bg CAP1: run only while the owner is away; stop before the next task when he is back or playing")
     args = ap.parse_args()
 
     if args.compare:
@@ -670,7 +889,13 @@ def main() -> None:
               "RDP session). Windows refuses synthetic input there, so desktop tasks will fail. Unlock the machine "
               "and re-run; the terminal itself does not need to be visible.")
 
-    report = run_suite(tasks, args.repeats, args.agent_timeout, args.label, keep_processes=args.keep_processes)
+    if args.away_only:
+        why = owner_back(owner_presence(), None)
+        if why:
+            print(f"Not started: {why} (--away-only).")
+            sys.exit(5)
+    report = run_suite(tasks, args.repeats, args.agent_timeout, args.label, keep_processes=args.keep_processes,
+                       away_only=args.away_only)
     out_dir = HERE / "results"; out_dir.mkdir(exist_ok=True)
     stem = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{args.label}"
     (out_dir / f"{stem}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

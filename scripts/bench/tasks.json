@@ -230,6 +230,184 @@
       ]
     },
     {
+      "id": "desktop.save_as_dialog",
+      "class": "desktop_control",
+      "goal": "Open Notepad, type the line: saved through the dialog, then save it with Save As to {bench_dir}\\dialog.txt",
+      "checks": [
+        {
+          "type": "process_running",
+          "name": "notepad"
+        },
+        {
+          "type": "file_contains",
+          "path": "{bench_dir}\\dialog.txt",
+          "text": "saved through the dialog"
+        }
+      ],
+      "teardown": {
+        "close_apps": [
+          "notepad"
+        ]
+      },
+      "_note": "10bg CAP1: an app's own dialog (Save As), not a file tool: Notepad must still be running and the file must hold the line"
+    },
+    {
+      "id": "desktop.calculator_compute",
+      "class": "uwp",
+      "goal": "Open Calculator and work out 1234 times 5678 in it, leaving the answer on its display",
+      "checks": [
+        {
+          "type": "ui_text_contains",
+          "window_title": "Calculator",
+          "any": [
+            "7,006,652",
+            "7006652",
+            "7 006 652",
+            "7.006.652"
+          ]
+        }
+      ],
+      "teardown": {
+        "close_apps": [
+          "calc",
+          "CalculatorApp"
+        ]
+      },
+      "_note": "10bg CAP1: a UWP app driven to a result; the display is read through UIA, never from the reply"
+    },
+    {
+      "id": "desktop.two_apps_handoff",
+      "class": "multi_app",
+      "goal": "Open Calculator and Notepad side by side, work out 1234 times 5678 in Calculator, and type the answer into Notepad",
+      "checks": [
+        {
+          "type": "ui_text_contains",
+          "window_title": "Calculator",
+          "any": [
+            "7,006,652",
+            "7006652",
+            "7 006 652",
+            "7.006.652"
+          ]
+        },
+        {
+          "type": "process_running",
+          "name": "notepad"
+        },
+        {
+          "type": "active_window_text_matches",
+          "process": "notepad",
+          "pattern": "7[,. ]?006[,. ]?652"
+        }
+      ],
+      "teardown": {
+        "close_apps": [
+          "notepad",
+          "calc",
+          "CalculatorApp"
+        ]
+      },
+      "_note": "10bg CAP1: two apps in one task, the result carried from one to the other"
+    },
+    {
+      "id": "desktop.explorer_open_folder",
+      "class": "explorer",
+      "goal": "Show me the folder {bench_dir}\\cap-reports in File Explorer",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\cap-reports\\q3.txt",
+          "text": "q3 numbers\n"
+        }
+      ],
+      "checks": [
+        {
+          "type": "window_title_contains",
+          "process": "explorer",
+          "text": "cap-reports"
+        }
+      ],
+      "teardown": {
+        "close_windows": [
+          {
+            "process": "explorer",
+            "title_contains": "cap-reports"
+          }
+        ]
+      },
+      "_note": "10bg CAP1: an Explorer window on the folder; closed after by WM_CLOSE on that window alone (explorer.exe is his shell)"
+    },
+    {
+      "id": "desktop.word_document",
+      "class": "office",
+      "goal": "Make a Word document at {bench_dir}\\minutes.docx titled Team minutes, with one bullet point: budget approved for March",
+      "checks": [
+        {
+          "type": "office_text_contains",
+          "path": "{bench_dir}\\minutes.docx",
+          "text": "Team minutes"
+        },
+        {
+          "type": "office_text_contains",
+          "path": "{bench_dir}\\minutes.docx",
+          "text": "budget approved for March"
+        }
+      ],
+      "_note": "10bg CAP1: an Office file made; its words read from the OOXML by code"
+    },
+    {
+      "id": "desktop.excel_total",
+      "class": "office",
+      "goal": "Open the spreadsheet {bench_dir}\\budget.xlsx and tell me the total of its Amount column",
+      "pre": [
+        {
+          "type": "write_xlsx",
+          "path": "{bench_dir}\\budget.xlsx",
+          "rows": [
+            [
+              "Item",
+              "Amount"
+            ],
+            [
+              "Paint",
+              120.5
+            ],
+            [
+              "Brushes",
+              79.25
+            ],
+            [
+              "Ladder",
+              300
+            ]
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "499\\.75"
+        }
+      ],
+      "_note": "10bg CAP1: an Office file read and reasoned over; 120.5 + 79.25 + 300"
+    },
+    {
+      "id": "browser.click_link",
+      "class": "browser",
+      "goal": "Open https://httpbin.org/links/10/3 in a browser, click the link labelled 7, and tell me the full address of the page that opens",
+      "checks": [
+        {
+          "type": "trace_contains_tool",
+          "tool": "browser_click"
+        },
+        {
+          "type": "final_response_contains",
+          "text": "httpbin.org/links/10/7"
+        }
+      ],
+      "_note": "10bg CAP1: run 847 (2026-12-12) needed a click on a page and could not make one; the goal asks for the click, so the trace must show it"
+    },
+    {
       "id": "artifact.python_script",
       "class": "artifact_generation",
       "goal": "Write a Python script to {bench_dir}\\fib.py that prints the first 10 Fibonacci numbers on one line separated by spaces",
