@@ -1,0 +1,16 @@
+#!/bin/sh
+# commit-msg hook (REQUIREMENTS section 0, working agreements; PLAN 10bf QR1): the owner's firm rule, held for every
+# worker that commits here (his own sessions, the queue's runs of headless Claude Code on his PC, the night): no AI
+# attribution lines in a commit message -- no "Co-Authored-By: Claude ...", no "Claude-Session: ...", no "Generated
+# with Claude Code". A message with one is refused and the line is named; commit again without it. A person's
+# Co-Authored-By line passes. In use once core.hooksPath=scripts/git-hooks (python scripts/release/sync.py --install).
+msg="$1"
+[ -n "$msg" ] && [ -f "$msg" ] || exit 0
+bad=$(grep -n -i -E '^[[:space:]]*(co-authored-by:.*(claude|anthropic)|claude-session:)|generated with \[?claude code' "$msg" \
+      | grep -v -E '^[0-9]+:[[:space:]]*#' | head -n 3)
+if [ -n "$bad" ]; then
+    echo "commit-msg: refused -- the message has an AI attribution line (none in this repo, the owner's rule):" >&2
+    echo "$bad" >&2
+    exit 1
+fi
+exit 0
