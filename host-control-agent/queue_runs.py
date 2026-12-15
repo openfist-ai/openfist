@@ -1,0 +1,377 @@
+"""queue_runs.py -- 10bf QR1 (REQUIREMENTS 11gd, PLAN 10bf): OpenFist runs the queue that builds it, on the owner's
+Anthropic API key instead of his Claude plan.
+
+The owner, 2026-12-15: "I want openfist to use the Claude API tokens ... instead of the Claude weekly desktop/code
+tokens"; and, on the queue reading OpenFist's digests in place of raw logs: "Ok. Let's do it." Part 1, the host's half:
+
+  queue_status {}                            the lock, this month's spend against its cap, the last runs, and why a
+                                             start would wait now
+  queue_start  {budget_usd, model, dry_run}  the guard, then headless Claude Code in the repo, as a job
+  queue_result {id}                          running, or the outcome; its cost recorded once in the runs file
+
+The run is `claude -p` in the repo itself, not a worktree and not `--bare`: the queue commits, pushes and deploys as the
+scheduled queue did, and its Claude Code loads the repo's own hooks and MCP server (OpenFist's context manager: the
+brief, digests, sections), so it reads digests, not raw logs (11fy's measure counts what that saves). The prompt is
+the queue's own, a file in the repo (PROMPT). `--permission-mode bypassPermissions`: nothing prompts, as the scheduled
+queue's runs never did; `--max-budget-usd` caps the run. The key reaches that process only, by name (`cloud_env:
+"anthropic"`, as D3), never the script, a file or a log. `--output-format stream-json --verbose`: the first line says
+which key paid (`apiKeySource`) and whether OpenFist's MCP server connected; the last says what it cost.
+
+The guard: a start that would wait says why and starts nothing. In order: the queue's lock held by a fresh run (any
+worker's, the claude.ai one's too); the quiet hours (the night's window); any host job running (his other sessions'
+work, the night's steps); a Claude Code session open in the repo; his game, or the card lent; this month's spend (the
+ended runs' costs and the budgets of runs not yet ended) plus this run's budget past the monthly cap. Unattended work
+never reaches Claude (10au D3R); this tool is the one exception his words named, and the only door to it
+(`tests/test_qr1_queue_runs.py` fails a second place that runs Claude Code with permissions bypassed).
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+import threading
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from pydantic import Field
+
+import tool_specs
+from job_tools import ToolError
+
+TOOLS = ("queue_status", "queue_start", "queue_result")
+PROMPT = "scripts/queue/PROMPT.md"          # the queue's prompt, written for a run on the PC itself
+LOCK_FILE = "_queue_run.lock"               # the queue's own lock (git-ignored), shared with every queue worker
+RUNS_FILE = "evaluation/queue-runs.jsonl"   # one line when a run starts, one when its outcome is first read
+LOCK_FRESH_HOURS = 3.0
+DONE = "=== queue run done"
+_ID_RE = re.compile(r"^qr-\d{8}-\d{6}-[0-9a-f]{4}$")
+_MODEL_RE = re.compile(r"^[A-Za-z0-9._:\-\[\]]{1,80}$")
+_QUIET_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$")
+DEFAULTS = {"OPENFIST_QUEUE_RUN_BUDGET_USD": 15.0, "OPENFIST_QUEUE_MONTHLY_BUDGET_USD": 300.0}
+BUDGET_MIN, BUDGET_MAX = 0.5, 50.0
+DEFAULT_QUIET = "01:30-06:30"
+_WRITE = threading.Lock()
+
+_CTX: Dict[str, Any] = {"root": None, "jobs_dir": None, "start_job": None, "job_state": None, "running_jobs": None,
+                        "open_sessions": None, "read_key": None, "find_claude": None, "game_check": None,
+                        "setting": None, "now": time.time}
+
+
+def bind(*, root: Path, jobs_dir: Path, start_job: Callable[[Dict[str, Any]], Dict[str, Any]],
+         job_state: Callable[[str], Dict[str, Any]], running_jobs: Callable[[], List[Dict[str, Any]]],
+         open_sessions: Callable[[str], List[str]], read_key: Callable[[str], Optional[str]],
+         find_claude: Callable[[], str], game_check: Callable[[], str], setting: Callable[[str, str], str],
+         now: Callable[[], float] = time.time) -> None:
+    """The agent's hands. `game_check` answers '' when the card is clear, else why not (could-not-tell counts)."""
+    _CTX.update(root=Path(root), jobs_dir=Path(jobs_dir), start_job=start_job, job_state=job_state,
+                running_jobs=running_jobs, open_sessions=open_sessions, read_key=read_key, find_claude=find_claude,
+                game_check=game_check, setting=setting, now=now)
+
+
+def _need(name: str) -> Any:
+    if _CTX.get(name) is None:
+        raise ToolError(503, f"the queue runner is not bound ({name})")
+    return _CTX[name]
+
+
+def _setting(name: str, default: str = "") -> str:
+    fn = _CTX.get("setting")
+    try:
+        return str(fn(name, default) if fn else default).strip()
+    except Exception:  # noqa: BLE001 - an unreadable setting is its default
+        return default
+
+
+def money(name: str) -> float:
+    default = DEFAULTS[name]
+    try:
+        value = float(_setting(name, str(default)) or default)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def quiet_hours() -> str:
+    spec = _setting("OPENFIST_QUEUE_QUIET_HOURS", DEFAULT_QUIET) or DEFAULT_QUIET
+    return spec if _QUIET_RE.match(spec) or spec.lower() == "off" else DEFAULT_QUIET
+
+
+def in_quiet_hours(spec: str, local: datetime) -> bool:
+    """'01:30-06:30' (local time; a span may cross midnight); 'off' = never."""
+    m = _QUIET_RE.match(spec or "")
+    if not m:
+        return False
+    a, b = int(m.group(1)) * 60 + int(m.group(2)), int(m.group(3)) * 60 + int(m.group(4))
+    t = local.hour * 60 + local.minute
+    return a <= t < b if a <= b else (t >= a or t < b)
+
+
+# --------------------------------------------------------------------------- the records
+def _root() -> Path:
+    return Path(_need("root"))
+
+
+def lock_busy(now: float) -> str:
+    """'' unless the queue's lock says a run started less than LOCK_FRESH_HOURS ago and has not stopped."""
+    try:
+        lock = json.loads((_root() / LOCK_FILE).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(lock, dict) or str(lock.get("state")) != "running":
+        return ""
+    try:
+        started = datetime.fromisoformat(str(lock.get("started", "")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return ""
+    age_h = (now - started) / 3600.0
+    if 0 <= age_h < LOCK_FRESH_HOURS:
+        return f"another queue run holds the lock (started {age_h * 60:.0f} minutes ago by {lock.get('by') or 'a worker'})"
+    return ""
+
+
+def read_runs() -> List[Dict[str, Any]]:
+    try:
+        lines = (_root() / RUNS_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and _ID_RE.match(str(rec.get("id", ""))):
+            out.append(rec)
+    return out
+
+
+def _append(rec: Dict[str, Any]) -> None:
+    path = _root() / RUNS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _WRITE, open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, sort_keys=True) + "\n")
+
+
+def runs_by_id(records: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    merged: Dict[str, Dict[str, Any]] = {}
+    for rec in records:
+        merged.setdefault(str(rec["id"]), {}).update(rec)
+    return merged
+
+
+def month_spend(records: List[Dict[str, Any]], now: float) -> float:
+    """This calendar month's (local time) spend: an ended run's own reported cost; a run not yet ended counts its whole
+    budget, so two starts cannot both fit under the cap."""
+    month = datetime.fromtimestamp(now).strftime("%Y-%m")
+    total = 0.0
+    for run in runs_by_id(records).values():
+        if datetime.fromtimestamp(float(run.get("started") or 0)).strftime("%Y-%m") != month:
+            continue
+        total += float(run.get("cost_usd") or 0.0) if run.get("ended") else float(run.get("budget_usd") or 0.0)
+    return round(total, 4)
+
+
+# --------------------------------------------------------------------------- the guard
+def why_wait(budget: float, now: float) -> str:
+    """'' = a run may start now; else the first reason it waits (nothing is started)."""
+    why = lock_busy(now)
+    if why:
+        return why
+    spec = quiet_hours()
+    if in_quiet_hours(spec, datetime.fromtimestamp(now)):
+        return f"the quiet hours ({spec}, the night's window)"
+    for job in (_need("running_jobs")() or []):
+        return f"a host job is running: {str(job.get('label') or job.get('id'))[:100]}"
+    try:
+        sessions = list(_need("open_sessions")(str(_root())) or [])
+    except Exception as exc:  # noqa: BLE001 - a check that cannot run counts as busy
+        return f"could not ask which Claude Code sessions are open: {str(exc)[:120]}"
+    if sessions:
+        return f"a Claude Code session is open in the repo ({len(sessions)})"
+    cap = money("OPENFIST_QUEUE_MONTHLY_BUDGET_USD")
+    spent = month_spend(read_runs(), now)
+    if spent + budget > cap + 1e-9:
+        return (f"this month's queue spend is ${spent:.2f} of ${cap:.2f}; a run of up to ${budget:.2f} would pass it "
+                "(OPENFIST_QUEUE_MONTHLY_BUDGET_USD)")
+    try:
+        game = str(_need("game_check")() or "")
+    except Exception as exc:  # noqa: BLE001
+        game = f"the game check could not run: {str(exc)[:120]}"
+    return f"the graphics card: {game}" if game else ""
+
+
+# --------------------------------------------------------------------------- the run
+def claude_argv(claude: str, budget: float, model: str) -> List[str]:
+    argv = [claude, "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions",
+            "--max-budget-usd", f"{float(budget):.2f}"]
+    return argv + (["--model", model] if model else [])
+
+
+def _ps(text: Any) -> str:
+    return "'" + str(text).replace("'", "''") + "'"
+
+
+def _sh(text: Any) -> str:
+    return "'" + str(text).replace("'", "'\"'\"'") + "'"
+
+
+def script_for(*, root: str, prompt: str, out: str, argv: List[str], powershell: bool) -> str:
+    """The job: Claude Code in the repo, the prompt on its stdin, its stream into `out`. No key anywhere in it."""
+    if powershell:
+        return "\n".join([
+            "$ErrorActionPreference = 'Continue'",
+            "$OutputEncoding = New-Object Text.UTF8Encoding $false   # the prompt reaches claude's stdin as UTF-8",
+            "try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }",
+            f"Set-Location -LiteralPath {_ps(root)}",
+            "'QUEUE_STAGE claude'",
+            f"Get-Content -Raw -LiteralPath {_ps(prompt)} | & {' '.join(_ps(a) for a in argv)} | "
+            f"Set-Content -LiteralPath {_ps(out)} -Encoding utf8",
+            "\"QUEUE_EXIT $LASTEXITCODE\"",
+            f"'{DONE}'"]) + "\n"
+    return "\n".join([f"cd {_sh(root)} || exit 3", "echo 'QUEUE_STAGE claude'",
+                      f"{' '.join(_sh(a) for a in argv)} < {_sh(prompt)} > {_sh(out)}",
+                      "echo \"QUEUE_EXIT $?\"", f"echo '{DONE}'"]) + "\n"
+
+
+def _out_path(run_id: str) -> Path:
+    return Path(_need("jobs_dir")) / f"{run_id}.queue.jsonl"
+
+
+def start(budget_usd: Optional[float] = None, model: str = "", dry_run: bool = False) -> Dict[str, Any]:
+    root = _root()
+    prompt = root / PROMPT
+    if not prompt.is_file():
+        raise ToolError(409, f"the queue's prompt is missing: {PROMPT}")
+    budget = float(budget_usd) if budget_usd else money("OPENFIST_QUEUE_RUN_BUDGET_USD")
+    if not BUDGET_MIN <= budget <= BUDGET_MAX:
+        raise ToolError(400, f"budget_usd must be between {BUDGET_MIN} and {BUDGET_MAX}")
+    model = (model or _setting("OPENFIST_QUEUE_MODEL", "")).strip()
+    if model and not _MODEL_RE.match(model):
+        raise ToolError(400, "not a model name")
+    claude = str(_need("find_claude")() or "")
+    if not claude:
+        raise ToolError(404, "Claude Code is not installed on this PC; claude_code_install installs it")
+    if not _need("read_key")("anthropic"):
+        raise ToolError(409, "no Anthropic key is stored on this PC (say \"add my anthropic key\")")
+    now = float(_CTX["now"]())
+    why = why_wait(budget, now)
+    argv = claude_argv(claude, budget, model)
+    if why or dry_run:
+        return {"ok": True, "started": False, "waits": why, "dry_run": bool(dry_run), "budget_usd": budget,
+                "model": model, "argv": argv[1:]}
+    run_id = "qr-" + time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + "-" + uuid.uuid4().hex[:4]
+    out = _out_path(run_id)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    script = script_for(root=str(root), prompt=str(prompt), out=str(out), argv=argv, powershell=sys.platform.startswith("win"))
+    started = _need("start_job")({"script": script, "language": "powershell" if sys.platform.startswith("win") else "bash",
+                                  "cwd": str(root), "label": "OpenFist queue run (10bf QR1)", "cloud_env": "anthropic",
+                                  "holds": [f"repo:{root}"]})
+    rec = {"id": run_id, "job": started.get("job"), "started": now, "budget_usd": budget, "model": model}
+    _append(rec)
+    return {"ok": True, "started": True, **rec}
+
+
+def parse_stream(text: str) -> Dict[str, Any]:
+    """Claude Code's stream-json: the init line (which key paid, the model, the MCP servers) and the result line."""
+    out: Dict[str, Any] = {"api_key_source": "", "model": "", "mcp": {}, "is_error": True, "cost_usd": 0.0,
+                           "num_turns": 0, "subtype": "", "result": ""}
+    for line in (text or "").splitlines():
+        line = line.strip().lstrip("﻿")
+        if not line.startswith("{"):
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("type") == "system" and msg.get("subtype") == "init" and not out["model"]:
+            out["api_key_source"] = str(msg.get("apiKeySource") or "")
+            out["model"] = str(msg.get("model") or "")
+            out["mcp"] = {str(s.get("name")): str(s.get("status")) for s in (msg.get("mcp_servers") or []) if isinstance(s, dict)}
+        elif msg.get("type") == "result":
+            out.update(is_error=bool(msg.get("is_error")), cost_usd=float(msg.get("total_cost_usd") or 0.0),
+                       num_turns=int(msg.get("num_turns") or 0), subtype=str(msg.get("subtype") or ""),
+                       result=str(msg.get("result") or "")[:2000])
+    return out
+
+
+def _exit(log: str) -> Optional[int]:
+    for line in reversed((log or "").splitlines()):
+        if line.strip().startswith("QUEUE_EXIT "):
+            try:
+                return int(line.split()[-1])
+            except ValueError:
+                return None
+    return None
+
+
+def result(run_id: str) -> Dict[str, Any]:
+    if not _ID_RE.match(run_id or ""):
+        raise ToolError(400, "not a queue run id")
+    run = runs_by_id(read_runs()).get(run_id)
+    if not run:
+        raise ToolError(404, f"no queue run {run_id}")
+    job = _need("job_state")(str(run.get("job") or ""))
+    if job.get("running"):
+        return {"ok": True, "id": run_id, "running": True, "job": run.get("job")}
+    if run.get("ended"):
+        return {"ok": True, "running": False, **run}
+    log = str(job.get("log_text") or "")
+    try:
+        raw = _out_path(run_id).read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        raw = ""
+    parsed = parse_stream(raw)
+    exit_code = _exit(log)
+    rec = {"id": run_id, "ended": float(_CTX["now"]()), "exit": exit_code, "done": DONE in log,
+           "green": bool(DONE in log and exit_code == 0 and not parsed["is_error"]),
+           **{k: parsed[k] for k in ("api_key_source", "model", "mcp", "is_error", "cost_usd", "num_turns", "subtype")}}
+    _append(rec)
+    return {"ok": True, "running": False, **run, **rec, "result": parsed["result"]}
+
+
+def status() -> Dict[str, Any]:
+    now = float(_CTX["now"]())
+    records = read_runs()
+    budget = money("OPENFIST_QUEUE_RUN_BUDGET_USD")
+    runs = sorted(runs_by_id(records).values(), key=lambda r: float(r.get("started") or 0), reverse=True)[:10]
+    return {"ok": True, "lock": lock_busy(now), "quiet_hours": quiet_hours(), "run_budget_usd": budget,
+            "monthly_budget_usd": money("OPENFIST_QUEUE_MONTHLY_BUDGET_USD"), "month_spend_usd": month_spend(records, now),
+            "prompt": PROMPT, "prompt_present": (_root() / PROMPT).is_file(), "waits": why_wait(budget, now), "runs": runs}
+
+
+# --------------------------------------------------------------------------- the typed tools (master key only)
+class QueueStatusArgs(tool_specs.ToolArgs):
+    pass
+
+
+class QueueStartArgs(tool_specs.ToolArgs):
+    budget_usd: Optional[float] = Field(None, ge=BUDGET_MIN, le=BUDGET_MAX, description="this run's cap; default the setting")
+    model: str = Field("", max_length=80)
+    dry_run: bool = False
+
+
+class QueueResultArgs(tool_specs.ToolArgs):
+    id: str = Field(..., max_length=40)
+
+
+@tool_specs.register("queue_status", QueueStatusArgs, "The queue run's lock, this month's spend and why a start would wait.",
+                     group="queue", read_only=True, owner_only=True)
+def queue_status(a: QueueStatusArgs) -> Dict[str, Any]:
+    return status()
+
+
+@tool_specs.register("queue_start", QueueStartArgs, "Start one queue run: headless Claude Code in the repo on the stored "
+                     "Anthropic key, after the guard (master key only).", group="queue", owner_only=True)
+def queue_start(a: QueueStartArgs) -> Dict[str, Any]:
+    return start(a.budget_usd, a.model, a.dry_run)
+
+
+@tool_specs.register("queue_result", QueueResultArgs, "A queue run's outcome: running, or its exit, cost and which key paid.",
+                     group="queue", owner_only=True)
+def queue_result(a: QueueResultArgs) -> Dict[str, Any]:
+    return result(a.id)

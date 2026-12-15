@@ -52,6 +52,7 @@ import host_jobs         # 11du: what this PC is doing right now (detached job r
 import gpu_users         # 11dv: which programs are using the graphics card (so OpenFist can give it back)
 import gpu_backstop      # 10bd GW1: the game check's backstop -- no courtesy beat for 2 min during a game = unload here
 import agent_restart     # 10bc PU2b part 2: the agent restarts itself under its supervisor at a quiet minute
+import queue_runs        # 10bf QR1: the queue that builds OpenFist, on the owner's Anthropic key (master key only)
 import proc_tree         # W1 (F8): a script and everything it starts, killed as one
 import script_exec       # W1 (F6/F7/F8): one way to run a script -- a file, a tree, output to files, head + tail
 import warm_ps           # A9: a warm PowerShell for small sync scripts (run_script warm: true)
@@ -429,7 +430,8 @@ W2_READ_TOOLS = {"job_wait", "job_tail", "job_list", "job_result", "holds_status
 W2_ACT_TOOLS = {"job_start", "job_kill", "job_pin", "file_put", "patch_apply", "archive", "git", "key_create", "key_list", "key_revoke",
                 "changeset_apply", "changeset_rollback", "file_trash", "trash_restore",
                 "service_start", "service_stop", "service_renew", "look_start",
-                "shell_open", "shell_send", "shell_close", "claude_context_hook", "claude_connect", "agent_restart"}
+                "shell_open", "shell_send", "shell_close", "claude_context_hook", "claude_connect", "agent_restart",
+                "queue_status", "queue_start", "queue_result"}
 TRUST_PROFILE_TOOLSETS["observe_only"] |= W2_READ_TOOLS
 TRUST_PROFILE_TOOLSETS["desktop_assist"] |= W2_READ_TOOLS | W2_ACT_TOOLS
 # H1-H6 (11fc): "anything the user can do". Reading the PC is observation; changing it is the run_script level, and the
@@ -5506,6 +5508,16 @@ def _repo_root() -> Path:
     return Path(os.getenv("OPENFIST_REPO_ROOT", "") or Path(__file__).resolve().parent.parent)
 
 
+def _queue_game_check() -> str:
+    """10bf QR1: the game check the night and the queue's guard run (`loop.py playing`): '' = clear, else why not."""
+    try:
+        cp = quiet_run([sys.executable, "-B", str(_repo_root() / "scripts" / "selfimprove" / "loop.py"), "playing"],
+                       capture_output=True, text=True, timeout=90, cwd=str(_repo_root()))
+    except Exception as exc:  # noqa: BLE001 - could not tell counts as not clear
+        return f"could not tell ({str(exc)[:100]})"
+    return "" if cp.returncode == 0 else ((cp.stdout or "").strip()[-200:] or f"the check said exit {cp.returncode}")
+
+
 def _compose_file_args() -> List[str]:
     """Mirror start-stack.ps1: base compose file, plus the GPU overlay when nvidia-smi answers."""
     root = _repo_root()
@@ -6035,6 +6047,12 @@ def on_startup() -> None:
                                  running_jobs=lambda: host_jobs.jobs(JOBS_DIR, limit=200, running_only=True, with_tail=False, boot=agent_log.BOOT_ID))
     agent_restart.RESTARTER.note_boot()
     agent_restart.RESTARTER.start_in_background(_AGENT_RESTART_STOP)
+    # 10bf QR1: the queue run's hands (its typed tools are master key only)
+    queue_runs.bind(root=_repo_root(), jobs_dir=JOBS_DIR, start_job=lambda spec: _job_start_from_spec(spec, host_jobs.new_stamp(), False),
+                    job_state=_claude_code_job_state, read_key=cloud_keys.read_secret, find_claude=claude_code.find_claude,
+                    running_jobs=lambda: host_jobs.jobs(JOBS_DIR, limit=200, running_only=True, with_tail=False),
+                    open_sessions=lambda root: claude_context.open_sessions(root), game_check=_queue_game_check,
+                    setting=digest_tools.env_value)
 
 
 _UPKEEP_STOP = threading.Event()
