@@ -39,6 +39,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 import busy_guard
 import ledger
 import model_residency
+import run_marker   # 10be NA1: each round in a context of its own
 
 LOGGER = logging.getLogger("openfist.gpu_courtesy")
 WORKFLOW = "gpu.courtesy"
@@ -446,7 +447,7 @@ async def run_forever(db_path: Any, ports_factory: Callable[[], Any], stop: asyn
     STATE["started_at"] = time.time()
     while not stop.is_set():
         try:
-            STATE["last"] = await one_round(db_path, ports_factory())
+            STATE["last"] = await run_marker.apart(one_round(db_path, ports_factory()))
         except Exception:  # noqa: BLE001
             LOGGER.exception("gpu courtesy check failed")
         try:

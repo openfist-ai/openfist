@@ -342,7 +342,7 @@ def test_triggers_only_read_and_the_ticker_polls_them(tmp_path):
     assert tools == {"folder_scan", "window_list", "gpu_status"}
     assert "file_move" not in src and "run_script" not in src and "file_delete" not in src
     sched = io.open(REPO / "openfist-service" / "scheduler.py", encoding="utf-8").read()
-    assert "await triggers.poll(db_path, actions, ports_factory())" in sched
+    assert "await run_marker.apart(triggers.poll(db_path, actions, ports_factory()))" in sched   # 10be NA1: in a context of its own
 
 
 @pytest.mark.parametrize("goal,expected", [

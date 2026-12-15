@@ -30,6 +30,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import cloud_lane   # the window's secret dialog stashes the pasted token there, keyed by run (taken once)
 import ledger
+import run_marker   # 10be NA1: each pump in a context of its own
 
 LOG = logging.getLogger("openfist.community_discord")
 
@@ -363,7 +364,7 @@ async def run_forever(db_path: Any, ports_factory: Callable[[], Any], stop: asyn
         delay = IDLE_SLEEP
         try:
             if connected(db_path):
-                delay = BUSY_SLEEP if await pump(db_path, ports_factory()) else IDLE_SLEEP
+                delay = BUSY_SLEEP if await run_marker.apart(pump(db_path, ports_factory())) else IDLE_SLEEP
         except Exception as exc:  # noqa: BLE001
             LOG.warning("discord loop: %s", exc)
             delay = ERROR_SLEEP

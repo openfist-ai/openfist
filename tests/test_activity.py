@@ -164,7 +164,7 @@ def test_the_service_side_is_wired_like_every_other_owner_seam():
     assert re.search(r"^import activity\b", MAIN, re.M) and 'COPY activity.py' in io.open(REPO / "openfist-service" / "Dockerfile", encoding="utf-8").read()
     assert '"__activity__": activity.run_step' in MAIN
     assert "activity.compile_activity(_og, host_tools_set)" in MAIN
-    assert "await activity.tick(db_path, ports_factory())" in SCHED and "if activity.enabled(db_path):" in SCHED
+    assert "await run_marker.apart(activity.tick(db_path, ports_factory()))" in SCHED and "if activity.enabled(db_path):" in SCHED
     assert "activity.brief_line(" in BRIEF
     # the host reply carries the seconds since the owner's last input, from the OS, and only there
     assert '"idle_seconds"' in HOST and "GetLastInputInfo" in HOST

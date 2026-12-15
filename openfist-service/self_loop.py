@@ -453,6 +453,10 @@ async def _not_ready(db: Any, ports: Any, mode: str, now: datetime) -> str:
     return ""
 
 
+_START_FAILED = {"night": "The self-improvement night could not start", "python": "The night's Python step could not start",
+                 "ship": "The night's ship gate could not start"}
+
+
 async def launch(db: Any, ports: Any, row: Dict[str, Any], *, rollback_reason: str = "", dry_run: bool = False,
                  now: Optional[datetime] = None) -> Dict[str, Any]:
     mode = str(row.get("mode") or "night")
@@ -476,6 +480,8 @@ async def launch(db: Any, ports: Any, row: Dict[str, Any], *, rollback_reason: s
         err = str(r.get("error") or r.get("detail") or "the host did not start it")[:200]
         _set(db, row["id"], status="failed", finished_at=_iso(now or _now()), summary=f"could not start: {err}")
         ledger.record(db, source="self", action="self.cycle", target=mode, ok=False, summary=f"could not start: {err}")
+        if mode in _START_FAILED:   # 10be NA1: two nights failed to start and nobody heard (asked runs answer in his chat)
+            ledger.tray_open(db, "check_failed", _START_FAILED[mode], detail=f"could not start: {err}", say="how are you improving", source="self")
         return {"ok": False, "state": "failed", "summary": f"Could not start the self-improvement cycle: {err}"}
     _set(db, row["id"], status="running", started_at=_iso(now or _now()), pid=int(reliability._int(r.get("pid")) or 0),
          log=str(r.get("log") or ""), note=("rolling back: " + rollback_reason[:200]) if rollback_reason else "")

@@ -17,14 +17,22 @@ cloud lane on his key. One marker, one rule, one chokepoint:
     (`claude_offer`) and the Claude Code lane ask it before they choose a lane (the policy), so a marked run stays
     local instead of failing on the net.
 
+The unit (`apart`, 10be NA1): a long-lived loop (the ticker, the task worker, the courtesy check, the phone and Discord
+loops) is ONE asyncio task, and the service's chokepoint keeps a run's fields (the injection boundary's untrusted
+corpus, owner_request, run_id) in its context. Each unit of such a loop's work is awaited through `apart`, in a copy of
+the loop's context (so the marker holds inside) whose changes end with the unit. `tests/test_loop_units_apart.py`.
+
 Pure: no I/O, never imports openfist_main.
 """
 from __future__ import annotations
 
+import asyncio
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Coroutine, Dict, Iterator, Optional, TypeVar
+
+T = TypeVar("T")
 
 KINDS = ("bench", "schedule", "task")
 SPEND_TOOLS = frozenset({"cloud_complete", "claude_code_run"})   # the two tools that send his work out on his key
@@ -105,3 +113,13 @@ def refusal(ctx: Optional[Dict[str, Any]], tool: str) -> str:
 def offer_allowed(ctx: Optional[Dict[str, Any]]) -> bool:
     """OpenFist offers Claude only to a person at the window: never on the bench, a schedule or a task."""
     return not kind(ctx)
+
+
+async def apart(work: Coroutine[Any, Any, T]) -> T:
+    """Await one unit of a long-lived loop's work (a tick, a schedule's or a trigger's action) in a context of its own.
+
+    Found live 2026-12-14 and 12-15 (self_improve_nights rows 10-13): the ticker's `self_loop.collect` read the 12-13
+    Python step's log ("`python scripts/pyruntime.py rollback` goes back") into the ticker's one context, and every
+    night after that refused its own command (`python -B scripts/pyruntime.py run ...`) as "a path named by something
+    OpenFist read". A new task copies the loop's context; what the unit reads, asks or runs as ends with it."""
+    return await asyncio.get_running_loop().create_task(work)

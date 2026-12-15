@@ -24,6 +24,7 @@ import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import ledger
+import run_marker   # 10be NA1: each fired action in a context of its own
 
 KINDS = ("folder", "window", "gpu_idle")
 _EVALUATORS: Dict[str, Callable[..., Awaitable[Tuple[bool, Dict[str, Any], Dict[str, Any], str]]]] = {}
@@ -238,7 +239,7 @@ async def poll(db_path: Any, actions: Dict[str, Action], ports: Any) -> List[Dic
             ledger.record(db_path, source="trigger", action=t["action"], target=t["target"], ok=False, summary="action not registered")
             continue
         try:
-            out = await action(ports, {**event, **(t.get("args") or {}), "trigger": describe(t)})
+            out = await run_marker.apart(action(ports, {**event, **(t.get("args") or {}), "trigger": describe(t)}))
             ok, summary, notify = bool(out.get("ok", True)), str(out.get("summary") or ""), str(out.get("notify") or "")
         except Exception as exc:  # noqa: BLE001
             ok, summary, notify = False, f"{type(exc).__name__}: {exc}"[:300], ""

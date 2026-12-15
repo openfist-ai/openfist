@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import injection_boundary
 import code_worker
 import ledger
-import forge_worker, projects, prompt_reuse, claude_offer  # noqa: E401 -- 11fj.2: prompt reuse measured; 11fj.20: forged tools; 11fs: a task's Claude lane (this file is at its line cap)
+import forge_worker, projects, prompt_reuse, claude_offer, run_marker  # noqa: E401 -- 11fj.2: prompt reuse measured; 11fj.20: forged tools; 11fs: a task's Claude lane; 10be NA1: each tick apart (this file is at its line cap)
 
 LOGGER = logging.getLogger("openfist.tasks")
 WORKFLOW = "tasks.manage"
@@ -983,7 +983,7 @@ async def run_forever(ports: Any, stop: "asyncio.Event") -> None:
         return
     while not stop.is_set():
         try:
-            outcome = await tick(ports)
+            outcome = await run_marker.apart(tick(ports))
         except Exception as exc:  # pylint: disable=broad-except
             LOGGER.exception("tasks: tick failed: %s", exc)
             outcome = "idle"

@@ -340,7 +340,7 @@ async def run_due(db_path: Any, actions: Dict[str, Action], ports: Any, now: Opt
             results.append({"action": row["action"], "ok": False, "summary": "unregistered"})
             continue
         try:
-            out = await (action(ports, {"goal": row["goal"], "schedule_id": row["id"]}) if is_goal_action(row["action"]) else action(ports))
+            out = await run_marker.apart(action(ports, {"goal": row["goal"], "schedule_id": row["id"]}) if is_goal_action(row["action"]) else action(ports))   # 10be NA1: each action in a context of its own
             ok = bool(out.get("ok", True))
             summary = str(out.get("summary") or out.get("message") or "")
             notify = str(out.get("notify") or "")
@@ -381,21 +381,21 @@ async def _run_forever(db_path: Any, actions: Dict[str, Action], ports_factory: 
         try:
             heartbeat(db_path)
             if not paused(db_path) and night_presence.waiting(db_path, _now_utc(), configured_timezone()[0]):   # 11fj.15: away early
-                await night_presence.maybe_start_early(db_path, ports_factory(), configured_timezone()[0])
-            if due(db_path):
-                await run_due(db_path, actions, ports_factory())
+                await run_marker.apart(night_presence.maybe_start_early(db_path, ports_factory(), configured_timezone()[0]))
+            if due(db_path):   # 10be NA1: every unit below runs apart -- what one reads (a log, a page) never judges the next's acts
+                await run_marker.apart(run_due(db_path, actions, ports_factory()))
             if triggers.list_triggers(db_path) and not paused(db_path):   # 11cd: the machine's own events, same fence, same tick; S13: paused too
-                await triggers.poll(db_path, actions, ports_factory())
+                await run_marker.apart(triggers.poll(db_path, actions, ports_factory()))
             if reliability.running_run(db_path):           # 11ce: a detached bench is collected from its log, same tick
-                await reliability.collect(db_path, ports_factory())
+                await run_marker.apart(reliability.collect(db_path, ports_factory()))
             if self_loop.enabled():                        # 11fr: the nightly row is seeded once; an armed night starts when ready
                 self_loop.ensure_schedule(db_path)
             if self_loop.active(db_path) or self_loop.ship_due(db_path) or self_loop.python_due(db_path):   # 11fr SI4: the ship gate; 10bc PU2: the Python step
-                await self_loop.tick(db_path, ports_factory())
+                await run_marker.apart(self_loop.tick(db_path, ports_factory()))
             if semantic_index.available() and not model_residency.lent_to():   # 11cl; 11dv: not while the card is lent: one batch of embeddings per tick, in a thread, until nothing is pending
                 await asyncio.to_thread(semantic_index.tick, db_path)
             if activity.enabled(db_path):                  # 11cs: one look at the active window per tick while the owner tracks his time
-                await activity.tick(db_path, ports_factory())
+                await run_marker.apart(activity.tick(db_path, ports_factory()))
         except Exception:  # noqa: BLE001
             LOGGER.exception("scheduler tick failed")
         try:

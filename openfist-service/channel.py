@@ -33,6 +33,7 @@ import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import channel_matrix
+import run_marker   # 10be NA1: each poll in a context of its own
 
 WORKFLOW = "channel.manage"
 PROVIDER = channel_matrix.PROVIDER
@@ -401,7 +402,7 @@ async def run_forever(db_path: str, ports_factory: Callable[..., Any], stop: asy
             if not connected(db_path) or state(db_path).get("paused"):
                 await asyncio.wait_for(stop.wait(), timeout=IDLE_SLEEP)
                 continue
-            await loop.tick()
+            await run_marker.apart(loop.tick())   # 10be NA1: each poll in a context of its own
         except asyncio.TimeoutError:
             continue
         except asyncio.CancelledError:
