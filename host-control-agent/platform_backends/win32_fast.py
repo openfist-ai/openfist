@@ -37,6 +37,51 @@ if IS_WINDOWS:  # pragma: no cover - exercised only on Windows
     kernel32.OpenProcess.restype = wt.HANDLE
     kernel32.OpenProcess.argtypes = [wt.DWORD, ctypes.c_bool, wt.DWORD]
 
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long), ("mouseData", ctypes.c_ulong), ("dwFlags", ctypes.c_ulong),
+                ("time", ctypes.c_ulong), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", ctypes.c_ushort), ("wScan", ctypes.c_ushort), ("dwFlags", ctypes.c_ulong), ("time", ctypes.c_ulong),
+                ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_ulong), ("u", _INPUTUNION)]
+
+
+INPUT_MOUSE = 0
+
+
+def _empty_mouse_input() -> bool:
+    """One mouse input with no movement and no button (dwFlags 0): nothing moves, nothing is pressed, no menu opens.
+
+    10bg CAP2 C1 (2026-12-16): Windows lets a process take the foreground when it gave the last input. Measured on the
+    PC with another process giving input just before each try (evaluation/cap2-focus-probe*.json): SetForegroundWindow
+    alone took the foreground 2 times in 11; this input first, then SetForegroundWindow, 11 in 11 (with the thread
+    attach too, 11 in 11). The ALT tap it replaces as the second try also opens the target's menu bar (2026-10-02)."""
+    try:
+        inp = _INPUT(type=INPUT_MOUSE)
+        return bool(user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _foreground_is(window_handle: int, wait_s: float = 0.15) -> bool:
+    deadline = time.time() + wait_s
+    while True:
+        if user32.GetForegroundWindow() == window_handle:
+            return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.02)
+
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 SW_RESTORE = 9
 SW_SHOW = 5
@@ -233,13 +278,17 @@ def focus_window(pid: Optional[int], title: str, process_name: str, window_handl
     if fg_thread and fg_thread != cur_thread:
         attached = bool(user32.AttachThreadInput(cur_thread, fg_thread, True))
     alt_tapped = False
+    mouse_nudged = False
     try:
         # With the input queues attached, SetForegroundWindow usually succeeds on its own. The synthetic ALT
         # press/release that lets a background process take foreground is a last resort: a lone ALT tap is
         # also "open the menu bar" -- Notepad showed its key tips (F E V ... H L B I G K T C) and ate the
         # paste that followed; the run read its own clipboard back and called it done (2026-10-02).
         user32.SetForegroundWindow(hwnd)
-        if user32.GetForegroundWindow() != target["window_handle"]:
+        if not _foreground_is(target["window_handle"], 0.05):
+            mouse_nudged = _empty_mouse_input()   # CAP2 C1: be the last input's source, then ask again
+            user32.SetForegroundWindow(hwnd)
+        if not _foreground_is(target["window_handle"]):
             user32.keybd_event(0x12, 0, 0, 0)
             user32.keybd_event(0x12, 0, 0x0002, 0)
             alt_tapped = True
@@ -257,7 +306,7 @@ def focus_window(pid: Optional[int], title: str, process_name: str, window_handl
         time.sleep(0.03)
     menu_mode_cleared = _leave_menu_mode(target["window_handle"]) if alt_tapped else False
     return {"ok": ok, "pid": target["pid"], "process": target["process"], "title": target["title"],
-            "window_handle": target["window_handle"], "verified": ok, "alt_tapped": alt_tapped, "menu_mode_cleared": menu_mode_cleared}
+            "window_handle": target["window_handle"], "verified": ok, "mouse_nudged": mouse_nudged, "alt_tapped": alt_tapped, "menu_mode_cleared": menu_mode_cleared}
 
 
 class _GUITHREADINFO(ctypes.Structure):

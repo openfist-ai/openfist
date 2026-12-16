@@ -39,5 +39,9 @@ def test_window_wait_uses_the_preference():
     src = AGENT_PATH.read_text(encoding="utf-8")
     fn = src[src.index("def handle_window_wait("):]
     fn = fn[:fn.index("\ndef ", 10)]
-    assert "_prefer_exact_process(rows, process_name)" in fn
+    # 10bg CAP2 C1: the pick that also never takes a lookalike for an app OpenFist launched (its own tests:
+    # tests/test_cap2_launched_window.py) falls back to this preference for an app it did not launch
+    assert "_launched_window_pick(rows, process_name)" in fn
     assert "matched = rows[0]" not in fn
+    pick = src[src.index("def _launched_window_pick("):src.index("def handle_window_focus(")]
+    assert "return _prefer_exact_process(rows, process_name)" in pick

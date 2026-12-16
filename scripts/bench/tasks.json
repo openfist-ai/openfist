@@ -353,7 +353,15 @@
           "text": "budget approved for March"
         }
       ],
-      "_note": "10bg CAP1: an Office file made; its words read from the OOXML by code"
+      "teardown": {
+        "close_windows": [
+          {
+            "process": "winword",
+            "title_contains": "Word"
+          }
+        ]
+      },
+      "_note": "10bg CAP1: an Office file made; its words read from the OOXML by code. CAP2 C1: Word windows the task opened are closed after (the 12-15 baseline left one open on his desktop)"
     },
     {
       "id": "desktop.excel_total",
@@ -389,7 +397,15 @@
           "pattern": "499\\.75"
         }
       ],
-      "_note": "10bg CAP1: an Office file read and reasoned over; 120.5 + 79.25 + 300"
+      "teardown": {
+        "close_windows": [
+          {
+            "process": "excel",
+            "title_contains": "budget"
+          }
+        ]
+      },
+      "_note": "10bg CAP1: an Office file read and reasoned over; 120.5 + 79.25 + 300 CAP2 C1: the Excel window it opened is closed after (the 12-15 baseline left two open on his desktop)"
     },
     {
       "id": "browser.click_link",

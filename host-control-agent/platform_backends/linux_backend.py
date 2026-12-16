@@ -153,6 +153,7 @@ class LinuxBackend(PlatformBackend):
         pid: Optional[int],
         title: str,
         process_name: str,
+        window_handle: Optional[int] = None,
     ) -> Dict[str, Any]:
         # Try wmctrl first
         if shutil.which("wmctrl") and title:

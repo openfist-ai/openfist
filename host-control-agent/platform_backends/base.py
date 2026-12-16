@@ -27,6 +27,7 @@ class PlatformBackend(ABC):
         pid: Optional[int],
         title: str,
         process_name: str,
+        window_handle: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Bring a window to the foreground. Return info dict."""
 

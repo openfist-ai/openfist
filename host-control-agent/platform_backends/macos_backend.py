@@ -123,6 +123,7 @@ class MacOSBackend(PlatformBackend):
         pid: Optional[int],
         title: str,
         process_name: str,
+        window_handle: Optional[int] = None,
     ) -> Dict[str, Any]:
         # Try by process name first
         target = process_name or title

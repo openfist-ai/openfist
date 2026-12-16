@@ -1545,12 +1545,12 @@ public static class ForegroundWindowReader {
 $handle = [ForegroundWindowReader]::GetForegroundWindow()
 $builder = New-Object System.Text.StringBuilder 1024
 [void][ForegroundWindowReader]::GetWindowText($handle, $builder, $builder.Capacity)
-$pid = 0
-[void][ForegroundWindowReader]::GetWindowThreadProcessId($handle, [ref]$pid)
-$proc = Get-Process -Id $pid -ErrorAction SilentlyContinue
+$winPid = [uint32]0   # never $pid: PowerShell's own read-only $PID (10bg CAP2 C1)
+[void][ForegroundWindowReader]::GetWindowThreadProcessId($handle, [ref]$winPid)
+$proc = Get-Process -Id $winPid -ErrorAction SilentlyContinue
 [pscustomobject]@{
   title = $builder.ToString()
-  pid = $pid
+  pid = $winPid
   process = if ($proc) { $proc.ProcessName } else { '' }
   window_handle = [int64]$handle
 } | ConvertTo-Json -Depth 3
@@ -1611,7 +1611,7 @@ public static class WindowActivator {{
 }}
 "@
 
-$pid = {pid_expr}
+$wantPid = {pid_expr}   # never $pid: PowerShell's own read-only $PID
 $title = '{safe_title}'
 $processName = '{safe_process}'
 $targetHandle = [IntPtr]::Zero
@@ -1620,8 +1620,8 @@ $targetTitle = ''
 $targetProcess = ''
 
 # Strategy 1: Get-Process by PID (works for GUI apps)
-if ($pid) {{
-  $proc = Get-Process -Id $pid -ErrorAction SilentlyContinue
+if ($wantPid) {{
+  $proc = Get-Process -Id $wantPid -ErrorAction SilentlyContinue
   if ($proc -and $proc.MainWindowHandle -ne 0) {{
     $targetHandle = [intptr]$proc.MainWindowHandle
     $targetPid = $proc.Id
@@ -3433,36 +3433,92 @@ def handle_window_list(args: Dict[str, Any]) -> Dict[str, Any]:
     return {"ok": True, "windows": rows, "count": len(rows)}
 
 
+# 10bg CAP2 C1 (2026-12-16): how long window_focus waits for the window of an app OpenFist has just launched
+FOCUS_LAUNCH_GRACE_SECONDS = 3.0
+
+
+def _launched_window_pick(rows: List[Dict[str, Any]], process_name: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    """The window that is the asked app, or (None, why) when only a lookalike is there and the app was launched by OpenFist.
+
+    10bg CAP2 C1, read in the 2026-12-15 bench's run records (runs 944, 958, 962): OpenFist launched Notepad, and
+    30 ms later window_wait(process="notepad", title="Notepad") and window_focus took the owner's Notepad++ window
+    (its process name contains "notepad", its title "Notepad"): the real Notepad's window was not up yet. The focus
+    then "worked", on his window, and the next step was refused because his window was in front. The name of an
+    app OpenFist launched is matched exactly (or by its launch aliases); a lookalike is never taken for it, only
+    waited past. For an app OpenFist did not launch, the old preference stands: exact first, else the substring."""
+    if not rows:
+        return None, ""
+    wanted = _norm_proc(process_name)
+    if not wanted:
+        return rows[0], ""
+    names = {wanted, *LAUNCH_PROCESS_ALIASES.get(wanted, [])}
+    for row in rows:
+        if _norm_proc(str(row.get("process") or row.get("process_name") or "")) in names:
+            return row, ""
+    if names & set(launched_process_names()):
+        other = str(rows[0].get("process") or rows[0].get("process_name") or "another program")
+        return None, (f"OpenFist launched {process_name!r} and its window is not up yet; '{other}' only shares the "
+                      "name, so it is not taken for it")
+    return _prefer_exact_process(rows, process_name), ""
+
+
 def handle_window_focus(args: Dict[str, Any]) -> Dict[str, Any]:
     pid = int(args.get("pid", 0) or 0) or None
     title = str(args.get("title", "")).strip()
     process_name = str(args.get("process", "")).strip()
+    if not pid and not title and not process_name:
+        raise HTTPException(status_code=400, detail="window_focus needs the window's title, process or pid")
+    extra: Dict[str, Any] = {}
+    if not pid and process_name:
+        deadline = time.perf_counter() + FOCUS_LAUNCH_GRACE_SECONDS
+        while True:
+            try:
+                rows = PLATFORM_BACKEND.list_windows(process_filter=process_name, title_filter=title)
+            except Exception:  # noqa: BLE001
+                rows = []
+            row, why = _launched_window_pick(rows, process_name)
+            if row is not None or not why or time.perf_counter() >= deadline:
+                break
+            time.sleep(0.15)
+        if row is None and why:
+            raise HTTPException(status_code=404, detail=f"window_focus failed: {why}")
+        if row is not None and int(row.get("window_handle") or 0):
+            extra["window_handle"] = int(row["window_handle"])
     try:
-        return PLATFORM_BACKEND.focus_window(pid=pid, title=title, process_name=process_name)
+        result = PLATFORM_BACKEND.focus_window(pid=pid, title=title, process_name=process_name, **extra)
     except RuntimeError as exc:
         raise HTTPException(status_code=404, detail=f"window_focus failed: {exc}") from exc
+    if isinstance(result, dict) and result.get("verified", result.get("ok", True)) is False:
+        fg = _foreground()
+        raise HTTPException(status_code=409, detail=(
+            f"window_focus failed: '{result.get('title') or title or process_name}' did not come to the front; "
+            f"'{fg.get('title')}' ({fg.get('process')}) is still there"))
+    return result
 
 
 def handle_window_wait(args: Dict[str, Any]) -> Dict[str, Any]:
     title = str(args.get("title", "")).strip()
     process_name = str(args.get("process", "")).strip()
+    if not title and not process_name:   # 10bg CAP2 C1: with neither, the first window of all was "the" window
+        raise HTTPException(status_code=400, detail="window_wait needs the window's title or process")
     timeout_ms = max(100, int(args.get("timeout_ms", 5000)))
     poll_ms = max(50, int(args.get("poll_ms", 150)))
     started = time.perf_counter()
+    why = ""
     while ((time.perf_counter() - started) * 1000.0) < timeout_ms:
         try:
             rows = PLATFORM_BACKEND.list_windows(process_filter=process_name, title_filter=title)
         except Exception:
             rows = []
-        if rows:
-            matched = _prefer_exact_process(rows, process_name)
+        matched, why = _launched_window_pick(rows, process_name)
+        if matched is not None:
             return {
                 "ok": True,
                 "elapsed_ms": int((time.perf_counter() - started) * 1000.0),
                 "window": matched,
             }
         time.sleep(poll_ms / 1000.0)
-    raise HTTPException(status_code=504, detail="window_wait timed out")
+    raise HTTPException(status_code=504, detail="window_wait timed out" + (f": {why}" if why else ""))
 
 
 def _prefer_exact_process(rows: List[Dict[str, Any]], process_name: str) -> Dict[str, Any]:

@@ -121,7 +121,11 @@ def test_the_focus_tries_the_plain_way_first_and_leaves_no_menu_mode_behind():
     first_set = body.index("user32.SetForegroundWindow(hwnd)")
     alt_tap = body.index("user32.keybd_event(0x12, 0, 0, 0)")
     assert first_set < alt_tap, "SetForegroundWindow must be tried before the ALT tap"
-    assert 'if user32.GetForegroundWindow() != target["window_handle"]:' in body[:alt_tap]
+    # 10bg CAP2 C1: before the ALT tap, an empty mouse input (nothing moves, nothing opens) and SetForegroundWindow again
+    nudge = body.index("mouse_nudged = _empty_mouse_input()")
+    assert first_set < nudge < alt_tap
+    assert 'if not _foreground_is(target["window_handle"], 0.05):' in body[:nudge]
+    assert 'if not _foreground_is(target["window_handle"]):' in body[nudge:alt_tap]
     assert "_leave_menu_mode(target[\"window_handle\"]) if alt_tapped else False" in body
     assert "GUI_INMENUMODE = 0x0004" in FAST and "def window_in_menu_mode(" in FAST and "GetGUIThreadInfo" in FAST
     leave = FAST[FAST.index("def _leave_menu_mode("):]

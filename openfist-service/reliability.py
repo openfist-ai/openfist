@@ -202,6 +202,15 @@ def _pc_sent_only(args: Dict[str, Any], r: Dict[str, Any]) -> Dict[str, Any]:
     return _unverified("sent; nothing read back")
 
 
+def _pc_focus(args: Dict[str, Any], r: Dict[str, Any]) -> Dict[str, Any]:
+    """10bg CAP2 C1: the host reads the window in front after the focus (`verified`); a focus it did not see is not one."""
+    seen = r.get("verified")
+    if seen is None:
+        return _unverified("the host did not read the window in front afterwards")
+    what = f"'{str(r.get('title') or '')[:80]}' ({r.get('process') or '?'})"
+    return _verified(f"in front: {what}") if seen else _contradicted(f"{what} is not in front after the focus")
+
+
 RULES: Dict[str, Callable[[Dict[str, Any], Dict[str, Any]], Dict[str, Any]]] = {
     "file_create": _pc_file_write, "file_update": _pc_file_write,
     "file_delete": _pc_gone_after, "folder_delete": _pc_gone_after, "folder_create": _pc_present_after,
@@ -210,7 +219,7 @@ RULES: Dict[str, Callable[[Dict[str, Any], Dict[str, Any]], Dict[str, Any]]] = {
     "browser_navigate": _pc_navigate, "browser_open": _pc_navigate, "browser_click": _pc_click,
     "browser_upload": _pc_upload, "browser_select_option": _pc_select, "run_script": _pc_script,
     "keyboard_hotkey": _pc_sent_only, "mouse_click": _pc_sent_only, "clipboard_write": _pc_sent_only,
-    "ui_click": _pc_sent_only, "notification_send": _pc_sent_only, "window_focus": _pc_sent_only,
+    "ui_click": _pc_sent_only, "notification_send": _pc_sent_only, "window_focus": _pc_focus,
 }
 OUTCOMES = ("verified", "unverified", "contradicted")
 

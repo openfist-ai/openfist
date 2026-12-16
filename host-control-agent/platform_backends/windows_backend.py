@@ -187,10 +187,11 @@ $wins | ForEach-Object {
         pid: Optional[int],
         title: str,
         process_name: str,
+        window_handle: Optional[int] = None,
     ) -> Dict[str, Any]:
         if _FAST:
             try:
-                result = win32_fast.focus_window(pid, title, process_name)
+                result = win32_fast.focus_window(pid, title, process_name, window_handle=window_handle)
                 if result.get("ok"):
                     return result
             except RuntimeError as exc:
@@ -198,13 +199,23 @@ $wins | ForEach-Object {
                     raise
             except Exception:  # noqa: BLE001
                 pass
-        return self._focus_window_powershell(pid, title, process_name)
+        result = self._focus_window_powershell(pid, title, process_name, window_handle=window_handle)
+        # 10bg CAP2 C1: this path said ok without looking (the 2026-12-15 bench: 704 ms, "ok", and the next step found
+        # another window in front). It is ok only when the window it named is the one in front now.
+        try:
+            in_front = int(self.get_foreground_window().get("window_handle") or 0)
+        except Exception:  # noqa: BLE001
+            in_front = 0
+        verified = bool(in_front) and in_front == int(result.get("window_handle") or 0)
+        result.update({"ok": verified, "verified": verified})
+        return result
 
     def _focus_window_powershell(
         self,
         pid: Optional[int],
         title: str,
         process_name: str,
+        window_handle: Optional[int] = None,
     ) -> Dict[str, Any]:
         safe_title = title.replace("'", "''")
         safe_process = process_name.replace("'", "''")
@@ -245,16 +256,28 @@ public static class WindowActivator {{
 }}
 "@
 
-$pid = {pid_expr}
+$wantPid = {pid_expr}   # never $pid: PowerShell's own read-only $PID
 $title = '{safe_title}'
 $processName = '{safe_process}'
 $targetHandle = [IntPtr]::Zero
 $targetPid = 0
 $targetTitle = ''
 $targetProcess = ''
+$askedHandle = {int(window_handle or 0)}
+if ($askedHandle -ne 0) {{
+  foreach ($w in [WindowActivator]::List()) {{
+    if ([int64]$w[0] -eq $askedHandle) {{
+      $targetHandle = [intptr]$w[0]
+      $targetPid = $w[1]
+      $targetTitle = [string]$w[2]
+      $p0 = Get-Process -Id $w[1] -ErrorAction SilentlyContinue
+      $targetProcess = if ($p0) {{ $p0.ProcessName }} else {{ '' }}
+    }}
+  }}
+}}
 
-if ($pid) {{
-  $proc = Get-Process -Id $pid -ErrorAction SilentlyContinue
+if ($targetHandle -eq [IntPtr]::Zero -and $wantPid) {{
+  $proc = Get-Process -Id $wantPid -ErrorAction SilentlyContinue
   if ($proc -and $proc.MainWindowHandle -ne 0) {{
     $targetHandle = [intptr]$proc.MainWindowHandle
     $targetPid = $proc.Id
@@ -359,12 +382,12 @@ public static class ForegroundWindowReader {
 $handle = [ForegroundWindowReader]::GetForegroundWindow()
 $builder = New-Object System.Text.StringBuilder 1024
 [void][ForegroundWindowReader]::GetWindowText($handle, $builder, $builder.Capacity)
-$pid = 0
-[void][ForegroundWindowReader]::GetWindowThreadProcessId($handle, [ref]$pid)
-$proc = Get-Process -Id $pid -ErrorAction SilentlyContinue
+$winPid = [uint32]0   # never $pid: PowerShell's own read-only $PID (10bg CAP2 C1)
+[void][ForegroundWindowReader]::GetWindowThreadProcessId($handle, [ref]$winPid)
+$proc = Get-Process -Id $winPid -ErrorAction SilentlyContinue
 [pscustomobject]@{
   title = $builder.ToString()
-  pid = $pid
+  pid = $winPid
   process = if ($proc) { $proc.ProcessName } else { '' }
   window_handle = [int64]$handle
 } | ConvertTo-Json -Depth 3
