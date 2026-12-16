@@ -224,6 +224,8 @@ ENV_INTERNAL_SETTINGS = frozenset({
     # start-stack's own switches, per run
     "OPENFIST_NATIVE", "OPENFIST_NO_AUTO_START", "OPENFIST_NO_NATIVE_FALLBACK", "OPENFIST_RESTART",
     "OPENFIST_INITIAL_CHECK_SECONDS", "OPENFIST_DAEMON_TIMEOUT_SECONDS", "OPENFIST_CONTAINER_OLLAMA_PORT",
+    # 10bg OC1: what the bench sets for OpenClaw's child process only (Ollama's documented placeholder, not a key)
+    "OLLAMA_API_KEY",
     # set by compose, a container image or a launcher (native shape, supervisors)
     "OPENFIST_CAPABILITY", "OPENFIST_CAPABILITY_DIR", "OPENFIST_CAPABILITY_REPO_ROOT", "OPENFIST_DATA_DIR",
     "OPENFIST_ENV_FILE", "OPENFIST_MODEL_CATALOG", "OPENFIST_SKILL_PACK_DIR", "OPENFIST_SKILL_DRAFT_DIR",

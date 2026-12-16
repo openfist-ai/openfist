@@ -41,6 +41,9 @@ from typing import Any, Dict, List, Optional, Set
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import openclaw_agent  # noqa: E402  (10bg OC1: the head-to-head's one way to call OpenClaw)
+
 
 class _Resp:
     def __init__(self, status: int, data: bytes):
@@ -693,7 +696,9 @@ def _trim_trace(trace: List[Dict[str, Any]], limit: int = 60) -> List[Dict[str, 
 
 
 def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, label: str, keep_processes: bool = False,
-              away_only: bool = False) -> Dict[str, Any]:
+              away_only: bool = False, agent: str = "openfist", openclaw_model: str = "") -> Dict[str, Any]:
+    """agent="openclaw" (10bg OC1): the same tasks, checks and teardown, each goal run by OpenClaw from its own
+    folder on a local model (scripts/bench/openclaw_agent.py) instead of OpenFist's agent endpoint."""
     results: List[Dict[str, Any]] = []
     suite_before = _tasklist()      # 11ce.2: whatever was running when the suite began is the owner's, never the bench's
     stopped = ""
@@ -719,13 +724,17 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
             print(f"[{task['id']} #{rep}] {goal[:80]}", flush=True)
             procs_before = _tasklist()
             windows_before: Set[int] = {int(w.get("window_handle") or 0) for w in window_rows()} if (task.get("teardown") or {}).get("close_windows") else set()
-            response, wall, timed_out = run_agent(goal, agent_timeout, confirm_answer=str(task.get("confirm_answer") or "abort"))
+            if agent == "openclaw":
+                response, wall, timed_out = openclaw_agent.run(goal, agent_timeout, bench_dir,
+                                                               model=openclaw_model or openclaw_agent.DEFAULT_MODEL)
+            else:
+                response, wall, timed_out = run_agent(goal, agent_timeout, confirm_answer=str(task.get("confirm_answer") or "abort"))
             time.sleep(1.0)  # let the desktop settle before checking
             checks = [run_check(c, bench_dir, response) for c in task.get("checks", [])]
             passed = all(ok for ok, _ in checks) and not timed_out
             trace = response.get("trace") or []
             tool_calls = count_tool_calls(trace)
-            usage = fetch_usage(response.get("run_id"))
+            usage = openclaw_agent.usage(response) if agent == "openclaw" else fetch_usage(response.get("run_id"))
             if task.get("expect_max_tool_calls") is not None and tool_calls > task["expect_max_tool_calls"]:
                 passed = False
                 checks.append((False, f"tool calls {tool_calls} > expected max {task['expect_max_tool_calls']}"))
@@ -768,7 +777,10 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                     print(f"       cleaned up: {', '.join(killed)}", flush=True)
             results.append(row)
             quiet_at = time.time()
-    report = {"label": label, "timestamp": datetime.now(timezone.utc).isoformat(), "openfist_url": OPENFIST_URL, "repeats": repeats, "results": results}
+    report = {"label": label, "timestamp": datetime.now(timezone.utc).isoformat(), "openfist_url": OPENFIST_URL, "repeats": repeats,
+              "agent": agent, "results": results}
+    if agent == "openclaw":
+        report["openclaw_model"] = openclaw_model or openclaw_agent.DEFAULT_MODEL
     if stopped:
         report["stopped"] = stopped
     return report
@@ -827,6 +839,9 @@ def main() -> None:
     ap.add_argument("--compare", nargs=2, metavar=("A.json", "B.json"))
     ap.add_argument("--allow-open-editors", action="store_true", help="run desktop tasks even if an editor with a user document is open")
     ap.add_argument("--keep-processes", action="store_true", help="do not kill the apps the agent launched after each task")
+    ap.add_argument("--agent", choices=("openfist", "openclaw"), default="openfist",
+                    help="10bg OC1: run the tasks through OpenClaw (its own folder, a local model) for a head-to-head")
+    ap.add_argument("--openclaw-model", default="", help="OC1: an ollama/<model> for OpenClaw (default: openclaw_agent.DEFAULT_MODEL)")
     ap.add_argument("--away-only", action="store_true", help="10bg CAP1: run only while the owner is away; stop before the next task when he is back or playing")
     args = ap.parse_args()
 
@@ -896,8 +911,12 @@ def main() -> None:
         if why:
             print(f"Not started: {why} (--away-only).")
             sys.exit(5)
+    if args.agent == "openclaw":
+        missing = openclaw_agent.available()
+        if missing:
+            print(f"Not started: {missing} (10bg OC1: OpenClaw is installed in its own folder first)."); sys.exit(6)
     report = run_suite(tasks, args.repeats, args.agent_timeout, args.label, keep_processes=args.keep_processes,
-                       away_only=args.away_only)
+                       away_only=args.away_only, agent=args.agent, openclaw_model=args.openclaw_model)
     out_dir = HERE / "results"; out_dir.mkdir(exist_ok=True)
     stem = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{args.label}"
     (out_dir / f"{stem}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
