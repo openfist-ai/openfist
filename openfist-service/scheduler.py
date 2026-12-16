@@ -43,6 +43,7 @@ import activity
 import triggers
 import night_presence  # 11fj.15: a night shift starts early when the owner is away
 import self_loop  # 11fr: the self-improvement night (armed by its schedule row, started by the tick when the card is free)
+import queue_notes  # 10bf QR1 part 4: each queue run's cost shown once (a read of the host's queue_status)
 import everyday   # 11fj.1: Windows' Task Scheduler listed beside OpenFist's own schedules (everyday's tool and table)
 
 try:
@@ -394,6 +395,7 @@ async def _run_forever(db_path: Any, actions: Dict[str, Action], ports_factory: 
                 await run_marker.apart(self_loop.tick(db_path, ports_factory()))
             if semantic_index.available() and not model_residency.lent_to():   # 11cl; 11dv: not while the card is lent: one batch of embeddings per tick, in a thread, until nothing is pending
                 await asyncio.to_thread(semantic_index.tick, db_path)
+            await run_marker.apart(queue_notes.tick(db_path, ports_factory()))   # 10bf QR1 part 4: at most every 15 minutes
             if activity.enabled(db_path):                  # 11cs: one look at the active window per tick while the owner tracks his time
                 await run_marker.apart(activity.tick(db_path, ports_factory()))
         except Exception:  # noqa: BLE001

@@ -17,11 +17,14 @@ Claude Code. Start no other Claude work from here: never call `queue_start`, `cl
 - **OpenFist's MCP server `openfist`** (already connected): `log_digest` and `file_digest` read a big log or file here
   and return the numbered lines that matter; `read_range`, `grep`, `repo_map`, `test_parse`, `build_parse`, `job_list`,
   `job_tail`, `job_wait`. Use them instead of reading big files whole: `PLAN.md` and `REQUIREMENTS.md` are thousands of
-  lines, so find a section's line numbers and read only that range. Every token you read is the owner's money.
+  lines, so find a section's line numbers and read only that range. Every token you read is the owner's money. Give
+  them absolute paths (`$(pwd -W)/PLAN.md`): a relative one resolves to the agent's own files folder. Their `job_*`
+  see only their own key's jobs: for the PC's host jobs (yours, other sessions') use the client below.
 - **The host agent, master-key tools** (`job_start`, `agent_restart`, `queue_status`, `queue_result`):
   `export OPENFIST_KEY="$(sed -n 's/^OPENFIST_HOST_CONTROL_API_KEY=//p' .env | tr -d '\r"')"`, then
   `python -B host-control-agent/openfist_client.py call <tool> '<json args>'` (the agent's address is its default;
-  `OPENFIST_AGENT_URL` overrides). Never print a key, a token or a secret; never write one into a file or a message.
+  `OPENFIST_AGENT_URL` overrides). `python` on PATH may be a `.bat` shim that breaks a `&` in the JSON: keep `&` out
+  of the args. Never print a key, a token or a secret; never write one into a file or a message.
 - **Your own job** is the running host job labelled "OpenFist queue run"; label every job you start
   "OpenFist queue: <what>". Neither is another session's work. Never kill a job you did not start.
 - **Logs:** the host agent's `evaluation/host-control.log` (rotated `.1`-`.9`), a job's log under
@@ -84,7 +87,7 @@ The suite's guards, so a push is not refused late:
 - **Push as a job:** the pre-push hook runs the suite for up to fifteen minutes, longer than a shell call may wait.
   Write `_q_push_<item>.ps1` (`git push *> _push_<item>.txt`, then `"push exit $LASTEXITCODE"`, the file's tail,
   `git log -1 --oneline origin/master`, `"=== done"`), start it with `job_start`
-  (`{"script":"& ./_q_push_<item>.ps1","language":"powershell","cwd":"","label":"OpenFist queue: push <item>"}`;
+  (`{"script":"./_q_push_<item>.ps1","language":"powershell","cwd":"","label":"OpenFist queue: push <item>"}`;
   an empty `cwd` is the install root, this repo), then `job_wait` (`until` "=== done", `timeout` 110, `since` the last
   `next_offset`, `max_chars` 2000) until it ends. The hook tests the files on disk: never edit the tree while a push
   runs. A refused push: `.pytest_cache/v/cache/lastfailed` names the failing test; fix it, commit again, push again.

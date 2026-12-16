@@ -189,6 +189,7 @@ ALWAYS_ALLOWED_HOST_TOOLS = {"file_search", "file_fetch", "folder_scan", "record
 OWNER_LANE_HOST_TOOLS = {"secret_store", "secret_forget", "secret_status", "cloud_complete"}
 OWNER_LANE_HOST_TOOLS |= {"claude_code_status", "claude_code_install", "claude_code_run", "claude_code_result", "claude_connect"}   # 11fs D3: never forwarded until 11fz found it (403)
 OWNER_LANE_HOST_TOOLS |= {"discord_connect", "discord_disconnect", "discord_status", "discord_poll", "discord_reply", "discord_post", "discord_docs", "discord_create_channel"}   # 11fm: the community bot, the owner's lane too
+OWNER_LANE_HOST_TOOLS |= {"queue_status"}   # 10bf QR1 part 4: the service notes each queue run's cost (a read; starting one stays the host's)
 OWNER_LANE_HOST_TOOLS |= {"key_list", "key_revoke"}   # 10ba KS1: "lock everything down" revokes scoped keys (list + revoke only; the service's chokepoint keeps them off the planner)
 # 10ba KS1: never forwarded, whatever an opt-in list says -- nothing in chat mints a key (the owner does that with his master key).
 NEVER_FORWARDED_HOST_TOOLS = {"key_create"}

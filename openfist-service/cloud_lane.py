@@ -138,14 +138,17 @@ def spent_today_usd(db_path: Any) -> float:
         return 0.0
 
 
-def _count(db_path: Any, provider: str, bytes_out: int, bytes_in: int, error: str = "", usd: Optional[float] = None) -> None:
+def _count(db_path: Any, provider: str, bytes_out: int, bytes_in: int, error: str = "", usd: Optional[float] = None,
+           daily: bool = True) -> None:
     """One call counted: the day's spend (`usd` when the caller knows it -- Claude Code reports its own -- else the
-    estimate from bytes) and the provider's totals."""
+    estimate from bytes) and the provider's totals. `daily=False`: the totals only (a queue run, 10bf QR1 part 4, has
+    its own caps and never spends his chat's daily cloud allowance)."""
     try:
         with _conn(db_path) as conn:
-            conn.execute("INSERT INTO cloud_spend(day, usd, calls) VALUES(?,?,1) ON CONFLICT(day) DO UPDATE SET "
-                         "usd=cloud_spend.usd+excluded.usd, calls=cloud_spend.calls+1",
-                         (time.strftime("%Y-%m-%d"), float(usd) if usd is not None else estimate_usd(int(bytes_out), int(bytes_in))))
+            if daily:
+                conn.execute("INSERT INTO cloud_spend(day, usd, calls) VALUES(?,?,1) ON CONFLICT(day) DO UPDATE SET "
+                             "usd=cloud_spend.usd+excluded.usd, calls=cloud_spend.calls+1",
+                             (time.strftime("%Y-%m-%d"), float(usd) if usd is not None else estimate_usd(int(bytes_out), int(bytes_in))))
             conn.execute("INSERT INTO cloud_state(provider, calls, bytes_out, bytes_in, last_used_at, last_error) VALUES(?,?,?,?,?,?) ON CONFLICT(provider) DO UPDATE SET "
                          "calls=cloud_state.calls+excluded.calls, bytes_out=cloud_state.bytes_out+excluded.bytes_out, bytes_in=cloud_state.bytes_in+excluded.bytes_in, "
                          "last_used_at=excluded.last_used_at, last_error=excluded.last_error",

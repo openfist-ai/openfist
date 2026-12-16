@@ -32,6 +32,7 @@ COPY job_assist.py /app/job_assist.py
 COPY job_outcomes.py /app/job_outcomes.py
 COPY job_mail.py /app/job_mail.py
 COPY scheduler.py /app/scheduler.py
+COPY queue_notes.py /app/queue_notes.py
 COPY ledger.py /app/ledger.py
 COPY brief.py /app/brief.py
 COPY janitor.py /app/janitor.py
