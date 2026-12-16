@@ -53,6 +53,7 @@ import gpu_users         # 11dv: which programs are using the graphics card (so 
 import gpu_backstop      # 10bd GW1: the game check's backstop -- no courtesy beat for 2 min during a game = unload here
 import agent_restart     # 10bc PU2b part 2: the agent restarts itself under its supervisor at a quiet minute
 import queue_runs        # 10bf QR1: the queue that builds OpenFist, on the owner's Anthropic key (master key only)
+import queue_schedule    # 10bf QR1 part 3: OpenFist starts its own queue runs (OPENFIST_QUEUE_EVERY_HOURS, off by default)
 import proc_tree         # W1 (F8): a script and everything it starts, killed as one
 import script_exec       # W1 (F6/F7/F8): one way to run a script -- a file, a tree, output to files, head + tail
 import warm_ps           # A9: a warm PowerShell for small sync scripts (run_script warm: true)
@@ -501,7 +502,8 @@ HOST_ALLOWED_ABSOLUTE_PATHS: list[Path] = [_INSTALL_ROOT] + [
     if p.strip() and Path(p.strip()).resolve() != _INSTALL_ROOT
 ]
 # W2.0: a second agent (the staging agent on :8092) keeps its own jobs and scratch, never production's
-JOBS_DIR = Path(os.getenv("OPENFIST_HOST_JOBS_DIR", "") or (_INSTALL_ROOT / "evaluation" / "detached")).resolve()
+DEFAULT_JOBS_DIR = (_INSTALL_ROOT / "evaluation" / "detached").resolve()   # production's; 10bf QR1 part 3 schedules only there
+JOBS_DIR = Path(os.getenv("OPENFIST_HOST_JOBS_DIR", "") or DEFAULT_JOBS_DIR).resolve()
 reach_tools.configure(JOBS_DIR / "connections.sqlite",
                       lambda: [{"id": j["id"], "pid": j.get("pid")} for j in host_jobs.jobs(JOBS_DIR, limit=200, running_only=True, with_tail=False,
                                                                                            boot=agent_log.BOOT_ID)])
@@ -6159,11 +6161,15 @@ def on_startup() -> None:
                     running_jobs=lambda: host_jobs.jobs(JOBS_DIR, limit=200, running_only=True, with_tail=False),
                     open_sessions=lambda root: claude_context.open_sessions(root), game_check=_queue_game_check,
                     setting=digest_tools.env_value)
+    # 10bf QR1 part 3: the clock that starts queue runs through queue_runs.start; production only (staging has its own jobs dir)
+    if JOBS_DIR == DEFAULT_JOBS_DIR:
+        queue_schedule.SCHEDULE.start_in_background(_QUEUE_SCHEDULE_STOP)
 
 
 _UPKEEP_STOP = threading.Event()
 _GPU_BACKSTOP_STOP = threading.Event()
 _AGENT_RESTART_STOP = threading.Event()
+_QUEUE_SCHEDULE_STOP = threading.Event()
 
 
 def _job_upkeep_once() -> Dict[str, Any]:
@@ -6539,6 +6545,7 @@ def mcp_endpoint(request: Request, message: Any = Body(default=None), x_openfist
         except HTTPException as exc:
             return False, (exc.status_code, exc.detail)
     face = mcp_face.McpFace(list_tools=lambda: tools_listing(request)["tools"], call=call, version=fleet_beacon.agent_version())
+    request.state.tool = mcp_face.handshake_tag(message)            # 10bf QR1 part 3: the handshake asked, on the CALL line
     reply = face.handle_payload(message)
     if reply is None:
         return JSONResponse(status_code=202, content=None)

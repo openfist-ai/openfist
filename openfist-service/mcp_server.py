@@ -31,7 +31,11 @@ import json
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 PROTOCOL_VERSION = "2026-07-28"
-SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05")
+SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+# 10bf QR1 part 3 (found live, the host agent's MCP face): `initialize` is the pre-2026-07-28 handshake; a client that
+# falls back to it supports only older revisions there, so it is never answered "2026-07-28".
+LEGACY_PROTOCOL_VERSIONS = tuple(v for v in SUPPORTED_PROTOCOL_VERSIONS if v < "2026-07-28")
+LEGACY_FALLBACK = "2025-06-18"
 SERVER_NAME = "openfist"
 SERVER_TITLE = "OpenFist — local GPU capabilities"
 
@@ -208,8 +212,11 @@ def discover_payload(manifests: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def negotiate_protocol(requested: Optional[str]) -> str:
-    """Answer in a revision the client can read. Newest supported wins on no request."""
+def negotiate_protocol(requested: Optional[str], method: str = "server/discover") -> str:
+    """Answer in a revision the client can read. Newest supported wins on no request; initialize, the legacy
+    handshake, only ever answers a legacy revision."""
+    if method == "initialize":
+        return requested if requested in LEGACY_PROTOCOL_VERSIONS else LEGACY_FALLBACK
     if requested and requested in SUPPORTED_PROTOCOL_VERSIONS:
         return requested
     return PROTOCOL_VERSION
@@ -264,7 +271,7 @@ class McpServer:
             payload = discover_payload(manifests)
             # Legacy initialize echoes back the version the client asked for when we
             # can speak it; a mismatch here is what makes old clients hang up.
-            payload["protocolVersion"] = negotiate_protocol(params.get("protocolVersion"))
+            payload["protocolVersion"] = negotiate_protocol(params.get("protocolVersion"), method)
             return result_response(request_id, payload)
 
         if method == "tools/list":

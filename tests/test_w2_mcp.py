@@ -26,6 +26,23 @@ def test_initialize_answers_in_the_clients_revision_and_discover_in_the_newest()
     assert f.handle({"jsonrpc": "1.0", "id": 3, "method": "ping"})["error"]["code"] == M.INVALID_REQUEST
 
 
+def test_legacy_initialize_never_answers_the_stateless_revision_and_the_two_servers_agree():
+    """10bf QR1 part 3, found live: Claude Code 2.1.347 fell back to initialize and dropped this server when it was
+    answered "2026-07-28" ("Server's protocol version is not supported"). Both of OpenFist's MCP servers hold it."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_svc_mcp_server", REPO / "openfist-service" / "mcp_server.py")
+    svc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(svc)
+    assert M.LEGACY_PROTOCOL_VERSIONS == svc.LEGACY_PROTOCOL_VERSIONS and M.LEGACY_FALLBACK == svc.LEGACY_FALLBACK
+    f = face()
+    for asked in ("2025-11-25", "2099-01-01", "2026-07-28", None):
+        got = f.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": asked}})["result"]["protocolVersion"]
+        assert got in M.LEGACY_PROTOCOL_VERSIONS and got == svc.negotiate_protocol(asked, "initialize")
+    assert M.handshake_tag({"method": "initialize", "params": {"protocolVersion": "2025-11-25"}}) == "initialize:2025-11-25"
+    assert M.handshake_tag({"method": "server/discover"}) == "server/discover:-"
+    assert M.handshake_tag({"method": "tools/list"}) == "" and M.handshake_tag(None) == ""
+
+
 def test_tools_list_is_the_registry_with_schemas_and_hints():
     tools = face().handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
     assert tools[0] == {"name": "job_wait", "description": "wait", "inputSchema": TOOLS[0]["input_schema"],

@@ -71,8 +71,16 @@ def test_legacy_initialize_is_answered_in_the_clients_own_revision():
 
 
 def test_an_unknown_requested_version_falls_back_to_ours_rather_than_echoing_it():
-    out = run(server().handle(req("initialize", {"protocolVersion": "1999-01-01"})))
+    out = run(server().handle(req("server/discover", {"protocolVersion": "1999-01-01"})))
     assert out["result"]["protocolVersion"] == mcp.PROTOCOL_VERSION
+
+
+def test_legacy_initialize_never_answers_the_stateless_revision():
+    """10bf QR1 part 3, found live: a 2026-07-28 client falling back to initialize hangs up on "2026-07-28"."""
+    for asked in ("2025-11-25", "2099-01-01", "1999-01-01", None, "2026-07-28"):
+        got = run(server().handle(req("initialize", {"protocolVersion": asked} if asked else {})))["result"]["protocolVersion"]
+        assert got < "2026-07-28" and got in mcp.LEGACY_PROTOCOL_VERSIONS
+    assert run(server().handle(req("initialize", {"protocolVersion": "2025-11-25"})))["result"]["protocolVersion"] == "2025-11-25"
 
 
 def test_notifications_get_no_response():

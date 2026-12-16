@@ -240,7 +240,8 @@ def _out_path(run_id: str) -> Path:
     return Path(_need("jobs_dir")) / f"{run_id}.queue.jsonl"
 
 
-def start(budget_usd: Optional[float] = None, model: str = "", dry_run: bool = False) -> Dict[str, Any]:
+def start(budget_usd: Optional[float] = None, model: str = "", dry_run: bool = False, by: str = "hand") -> Dict[str, Any]:
+    """`by`: "hand" (queue_start) or "schedule" (queue_schedule.py, part 3); recorded with the run."""
     root = _root()
     prompt = root / PROMPT
     if not prompt.is_file():
@@ -269,7 +270,8 @@ def start(budget_usd: Optional[float] = None, model: str = "", dry_run: bool = F
     started = _need("start_job")({"script": script, "language": "powershell" if sys.platform.startswith("win") else "bash",
                                   "cwd": str(root), "label": "OpenFist queue run (10bf QR1)", "cloud_env": "anthropic",
                                   "holds": [f"repo:{root}"]})
-    rec = {"id": run_id, "job": started.get("job"), "started": now, "budget_usd": budget, "model": model}
+    rec = {"id": run_id, "job": started.get("job"), "started": now, "budget_usd": budget, "model": model,
+           "by": "schedule" if by == "schedule" else "hand"}
     _append(rec)
     return {"ok": True, "started": True, **rec}
 
@@ -341,7 +343,17 @@ def status() -> Dict[str, Any]:
     runs = sorted(runs_by_id(records).values(), key=lambda r: float(r.get("started") or 0), reverse=True)[:10]
     return {"ok": True, "lock": lock_busy(now), "quiet_hours": quiet_hours(), "run_budget_usd": budget,
             "monthly_budget_usd": money("OPENFIST_QUEUE_MONTHLY_BUDGET_USD"), "month_spend_usd": month_spend(records, now),
-            "prompt": PROMPT, "prompt_present": (_root() / PROMPT).is_file(), "waits": why_wait(budget, now), "runs": runs}
+            "prompt": PROMPT, "prompt_present": (_root() / PROMPT).is_file(), "waits": why_wait(budget, now), "runs": runs,
+            "schedule": _schedule_status()}
+
+
+def _schedule_status() -> Dict[str, Any]:
+    """Part 3's clock, as the agent runs it (queue_schedule imports this module, so it is asked late)."""
+    try:
+        import queue_schedule  # noqa: PLC0415
+        return queue_schedule.SCHEDULE.status()
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)[:120]}
 
 
 # --------------------------------------------------------------------------- the typed tools (master key only)

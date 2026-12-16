@@ -16,10 +16,16 @@ Pure protocol: the listing and the call are injected, so this is tested without 
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 PROTOCOL_VERSION = "2026-07-28"
-SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05")
+SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+# 10bf QR1 part 3 (found live): `initialize` is the pre-2026-07-28 handshake. A 2026-07-28 client that falls back to it
+# supports only the older revisions there, so answering it "2026-07-28" made Claude Code 2.1.347 drop OpenFist's MCP
+# server ("Server's protocol version is not supported: 2026-07-28"). initialize answers an older revision, always.
+LEGACY_PROTOCOL_VERSIONS = tuple(v for v in SUPPORTED_PROTOCOL_VERSIONS if v < "2026-07-28")
+LEGACY_FALLBACK = "2025-06-18"
 TOOLS_CACHE_TTL_MS = 30000
 INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32600, -32601, -32602
 TEXT_LIMIT = 200000
@@ -36,8 +42,20 @@ def _result(rid: Any, result: Dict[str, Any]) -> Dict[str, Any]:
     return {"jsonrpc": "2.0", "id": rid, "result": result}
 
 
-def negotiate(requested: Optional[str]) -> str:
+def negotiate(requested: Optional[str], method: str = "server/discover") -> str:
+    if method == "initialize":
+        return requested if requested in LEGACY_PROTOCOL_VERSIONS else LEGACY_FALLBACK
     return requested if requested in SUPPORTED_PROTOCOL_VERSIONS else PROTOCOL_VERSION
+
+
+
+def handshake_tag(message: Any) -> str:
+    """'initialize:2025-11-25' for a handshake (the method and the revision the client asked for), else ''."""
+    if not isinstance(message, dict) or message.get("method") not in ("server/discover", "initialize"):
+        return ""
+    params = message.get("params") if isinstance(message.get("params"), dict) else {}
+    asked = re.sub(r"[^0-9A-Za-z._-]", "", str(params.get("protocolVersion") or "-"))[:16] or "-"
+    return f"{message['method']}:{asked}"[:40]
 
 
 def mcp_tool(entry: Dict[str, Any]) -> Dict[str, Any]:
@@ -122,7 +140,7 @@ class McpFace:
             return _result(rid, {})
         if method in ("server/discover", "initialize"):
             payload = self.discover()
-            payload["protocolVersion"] = negotiate(params.get("protocolVersion"))
+            payload["protocolVersion"] = negotiate(params.get("protocolVersion"), method)
             return _result(rid, payload)
         if method == "tools/list":
             return _result(rid, {"tools": [mcp_tool(t) for t in self.list_tools()], "ttlMs": TOOLS_CACHE_TTL_MS, "cacheScope": "server"})
