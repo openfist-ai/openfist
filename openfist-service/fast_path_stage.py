@@ -319,26 +319,62 @@ class RoutePorts:
     render_learned: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None
     host_tools: Any = None
     metrics: Callable[[str, int], None] = lambda *_: None
+    # 10bg CAP2 C2: what a route leaves undone of the goal ([] = all of it), and the goal compiled clause by clause
+    uncovered: Optional[Callable[[Dict[str, Any]], List[str]]] = None
+    compile_clauses: Optional[Callable[[], Optional[Dict[str, Any]]]] = None
 
 
 @dataclass
 class RouteOutcome:
     workflow: Optional[Dict[str, Any]] = None
-    lane: str = "none"                       # regex | semantic | learned | none
+    lane: str = "none"                       # regex | clauses | semantic | learned | none
     learned_skill_match: Optional[Dict[str, Any]] = None
 
 
+def _partial(ports: RoutePorts, workflow: Optional[Dict[str, Any]], lane: str, trace: List[Dict[str, Any]]) -> bool:
+    """10bg CAP2 C2: a route that would leave a clause of the goal undone is not taken. On 2026-12-15 skill.open_app
+    took "Open Calculator and work out ..." (opened, nothing worked out) and desktop.open_and_type typed "then save it
+    with Save As to ..." into Notepad as text. Recorded, so the run says which route was passed over and why."""
+    if not workflow or ports.uncovered is None:
+        return False
+    try:
+        left = list(ports.uncovered(workflow) or [])
+    except Exception as exc:  # noqa: BLE001 -- the check is never fatal; the route stands as before
+        trace.append({"step": 0, "action": "warning", "warning": f"coverage check failed: {exc}"})
+        return False
+    if left:
+        trace.append({"step": 0, "action": "fast_path_partial", "lane": lane,
+                      "workflow": str(workflow.get("workflow") or ""), "undone": left})
+    return bool(left)
+
+
+def _clauses(ports: RoutePorts, trace: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if ports.compile_clauses is None:
+        return None
+    try:
+        return ports.compile_clauses()
+    except Exception as exc:  # noqa: BLE001
+        trace.append({"step": 0, "action": "warning", "warning": f"clause compile failed: {exc}"})
+        return None
+
+
 async def route_workflow(ports: RoutePorts, trace: List[Dict[str, Any]]) -> RouteOutcome:
-    """Regex first (deterministic, free), then meaning (one small call, only when vocabulary
-    overlaps), then a learned replay (a verified earlier run of the same goal shape). The first lane
-    that yields a workflow wins; a lane that raises is recorded and skipped, never fatal."""
+    """Regex first (deterministic, free), then the goal clause by clause (free, 10bg CAP2 C2), then meaning (one
+    small call, only when vocabulary overlaps), then a learned replay (a verified earlier run of the same goal shape).
+    The first lane that yields a workflow that does the whole goal wins; a lane that raises is recorded and skipped,
+    never fatal."""
     workflow = ports.compile_regex()
+    if _partial(ports, workflow, "regex", trace):
+        workflow = None
     # 11ce.3: a question the owner's documents COULD answer is still a skill's to answer when a skill fits --
     # "which programs are running right now" is top_processes, not a search of his resumes. The document
     # lane yields to the meaning lane; every other regex workflow still wins outright.
     docs_first = bool(workflow) and str(workflow.get("workflow") or "") == "llm.knowledge_synthesis" and bool((workflow.get("inputs") or {}).get("documents"))
     if workflow and not docs_first:
         return RouteOutcome(workflow=workflow, lane="regex")
+    clauses = _clauses(ports, trace) if not workflow else None
+    if clauses:
+        return RouteOutcome(workflow=clauses, lane="clauses")
 
     if ports.semantic is not None:
         try:
@@ -346,7 +382,7 @@ async def route_workflow(ports: RoutePorts, trace: List[Dict[str, Any]]) -> Rout
         except Exception as exc:  # noqa: BLE001
             semantic_wf = None
             trace.append({"step": 0, "action": "warning", "warning": f"semantic skill route failed: {exc}"})
-        if semantic_wf:
+        if semantic_wf and not _partial(ports, semantic_wf, "semantic", trace):
             return RouteOutcome(workflow=semantic_wf, lane="semantic")
     if workflow:
         return RouteOutcome(workflow=workflow, lane="regex")

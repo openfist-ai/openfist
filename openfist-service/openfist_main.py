@@ -73,6 +73,7 @@ import mcp_server as _mcp
 import skill_packs as _skill_packs
 import skill_gate  # 11fr SI2: any verified multi-step run proposes a skill; the night checks it and switches it on
 import fast_path_stage as _fast_path_stage
+import desktop_clauses as _desktop_clauses  # 10bg CAP2 C2: a desktop fast path does the whole goal or none of it
 import mcp_client as _mcpc
 import credential_gate  # 11v/11bu: the credential boundary at the host edge
 import job_apply  # 11bv: employer application forms, with pattern memory
@@ -2939,7 +2940,7 @@ def owner_ports(tool_timeout_seconds: int = 60) -> "credential_gate.Ports":
         execute_owner_tool=owner_lane_execute_tool, execute_on_machine=fleet_execute_tool)
 
 
-DELEGATED_STEPS = {"__permissions__": permissions.run_step, "__everyday__": everyday.run_step, "__kill_switch__": kill_switch.run_step, "__corrections__": corrections.run_step, "__prompt_reuse__": prompt_reuse.run_step, "__model_pins__": model_pins.run_step, "__lessons__": lessons.run_step, "__screen_text__": screen_reading.run_step, "__watch__": watching.run_step, "__forge__": forge_worker.run_step, "__distill__": distill.run_step, "__content_find__": content_find.run_step, "__doc_memory__": doc_memory.run_step, "__remote_restart__": credential_gate.run_step, "__job_apply__": job_apply.run_step, "__job_assist__": job_assist.run_step, "__job_outcomes__": job_outcomes.run_step,
+DELEGATED_STEPS = {"__clauses__": _desktop_clauses.run_step, "__permissions__": permissions.run_step, "__everyday__": everyday.run_step, "__kill_switch__": kill_switch.run_step, "__corrections__": corrections.run_step, "__prompt_reuse__": prompt_reuse.run_step, "__model_pins__": model_pins.run_step, "__lessons__": lessons.run_step, "__screen_text__": screen_reading.run_step, "__watch__": watching.run_step, "__forge__": forge_worker.run_step, "__distill__": distill.run_step, "__content_find__": content_find.run_step, "__doc_memory__": doc_memory.run_step, "__remote_restart__": credential_gate.run_step, "__job_apply__": job_apply.run_step, "__job_assist__": job_assist.run_step, "__job_outcomes__": job_outcomes.run_step,
                    "__job_mail__": job_mail.run_step, "__schedule__": scheduler.run_step, "__ledger__": ledger.run_step, "__brief__": brief.run_step, "__janitor__": janitor.run_step, "__triggers__": triggers.run_step, "__netdiag__": netdiag.run_step, "__gpu__": gpu_courtesy.run_step, "__gpu_fit__": gpu_fit.run_step, "__selfperf__": selfperf.run_step, "__self_loop__": self_loop.run_step, "__flightlog__": flightlog.run_step, "__reliability__": reliability.run_step, "__mod_watch__": mod_watch.run_step, "__recorder__": recorder.run_step, "__semantic__": semantic_index.run_step, "__channel__": channel.run_step, "__cloud__": cloud_lane.run_step, "__discord__": community_discord.run_step, "__compose__": deliverable.run_step, "__feeds__": feeds.run_step, "__fleet__": fleet.run_step, "__tasks__": tasks.run_step, "__catalog_refresh__": catalog_refresh.run_step, "__activity__": activity.run_step, "__job_queue__": lambda step, wf, **kw: job_discovery.run_step(step, wf, apply_one=job_apply.apply_to_job, **kw)}
 SCHEDULED_ACTIONS = {"job.discover": job_discovery.discover_scheduled, "job.mail_sync": job_mail.sync_scheduled, "brief.daily": brief.brief_scheduled, "janitor.plan": janitor.plan_action, "notify": triggers.notify_action, "bench.nightly": reliability.bench_scheduled, "mod.watch": mod_watch.watch_scheduled, "feed.poll": feeds.poll_scheduled, "task.start": tasks.start_scheduled, "remind": scheduler.remind_scheduled, "perf.review": selfperf.review_scheduled, "improve.nightly": self_loop.improve_scheduled}   # 11bz..11cf: the only things a schedule or a trigger can run
 _SCHEDULER: Dict[str, Any] = {"stop": None, "task": None}   # the Event is made at start-up: no loop at import (py3.9)
@@ -19428,6 +19429,8 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             render_learned=_skills.render_workflow,
             host_tools=host_tools_set,
             metrics=metrics_increment,
+            uncovered=lambda wf: _desktop_clauses.uncovered(wf, goal, resolve_app_alias),   # 10bg CAP2 C2
+            compile_clauses=(lambda: _desktop_clauses.compile_goal(goal, host_tools_set, resolve_app_alias, _host_platform)) if DEFAULT_AGENT_FAST_PATHS_ENABLED else None,
         )
         _route = await _fast_path_stage.route_workflow(_route_ports, trace)
         host_fast_path_workflow = _route.workflow

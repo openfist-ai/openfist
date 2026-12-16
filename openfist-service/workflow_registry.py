@@ -135,6 +135,13 @@ HOST_WORKFLOW_REGISTRY: Dict[str, Dict[str, Any]] = {
         "trust_label": "desktop_assist",
         "description": "Launch or focus a desktop app, insert text, and read back evidence.",
     },
+    "desktop.clauses": {   # 10bg CAP2 C2
+        "version": "1.0.0",
+        "phase": "phase_1",
+        "release_state": "released",
+        "trust_label": "desktop_assist",
+        "description": "A desktop goal of several clauses done clause by clause (open apps, side by side, work out a sum in Calculator, type text or that answer, Save As to a path, a folder in File Explorer), each checked by a read.",
+    },
     "browser.search_and_extract": {
         "version": "1.0.0",
         "phase": "phase_3",
