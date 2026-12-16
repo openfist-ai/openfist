@@ -206,6 +206,21 @@ def _window_titles(process_names: "tuple[str, ...]") -> List[str]:
     return [l.strip() for l in out.splitlines() if l.strip()]
 
 
+# 10bg OC1 part 2: windows OpenClaw must not share the desktop with. Its computer tool moves the real pointer and
+# types through its own driver, outside OpenFist's typing guard, so a misplaced click or keystroke could land in a
+# chat (and send), a remote session, or an unsaved document. Its desktop tasks run only when none is open.
+OPENCLAW_HAZARD_APPS = ("discord", "signal", "slack", "teams", "ms-teams", "telegram", "whatsapp", "element",
+                        "skype", "zoom", "outlook", "thunderbird", "mstsc", "msrdc", "vncviewer", "anydesk",
+                        "teamviewer")
+
+
+def openclaw_desktop_hazards(list_windows=None, editors=None) -> List[str]:
+    """The open windows that keep OpenClaw's desktop tasks from running: chat, mail and remote-desktop windows, and
+    editors holding a document. Empty = clear."""
+    rows = (list_windows or _window_titles)(OPENCLAW_HAZARD_APPS)
+    return list(rows) + list((editors or editors_with_documents)())
+
+
 def kill_new_processes(before: Dict[int, str], only: "tuple[str, ...]" = BENCH_APPS) -> List[str]:
     """Force-kill processes in *only* that did not exist in *before*. Returns what was killed."""
     killed: List[str] = []
@@ -703,80 +718,98 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
     suite_before = _tasklist()      # 11ce.2: whatever was running when the suite began is the owner's, never the bench's
     stopped = ""
     quiet_at: Optional[float] = None    # 10bg CAP1: when the bench last stopped acting on the desktop
-    for task in tasks:
-        if stopped:
-            break
-        for rep in range(1, repeats + 1):
-            if away_only:
-                stopped = owner_back(owner_presence(), None if quiet_at is None else time.time() - quiet_at)
-                if stopped:
-                    print(f"Stopped before {task['id']} #{rep}: {stopped}. The results so far are kept.", flush=True)
-                    break
-            bench_dir = BENCH_DIR / task["id"].replace(".", "_") / f"r{rep}"
-            if bench_dir.exists() and _bench_owned(bench_dir, bench_dir):     # 11ce.4: every task starts from an empty folder of its own
-                shutil.rmtree(bench_dir, ignore_errors=True)
-            bench_dir.mkdir(parents=True, exist_ok=True)
-            for app in (task.get("setup") or {}).get("close_apps", []):
-                close_app(app, suite_before)
-            for pre in task.get("pre", []):
-                run_pre(pre, bench_dir)
-            goal = sub(task["goal"], bench_dir)
-            print(f"[{task['id']} #{rep}] {goal[:80]}", flush=True)
-            procs_before = _tasklist()
-            windows_before: Set[int] = {int(w.get("window_handle") or 0) for w in window_rows()} if (task.get("teardown") or {}).get("close_windows") else set()
-            if agent == "openclaw":
-                response, wall, timed_out = openclaw_agent.run(goal, agent_timeout, bench_dir,
-                                                               model=openclaw_model or openclaw_agent.DEFAULT_MODEL)
-            else:
-                response, wall, timed_out = run_agent(goal, agent_timeout, confirm_answer=str(task.get("confirm_answer") or "abort"))
-            time.sleep(1.0)  # let the desktop settle before checking
-            checks = [run_check(c, bench_dir, response) for c in task.get("checks", [])]
-            passed = all(ok for ok, _ in checks) and not timed_out
-            trace = response.get("trace") or []
-            tool_calls = count_tool_calls(trace)
-            usage = openclaw_agent.usage(response) if agent == "openclaw" else fetch_usage(response.get("run_id"))
-            if task.get("expect_max_tool_calls") is not None and tool_calls > task["expect_max_tool_calls"]:
-                passed = False
-                checks.append((False, f"tool calls {tool_calls} > expected max {task['expect_max_tool_calls']}"))
-            if task.get("expect_max_llm_calls") is not None and usage.get("calls", 0) > task["expect_max_llm_calls"]:
-                passed = False
-                checks.append((False, f"llm calls {usage.get('calls')} > expected max {task['expect_max_llm_calls']}"))
-            if task.get("expect_max_wall_s") is not None and wall > float(task["expect_max_wall_s"]):
-                # a skill answer that takes 30 s is the planner path wearing a skill's name
-                passed = False
-                checks.append((False, f"wall {wall:.1f}s > expected max {task['expect_max_wall_s']}s"))
-            row = {
-                "task": task["id"], "class": task["class"], "rep": rep, "passed": passed, "timed_out": timed_out,
-                "wall_s": round(wall, 1), "steps": len(trace), "tool_calls": tool_calls,
-                "llm_calls": usage.get("calls"), "llm_phases": usage.get("per_phase") or {}, "prompt_tokens": usage.get("prompt_tokens"),
-                "completion_tokens": usage.get("completion_tokens"), "llm_ms": usage.get("llm_ms"),
-                "status": response.get("status"), "run_id": response.get("run_id"),
-                "checks": [{"ok": ok, "detail": d} for ok, d in checks],
-                "final_response": str(response.get("final_response") or "")[:600],
-                "verifier": {k: (response.get("verifier") or {}).get(k) for k in ("accepted", "source", "votes", "critique")} if isinstance(response.get("verifier"), dict) else None,
-                "server_error": response.get("server_error"),
-                "trace": _trim_trace(trace),
-            }
-            _phases = ",".join(f"{k}:{v}" for k, v in sorted((usage.get("per_phase") or {}).items()) if v)
-            print(f"    -> {'PASS' if passed else 'FAIL'} {wall:.0f}s steps={len(trace)} tools={tool_calls} "
-                  f"llm={usage.get('calls')}{f' [{_phases}]' if _phases else ''} "
-                  f"tok={usage.get('prompt_tokens')}+{usage.get('completion_tokens')}", flush=True)
-            if not passed:
-                for ok, d in checks:
-                    if not ok:
-                        print(f"       check failed: {d[:160]}", flush=True)
-            for app in (task.get("teardown") or {}).get("close_apps", []):
-                close_app(app, suite_before)
-            if (task.get("teardown") or {}).get("close_windows"):
-                rules = [{k: sub(str(v), bench_dir) for k, v in r.items()} for r in task["teardown"]["close_windows"]]
-                row["windows_closed"] = close_new_windows(windows_before, rules)
-            if not keep_processes:
-                killed = kill_new_processes(procs_before)
-                row["killed_after"] = killed
-                if killed:
-                    print(f"       cleaned up: {', '.join(killed)}", flush=True)
-            results.append(row)
-            quiet_at = time.time()
+    gateway: Optional[openclaw_agent.Gateway] = None    # OC1 part 2: started at the first desktop task
+    try:
+        for task in tasks:
+            if stopped:
+                break
+            for rep in range(1, repeats + 1):
+                if away_only:
+                    stopped = owner_back(owner_presence(), None if quiet_at is None else time.time() - quiet_at)
+                    if stopped:
+                        print(f"Stopped before {task['id']} #{rep}: {stopped}. The results so far are kept.", flush=True)
+                        break
+                if agent == "openclaw" and openclaw_agent.needs_gateway(task):
+                    hazards = openclaw_desktop_hazards()
+                    if hazards:
+                        stopped = "OpenClaw's desktop tasks need a desktop with no chat, remote or unsaved-document window open: " + "; ".join(hazards)[:300]
+                        print(f"Stopped before {task['id']}: {stopped}. The results so far are kept.", flush=True)
+                        break
+                bench_dir = BENCH_DIR / task["id"].replace(".", "_") / f"r{rep}"
+                if bench_dir.exists() and _bench_owned(bench_dir, bench_dir):     # 11ce.4: every task starts from an empty folder of its own
+                    shutil.rmtree(bench_dir, ignore_errors=True)
+                bench_dir.mkdir(parents=True, exist_ok=True)
+                for app in (task.get("setup") or {}).get("close_apps", []):
+                    close_app(app, suite_before)
+                for pre in task.get("pre", []):
+                    run_pre(pre, bench_dir)
+                goal = sub(task["goal"], bench_dir)
+                print(f"[{task['id']} #{rep}] {goal[:80]}", flush=True)
+                procs_before = _tasklist()
+                windows_before: Set[int] = {int(w.get("window_handle") or 0) for w in window_rows()} if (task.get("teardown") or {}).get("close_windows") else set()
+                if agent == "openclaw":
+                    gw = None
+                    if openclaw_agent.needs_gateway(task):     # OC1 part 2: the computer tool lives in a gateway turn
+                        if gateway is None:
+                            gateway = openclaw_agent.Gateway(openclaw_model or openclaw_agent.DEFAULT_MODEL)
+                            print(f"    OpenClaw gateway: {gateway.start() or 'started'}", flush=True)
+                        gw = gateway
+                    response, wall, timed_out = openclaw_agent.run(goal, agent_timeout, bench_dir,
+                                                                   model=openclaw_model or openclaw_agent.DEFAULT_MODEL,
+                                                                   gateway=gw)
+                else:
+                    response, wall, timed_out = run_agent(goal, agent_timeout, confirm_answer=str(task.get("confirm_answer") or "abort"))
+                time.sleep(1.0)  # let the desktop settle before checking
+                checks = [run_check(c, bench_dir, response) for c in task.get("checks", [])]
+                passed = all(ok for ok, _ in checks) and not timed_out
+                trace = response.get("trace") or []
+                tool_calls = count_tool_calls(trace)
+                usage = openclaw_agent.usage(response) if agent == "openclaw" else fetch_usage(response.get("run_id"))
+                if task.get("expect_max_tool_calls") is not None and tool_calls > task["expect_max_tool_calls"]:
+                    passed = False
+                    checks.append((False, f"tool calls {tool_calls} > expected max {task['expect_max_tool_calls']}"))
+                if task.get("expect_max_llm_calls") is not None and usage.get("calls", 0) > task["expect_max_llm_calls"]:
+                    passed = False
+                    checks.append((False, f"llm calls {usage.get('calls')} > expected max {task['expect_max_llm_calls']}"))
+                if task.get("expect_max_wall_s") is not None and wall > float(task["expect_max_wall_s"]):
+                    # a skill answer that takes 30 s is the planner path wearing a skill's name
+                    passed = False
+                    checks.append((False, f"wall {wall:.1f}s > expected max {task['expect_max_wall_s']}s"))
+                row = {
+                    "task": task["id"], "class": task["class"], "rep": rep, "passed": passed, "timed_out": timed_out,
+                    "wall_s": round(wall, 1), "steps": len(trace), "tool_calls": tool_calls,
+                    "llm_calls": usage.get("calls"), "llm_phases": usage.get("per_phase") or {}, "prompt_tokens": usage.get("prompt_tokens"),
+                    "completion_tokens": usage.get("completion_tokens"), "llm_ms": usage.get("llm_ms"),
+                    "status": response.get("status"), "run_id": response.get("run_id"),
+                    "checks": [{"ok": ok, "detail": d} for ok, d in checks],
+                    "final_response": str(response.get("final_response") or "")[:600],
+                    "verifier": {k: (response.get("verifier") or {}).get(k) for k in ("accepted", "source", "votes", "critique")} if isinstance(response.get("verifier"), dict) else None,
+                    "server_error": response.get("server_error"),
+                    "trace": _trim_trace(trace),
+                }
+                _phases = ",".join(f"{k}:{v}" for k, v in sorted((usage.get("per_phase") or {}).items()) if v)
+                print(f"    -> {'PASS' if passed else 'FAIL'} {wall:.0f}s steps={len(trace)} tools={tool_calls} "
+                      f"llm={usage.get('calls')}{f' [{_phases}]' if _phases else ''} "
+                      f"tok={usage.get('prompt_tokens')}+{usage.get('completion_tokens')}", flush=True)
+                if not passed:
+                    for ok, d in checks:
+                        if not ok:
+                            print(f"       check failed: {d[:160]}", flush=True)
+                for app in (task.get("teardown") or {}).get("close_apps", []):
+                    close_app(app, suite_before)
+                if (task.get("teardown") or {}).get("close_windows"):
+                    rules = [{k: sub(str(v), bench_dir) for k, v in r.items()} for r in task["teardown"]["close_windows"]]
+                    row["windows_closed"] = close_new_windows(windows_before, rules)
+                if not keep_processes:
+                    killed = kill_new_processes(procs_before)
+                    row["killed_after"] = killed
+                    if killed:
+                        print(f"       cleaned up: {', '.join(killed)}", flush=True)
+                results.append(row)
+                quiet_at = time.time()
+    finally:
+        if gateway is not None:     # it does not follow its parent: stopped here, every exit
+            gateway.stop()
     report = {"label": label, "timestamp": datetime.now(timezone.utc).isoformat(), "openfist_url": OPENFIST_URL, "repeats": repeats,
               "agent": agent, "results": results}
     if agent == "openclaw":
@@ -915,6 +948,14 @@ def main() -> None:
         missing = openclaw_agent.available()
         if missing:
             print(f"Not started: {missing} (10bg OC1: OpenClaw is installed in its own folder first)."); sys.exit(6)
+    if args.agent == "openclaw" and any(openclaw_agent.needs_gateway(t) for t in tasks):
+        hazards = openclaw_desktop_hazards()
+        if hazards:
+            print("Not started: OpenClaw's desktop tasks act outside OpenFist's typing guard, and these windows are open "
+                  "(close them, or leave the desktop tasks out):")
+            for row in hazards:
+                print(f"   {row}")
+            sys.exit(7)
     report = run_suite(tasks, args.repeats, args.agent_timeout, args.label, keep_processes=args.keep_processes,
                        away_only=args.away_only, agent=args.agent, openclaw_model=args.openclaw_model)
     out_dir = HERE / "results"; out_dir.mkdir(exist_ok=True)
