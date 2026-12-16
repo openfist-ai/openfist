@@ -143,6 +143,9 @@ def _pc_typed(args: Dict[str, Any], r: Dict[str, Any]) -> Dict[str, Any]:
         return _unverified("no length in the reply")
     if sent != len(text):
         return _contradicted(f"the host sent {sent} of {len(text)} characters")
+    if _int(r.get("joined_text")):   # CAP2: the guard said empty, and the text joined what was there already
+        return _contradicted(f"the text joined {_int(r.get('joined_text'))} characters already in the document "
+                             "(the document guard read it as empty)")
     if r.get("landed") is False:   # 11dc: the host read the document after the paste and the text is not in it
         doc = r.get("document_after") if isinstance(r.get("document_after"), dict) else {}
         return _contradicted(f"the text is not in the document after the paste ({_int(doc.get('length'))} characters there)")

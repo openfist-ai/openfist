@@ -2927,35 +2927,72 @@ def _matches_target(fg: Dict[str, Any], *, process: str = "", pid: int = 0, titl
 TABBED_EDITOR_PROCESSES = {"notepad", "notepad++", "wordpad", "write", "code", "sublime_text", "notepad2", "winword", "excel"}
 
 
+DOCUMENT_LOAD_WAIT_SECONDS = 3.0     # CAP2: a window of an app OpenFist just launched may still be restoring its tabs
+DOCUMENT_LOAD_RECENT_SECONDS = 15.0
+
+
+def document_wait_seconds(window: Dict[str, Any]) -> float:
+    """How long a document read waits for the window to show its document: longer for an app OpenFist launched in
+    the last seconds (Windows 11 Notepad shows its restored tab's text about a second after its window), short
+    otherwise (an editor whose document is never readable must not cost seconds on every keystroke)."""
+    proc = _norm_proc(str(window.get("process") or ""))
+    launched_at = LAUNCHED_PROCESSES.get(proc) if proc else None
+    if launched_at is None and int(window.get("pid") or 0) in LAUNCHED_PIDS:
+        launched_at = LAUNCHED_PIDS[int(window.get("pid") or 0)]
+    if launched_at is not None and time.time() - launched_at <= DOCUMENT_LOAD_RECENT_SECONDS:
+        return DOCUMENT_LOAD_WAIT_SECONDS
+    return 0.6
+
+
+def _document_args(window: Dict[str, Any]) -> Dict[str, Any]:
+    handle = int(window.get("window_handle") or 0)
+    return {"window_handle": handle} if handle else {}
+
+
 def enforce_document_guard(tool: str, args: Dict[str, Any], window: Dict[str, Any]) -> Dict[str, Any]:
     """Refuse to type into a document that already has content, unless the caller opted out.
 
     Windows 11 Notepad opens a new TAB in the running notepad.exe, so the process-level guard alone would
     happily paste a benchmark sentence into a file the user has open — and then their next Ctrl+S writes it
     to disk. With require_empty_document (the default for editors), a non-empty document is a 409, and with
-    auto_new_document the agent presses Ctrl+N first and re-checks."""
+    auto_new_document the agent presses Ctrl+N first and re-checks. CAP2: the decision is taken from
+    `ui_automation.read_document` alone; a document that cannot be read (a window still restoring its tabs,
+    an editor that never exposes its text) is never taken for an empty one: a new document is made and proven,
+    else the keystrokes are refused."""
     if str(args.get("require_empty_document", "")).strip().lower() in {"false", "0", "no", "off"}:
         return {"checked": False, "reason": "caller opted out"}
     process = _norm_proc(str(window.get("process") or ""))
     explicit = bool(args.get("require_empty_document", False))
     if not explicit and process not in TABBED_EDITOR_PROCESSES:
         return {"checked": False, "reason": f"{process or 'window'} is not a tabbed editor"}
-    doc = ui_automation.focused_document({})
-    if not doc.get("ok"):
+    doc_args = _document_args(window)
+    wait_s = document_wait_seconds(window)
+    doc = ui_automation.read_document(doc_args, wait_s=wait_s)
+    state = str(doc.get("state") or "")
+    if state == "unavailable":
         return {"checked": False, "reason": str(doc.get("error") or "document state unknown")}
-    if doc.get("is_empty", True):
-        return {"checked": True, "empty": True}
+    if state == "empty":
+        return {"checked": True, "empty": True, "state": state, "reads": doc.get("reads")}
     if bool(args.get("auto_new_document", True)):
-        created = ui_automation.new_document({})
+        created = ui_automation.new_document(dict(doc_args, _document_wait_s=0.0))
         if created.get("ok"):
-            return {"checked": True, "empty": True, "created_new_document": bool(created.get("created"))}
-    preview = str(doc.get("text") or "")[:60].replace("\n", " ")
+            out = {"checked": True, "empty": True, "state": state, "created_new_document": bool(created.get("created"))}
+            if created.get("verified_by"):
+                out["verified_by"] = created.get("verified_by")
+                out["document_readable"] = bool(created.get("document_readable", True))
+            return out
+    if state == "text":
+        preview = str(doc.get("text") or "")[:60].replace("\n", " ")
+        detail = (f"the focused document in '{window.get('title')}' already contains {doc.get('length', 0)} characters "
+                  f"({preview!r}...). Typing here would dirty a document the user has open, and their next save would "
+                  "write it to disk.")
+    else:
+        detail = (f"the document in '{window.get('title')}' cannot be read ({doc.get('reason') or doc.get('error') or 'no editable control'}), "
+                  "so it may be a document the user has open, and no new document could be proven.")
     raise HTTPException(
         status_code=409,
         detail=(
-            f"{tool} refused: the focused document in '{window.get('title')}' already contains "
-            f"{doc.get('length', 0)} characters ({preview!r}...). Typing here would dirty a document the user "
-            "has open, and their next save would write it to disk. Open a new tab/document first "
+            f"{tool} refused: {detail} Open a new tab/document first "
             "(editor_new_document), or pass require_empty_document=false if the goal really is to edit this file."
         ),
     )
@@ -3027,13 +3064,18 @@ def handle_keyboard_type(args: Dict[str, Any]) -> Dict[str, Any]:
     target_window = enforce_typing_guard("keyboard_type", args)
     document_guard = enforce_document_guard("keyboard_type", args, target_window)
     pyautogui.write(text, interval=max(0.0, interval))
-    return {
+    out: Dict[str, Any] = {
         "ok": True,
         "typed_length": len(text),
         "interval": interval,
         "window": target_window,
         "document_guard": document_guard,
     }
+    if document_guard.get("checked"):   # CAP2's tripwire only: typed keys may still be arriving, so no `landed` here
+        landed = _text_landed(text, document_guard)
+        if landed.get("joined_text"):
+            out.update({"joined_text": landed["joined_text"], "document_after": landed.get("document_after")})
+    return out
 
 
 def handle_keyboard_hotkey(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -3220,14 +3262,17 @@ def handle_text_insert(args: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="text_insert mode must be native, paste, or typing")
 
     out: Dict[str, Any] = {"ok": True, "mode": mode, "text_length": len(text), "clear_first": clear_first, "window": target_window, "document_guard": document_guard}
-    out.update(_text_landed(text))   # 11dc: the paste proves itself from the document, or says it did not
+    out.update(_text_landed(text, document_guard))   # 11dc: the paste proves itself from the document, or says it did not
     return out
 
 
-def _text_landed(text: str) -> Dict[str, Any]:
+def _text_landed(text: str, document_guard: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """After a paste or typing: what the focused editable control holds now, read through UI Automation (no keys).
     `landed` is True when the text is in it, False when the document is readable and the text is NOT there, and
-    absent when nothing could be read (no UIA, no editable control) -- 'unverified', never 'verified'."""
+    absent when nothing could be read (no UIA, no editable control) -- 'unverified', never 'verified'.
+    CAP2's tripwire: when the document guard said the document was empty and it now holds more than this text,
+    `joined_text` names how many characters were there already (the guard was wrong; the service reads it as
+    contradicted, never verified)."""
     if not ui_automation.UIA_AVAILABLE:
         return {}
     time.sleep(0.15)
@@ -3238,7 +3283,12 @@ def _text_landed(text: str) -> Dict[str, Any]:
     if not (doc.get("ok") and doc.get("found")):
         return {}
     now = str(doc.get("text") or "")
-    return {"landed": text.strip() in now, "document_after": {"length": len(now), "text": now[:300]}}
+    out: Dict[str, Any] = {"landed": text.strip() in now, "document_after": {"length": len(now), "text": now[:300]}}
+    if (document_guard or {}).get("empty") and out["landed"]:
+        extra = len(now.strip()) - len(text.strip())
+        if extra > 0:
+            out["joined_text"] = extra
+    return out
 
 
 def handle_desktop_workflow(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -6037,7 +6087,7 @@ def _dispatch_tool_unlocked(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return handle_browser_tabs(args)
     if tool == "editor_new_document":
         _win = enforce_typing_guard("editor_new_document", args)
-        _res = ui_automation.handle_editor_new_document(args)
+        _res = ui_automation.handle_editor_new_document(dict(args, **_document_args(_win), _document_wait_s=document_wait_seconds(_win)))
         if isinstance(_res, dict):
             _res.setdefault("window", _win)
         return _res

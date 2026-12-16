@@ -41,7 +41,7 @@ def test_the_paste_reads_the_document_after_itself(monkeypatch):
     assert h._text_landed("x") == {}
     monkeypatch.setattr(h.ui_automation, "UIA_AVAILABLE", False)
     assert h._text_landed("x") == {}
-    assert "out.update(_text_landed(text))" in HOST
+    assert "out.update(_text_landed(text, document_guard))" in HOST
 
 
 def test_the_service_contradicts_a_paste_whose_text_is_not_in_the_document():

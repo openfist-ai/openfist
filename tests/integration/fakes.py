@@ -240,7 +240,7 @@ class FakeWorld:
         if tool == "focused_document":
             app = self.active()
             return {"ok": True, "found": bool(app), "text": app.text if app else "", "length": len(app.text) if app else 0,
-                    "is_empty": not (app.text.strip() if app else ""), "window": {"title": app.title if app else "", "pid": app.pid if app else 0}}
+                    "is_empty": (not app.text.strip()) if app else None, "window": {"title": app.title if app else "", "pid": app.pid if app else 0}}
         if tool == "editor_new_document":
             picked = self._guarded_target(tool, args)
             if "error" in picked:

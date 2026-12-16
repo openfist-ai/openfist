@@ -347,6 +347,13 @@ def dismiss_save_prompt(pid: int, timeout_s: float = 2.0) -> Dict[str, Any]:
 # ----------------------------------------------------------------------------- document safety
 EDITABLE_TYPES = {"Edit", "Document"}
 
+# CAP2 (PLAN 10bg): a window that cannot show its document is not an empty one. Windows 11 Notepad restoring a
+# session shows a window titled "Notepad" with no document in its tree for about a second, then the restored tab's
+# text (evaluation probe 2026-12-16: unreadable at 1.06 s, 23 characters at 1.45 s); Notepad++ never exposes its
+# document at all. Each was read as empty, and the bench's keystrokes joined text already there (runs 958, 962, 977).
+DOCUMENT_CONFIRM_SECONDS = 0.2      # an empty read is taken again after this, and both must agree
+DOCUMENT_POLL_SECONDS = 0.15        # between reads while no document is readable yet
+
 
 @com_thread
 def focused_document(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -354,9 +361,10 @@ def focused_document(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
 
     Windows 11 Notepad opens a NEW TAB inside the running notepad.exe, so "this process is ours" is not
     enough to know the caret is not sitting in one of the user's own documents. This reports the text so
-    callers can refuse to type into a document that already has content."""
+    callers can refuse to type into a document that already has content. No editable control in the window is
+    `found: False` with `is_empty: None`: unknown, never empty (CAP2)."""
     if not UIA_AVAILABLE:
-        return {"ok": False, "error": "uiautomation unavailable"}
+        return {"ok": False, "error": "uiautomation unavailable", "uia": False}
     try:
         root = _resolve_window(args or {})
         nodes, controls, _hash = serialize_tree(root, max_nodes=400, max_depth=40, interactive_only=False, include_offscreen=False)
@@ -364,8 +372,10 @@ def focused_document(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         return {"ok": False, "error": f"could not read the window: {exc}"}
     candidates = [n for n in nodes if str(n.get("type") or "") in EDITABLE_TYPES]
     focused = [n for n in candidates if n.get("focused")] or candidates
+    selected_tab = next((str(n.get("name") or "") for n in nodes if n.get("type") == "TabItem" and n.get("selected")), "")
     if not focused:
-        return {"ok": True, "found": False, "text": "", "is_empty": True, "window": _window_info(root)}
+        return {"ok": True, "found": False, "text": "", "is_empty": None, "reason": "no editable control in the window",
+                "selected_tab": selected_tab, "window": _window_info(root)}
     node = focused[0]
     text = str(node.get("value") or "")
     return {
@@ -375,6 +385,7 @@ def focused_document(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "length": len(text),
         "is_empty": not text.strip(),
         "element": {k: node.get(k) for k in ("id", "type", "name")},
+        "selected_tab": selected_tab,
         "window": _window_info(root),
     }
 
@@ -386,17 +397,62 @@ def _window_info(root: Any) -> Dict[str, Any]:
         return {"title": "", "pid": 0}
 
 
+def _same_read(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    return (bool(a.get("found")) == bool(b.get("found")) and a.get("length") == b.get("length")
+            and (a.get("window") or {}).get("title") == (b.get("window") or {}).get("title"))
+
+
+@com_thread
+def read_document(args: Optional[Dict[str, Any]] = None, *, wait_s: float = 0.6) -> Dict[str, Any]:
+    """The one read a decision to type is taken from (CAP2): the focused document, with `state` one of
+    `empty` (found, and an empty read confirmed by a second one), `text` (found, with text), `unreadable` (no document
+    in the window within `wait_s`, or the window could not be read) or `unavailable` (no UI Automation here).
+    An empty read never stands alone: a window still loading reads empty first."""
+    deadline = time.time() + max(0.0, float(wait_s))
+    reads = 0
+    doc: Dict[str, Any] = {}
+    while True:
+        doc = focused_document(args)
+        reads += 1
+        if doc.get("uia") is False:
+            return dict(doc, state="unavailable", reads=reads)
+        if doc.get("ok") and doc.get("found"):
+            break
+        if time.time() >= deadline:
+            return dict(doc, state="unreadable", reads=reads)
+        time.sleep(DOCUMENT_POLL_SECONDS)
+    if not doc.get("is_empty"):
+        return dict(doc, state="text", reads=reads)
+    while True:
+        time.sleep(DOCUMENT_CONFIRM_SECONDS)
+        again = focused_document(args)
+        reads += 1
+        if again.get("ok") and again.get("found") and again.get("is_empty") and _same_read(doc, again):
+            return dict(again, state="empty", reads=reads)
+        if again.get("ok") and again.get("found") and not again.get("is_empty"):
+            return dict(again, state="text", reads=reads)
+        if time.time() >= deadline:
+            return dict(again, state="unreadable", reads=reads)
+        doc = again
+
+
 @com_thread
 def new_document(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Ctrl+N in the focused editor, then verify the caret is in an EMPTY document.
+    """Ctrl+N in the focused editor, then verify the caret is in a NEW, EMPTY document.
 
     Used before any benchmark/agent typing so the text never lands in a document the user already had
-    open (Notepad tabs, a Notepad++ session). Reports ok=False rather than typing into someone's file."""
+    open (Notepad tabs, a Notepad++ session). Reports ok=False rather than typing into someone's file.
+    Proof is the document read empty and confirmed (`read_document`); for an editor whose document UI Automation
+    cannot read (Notepad++), proof is a selected tab that was not there before and a window title that changed."""
     if not UIA_AVAILABLE:
         return {"ok": False, "error": "uiautomation unavailable"}
-    before = focused_document(args)
-    if before.get("ok") and before.get("is_empty") and before.get("found"):
+    args = dict(args or {})
+    wait_s = float(args.pop("_document_wait_s", 0.6) or 0.6)
+    before = read_document(args, wait_s=wait_s)
+    if before.get("state") == "empty":
         return {"ok": True, "created": False, "reason": "already in an empty document", "document": before}
+    tabs_before = _tab_names(args)
+    title_before = str((before.get("window") or {}).get("title") or "")
     try:
         auto.SendKeys("{Ctrl}n", waitTime=0.05)
     except Exception as exc:  # noqa: BLE001
@@ -405,18 +461,36 @@ def new_document(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     after: Dict[str, Any] = {}
     while time.time() < deadline:
         time.sleep(0.2)
-        after = focused_document(args)
-        if after.get("ok") and after.get("is_empty"):
+        after = read_document(args, wait_s=0.0)
+        if after.get("state") == "empty":
             return {"ok": True, "created": True, "document": after}
+        if after.get("state") == "unreadable" and before.get("state") == "unreadable":
+            tab = str(after.get("selected_tab") or "")
+            title = str((after.get("window") or {}).get("title") or "")
+            if tab and tab not in tabs_before and title and title != title_before:
+                return {"ok": True, "created": True, "verified_by": "new_tab", "document_readable": False,
+                        "tab": tab, "document": after}
     return {
         "ok": False,
         "created": False,
         "error": (
-            "Ctrl+N did not produce an empty document; the editor is still showing content "
-            f"({after.get('length', '?')} chars). Refusing so the user's open document is not modified."
+            "Ctrl+N did not produce a new empty document; the editor is still showing "
+            + (f"content ({after.get('length', '?')} chars)" if after.get("state") == "text" else
+               "a document UI Automation cannot read, and no new tab came up")
+            + ". Refusing so the user's open document is not modified."
         ),
         "document": after or before,
     }
+
+
+def _tab_names(args: Dict[str, Any]) -> List[str]:
+    """Names of the tabs the window shows (visible ones), for new_document's proof on an unreadable editor."""
+    try:
+        root = _resolve_window(args or {})
+        nodes, _controls, _hash = serialize_tree(root, max_nodes=600, max_depth=40, interactive_only=False, include_offscreen=False)
+    except Exception:  # noqa: BLE001
+        return []
+    return [str(n.get("name") or "") for n in nodes if n.get("type") == "TabItem"]
 
 
 @com_thread
