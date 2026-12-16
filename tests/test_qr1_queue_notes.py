@@ -80,6 +80,18 @@ def test_tick_reads_queue_status_at_most_every_check(tmp_path):
     assert ports.calls == ["queue_status", "queue_status"]
 
 
+def test_tick_unwraps_every_hop(tmp_path):
+    """Live 2026-12-16: the runner and the host each wrap the reply; one level of unwrapping saw no runs."""
+    N._STATE["last"] = 0.0
+
+    class Wrapped(Ports):
+        async def execute_owner_tool(self, tool, args, timeout_seconds=60):
+            self.calls.append(tool)
+            return {"ok": True, "result": {"ok": True, "tool": tool, "result": {"ok": True, "runs": [GREEN]}}}
+
+    assert asyncio.run(N.tick(_db(tmp_path), Wrapped(None), NOW)) == 1
+
+
 def test_tick_survives_the_host_down(tmp_path):
     N._STATE["last"] = 0.0
     assert asyncio.run(N.tick(_db(tmp_path), Ports(RuntimeError("down")), NOW)) == 0

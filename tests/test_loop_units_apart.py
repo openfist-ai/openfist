@@ -159,6 +159,10 @@ def _quiet_ticker(monkeypatch, ports, units, stop):
     monkeypatch.setattr(sc.self_loop, "active", lambda db: True)
     monkeypatch.setattr(sc.semantic_index, "available", lambda: False)
     monkeypatch.setattr(sc.activity, "enabled", lambda db: False)
+
+    async def no_queue_notes(*a, **k):   # 10bf QR1 part 4: the ticker's queue_status read, quiet here
+        return 0
+    monkeypatch.setattr(sc.queue_notes, "tick", no_queue_notes)
     results = []
 
     async def tick(db, p, now=None):

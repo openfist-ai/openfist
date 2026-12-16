@@ -44,9 +44,15 @@ def _noted(db_path: Any) -> set:
 
 
 def _inner(res: Any) -> Dict[str, Any]:
-    if isinstance(res, dict) and isinstance(res.get("result"), dict):
-        return res["result"]
-    return res if isinstance(res, dict) else {}
+    """The reply arrives wrapped by each hop (the runner, the host's tool envelope): unwrap until `runs` is in sight.
+    One level was not enough live (2026-12-16: the host answered 200, the tick saw no runs)."""
+    node = res if isinstance(res, dict) else {}
+    for _ in range(4):
+        nested = node.get("result")
+        if "runs" in node or not isinstance(nested, dict):
+            break
+        node = nested
+    return node
 
 
 def summary(run: Dict[str, Any]) -> str:
@@ -103,5 +109,6 @@ async def tick(db_path: Any, ports: Any, now: Optional[float] = None) -> int:
         return 0
     runs = res.get("runs") if isinstance(res, dict) else None
     if not isinstance(runs, list):
+        LOGGER.warning("queue_status answered without runs: %s", str(sorted(res))[:200] if isinstance(res, dict) else type(res).__name__)
         return 0
     return note_runs(db_path, runs, now)
