@@ -336,3 +336,17 @@ def test_a_folder_is_opened_by_the_pc_and_its_explorer_window_seen():
     assert host.calls[1] == ("window_wait", {"process": "explorer", "title": "cap-reports", "timeout_ms": 8000})
     out, _ = _run(FOLDER, {"window_wait": [{"ok": False, "error": "HTTP 504: window_wait timed out"}]})
     assert not out["ok"] and "no Explorer window titled 'cap-reports'" in out["summary"]
+
+
+def test_a_refused_step_keeps_the_hosts_reason_not_only_its_status():
+    """10bg CAP2 run 1059: the runner says "HTTP 409" and keeps the host's detail in result.detail; the clause's
+    summary said only "could not type into Notepad: HTTP 409", so nobody could tell which guard refused."""
+    why = "text_insert refused: the foreground window is 'Calculator' (CalculatorApp.exe), not the requested target"
+    run = dc._Run(Host({"text_insert": [{"ok": False, "error": "HTTP 409", "result": {"detail": why}}]}))
+    ok, _, err = asyncio.run(run.call("text_insert", {"text": "x"}))
+    assert not ok and err.startswith("HTTP 409: ") and "foreground window is 'Calculator'" in err
+    assert run.steps[-1]["error"] == err
+    assert dc._reply_error({"ok": False, "error": "HTTP 504: window_wait timed out"}, None) == "HTTP 504: window_wait timed out"
+    assert dc._reply_error({"ok": False, "result": {"detail": "no window"}}, None) == "no window"
+    assert dc._reply_error({"ok": False}, None) == "failed"
+    assert dc._reply_error({"ok": False, "error": "HTTP 409"}, {"error": "contradicted"}) == "contradicted"

@@ -326,6 +326,23 @@ def _as_decimal(shown: str) -> Optional[Decimal]:
         return None
 
 
+def _reply_error(reply: Dict[str, Any], contra: Optional[Dict[str, Any]]) -> str:
+    """Why a step failed, with the host's own reason: the runner says "HTTP 409" and keeps the host's detail in
+    `result.detail`; the status alone hid why a guard refused (10bg CAP2, run 1059: "could not type into Notepad:
+    HTTP 409")."""
+    if contra and contra.get("error"):
+        return str(contra["error"])[:300]
+    status = str(reply.get("error") or "").strip()
+    result = reply.get("result")
+    detail = result.get("detail") if isinstance(result, dict) else ""
+    if isinstance(detail, (dict, list)):
+        detail = str(detail)
+    detail = str(detail or "").strip()
+    if status and detail and detail not in status:
+        return f"{status}: {detail}"[:300]
+    return (status or detail or "failed")[:300]
+
+
 class _Run:
     def __init__(self, ports: Any) -> None:
         self.ports = ports
@@ -341,7 +358,7 @@ class _Run:
         contra = reliability.contradicted(reply, tool)
         ok = bool(reply.get("ok", False)) and not contra
         payload = self.ports.unwrap(reply) if ok else {}
-        error = "" if ok else str((contra or {}).get("error") or reply.get("error") or (reply.get("result") or {}).get("detail") or "failed")[:300]
+        error = "" if ok else _reply_error(reply, contra)
         self.steps.append({"tool": tool, "ok": ok, "ms": int((time.perf_counter() - started) * 1000), **({"error": error} if error else {})})
         return ok, payload if isinstance(payload, dict) else {}, error
 
