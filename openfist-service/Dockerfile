@@ -82,6 +82,7 @@ COPY night_presence.py /app/night_presence.py
 COPY screen_reading.py /app/screen_reading.py
 COPY desktop_clauses.py /app/desktop_clauses.py
 COPY plan_step_tools.py /app/plan_step_tools.py
+COPY browser_page.py /app/browser_page.py
 COPY watching.py /app/watching.py
 COPY forge_worker.py /app/forge_worker.py
 COPY content_find.py /app/content_find.py

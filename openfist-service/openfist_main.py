@@ -2014,6 +2014,7 @@ def trace_has_substantive_tool_success(trace: Sequence[Dict[str, Any]], tools: I
 
 
 from plan_step_tools import admit_plan_step, replan_system_prompt  # noqa: E402  -- 10bg CAP2 C3
+import browser_page  # noqa: E402  -- 10bg CAP2 C3b: the page's address in a browser-read answer
 from tool_dispatch import (  # noqa: F401  -- 10at row E: the tool-name table lives in its seam
     _PSEUDO_TOOL_SYNONYMS, _INVENTED_TOOLS, INVENTED_SEARCH_TOOLS, invented_search_query, invented_writing_tool,
     resolve_pseudo_tool,
@@ -22269,22 +22270,8 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                             if tool_name == "browser_extract":
                                 # The extracted page IS the answer for lookup goals; a bare "executed" line
                                 # discarded it (bench 2 Sept: browser.extract_title reported success without the title).
-                                _ex = unwrap_runner_tool_payload(run_result) or run_result
-                                _ex_doc = _ex.get("document") if isinstance(_ex.get("document"), dict) else {}
-                                _ex_title = str(_ex.get("title") or _ex_doc.get("title") or "").strip()
-                                _ex_value = _ex.get("value")
-                                _ex_text = str(
-                                    _ex.get("text") or _ex.get("content")
-                                    or (_ex_value if isinstance(_ex_value, str) else json.dumps(_ex_value, ensure_ascii=False) if _ex_value else "")
-                                    or _ex_doc.get("text") or ""
-                                ).strip()
-                                _parts = []
-                                if _ex_title:
-                                    _parts.append(f"Page title: {_ex_title}")
-                                if _ex_text:
-                                    _parts.append(preview_text(_ex_text, 1500))
-                                if _parts:
-                                    final_response = "\n\n".join(_parts)
+                                final_response = browser_page.extract_answer(
+                                    unwrap_runner_tool_payload(run_result) or run_result, trace, final_response)
                             trace.append({"step": step, "action": "early_termination", "reason": "goal_satisfied"})
                             emit_agent_event(
                                 run_id=run_id,
