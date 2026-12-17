@@ -228,7 +228,7 @@ DEFAULT_AGENT_HOST_TOOLS = os.getenv(
         "browser_click,browser_type,browser_find_element,browser_screenshot,browser_upload,browser_select_option,"
         "target_discover,observe_state,browser_close,run_script,"
         "ui_tree,ui_find,ui_click,ui_set_value,ui_wait_change,screenshot_marks,browser_accessibility,"
-        "browser_attach,browser_tabs,browser_download,editor_new_document,focused_document"
+        "browser_attach,browser_tabs,browser_download,editor_new_document,focused_document,window_arrange"
     ),
 )
 DEFAULT_GPU_ENABLED = os.getenv("OPENFIST_GPU_ENABLED", "true").strip().lower() in {

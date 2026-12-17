@@ -114,6 +114,7 @@ RELEASED_HOST_TOOLS = {
     "editor_new_document",
     "focused_document",
     "browser_download",
+    "window_arrange",   # 10bg CAP2 C2
 }
 
 IMPLEMENTED_HOST_TOOLS = set(RELEASED_HOST_TOOLS) | {

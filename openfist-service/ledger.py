@@ -33,7 +33,7 @@ EFFECTFUL_TOOLS = {
     "keyboard_type", "keyboard_hotkey", "mouse_click", "text_insert", "clipboard_write",
     "app_launch", "app_close", "window_focus", "process_kill", "stack_control", "remote_restart", "run_script", "file_move",
     "browser_click", "browser_type", "browser_upload", "browser_select_option", "browser_download", "browser_owner_input",
-    "ui_click", "ui_set_value", "editor_new_document", "notification_send", "desktop_workflow",
+    "ui_click", "ui_set_value", "editor_new_document", "notification_send", "desktop_workflow", "window_arrange",
     "secret_store", "secret_forget", "cloud_complete",     # 11cx: a key stored or removed; every cloud call, with what left
     "discord_connect", "discord_disconnect", "discord_create_channel",   # 11fm: the community bot connected or removed (answers and posts are filed by community_discord)
     "win_service", "scheduled_task", "firewall_rule", "package", "container", "media", "office_write",   # 11fc (H1-H6; S11: every install)

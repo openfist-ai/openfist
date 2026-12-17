@@ -39,6 +39,7 @@ import uvicorn
 
 from platform_backends import get_platform_backend
 import ui_automation
+import window_layout       # 10bg CAP2 C2: window_arrange, windows side by side and read back
 import cloud_keys  # 11cx: the cloud lane's hands -- the only code that holds a cloud API key or speaks to a cloud provider
 import claude_code  # 11fs D3: Claude Code, headless in a worktree, for a code change; the key reaches only its process
 import discord_bot  # 11fm: the community Discord's hands -- the only code that holds the bot token or speaks to Discord
@@ -163,6 +164,7 @@ RELEASED_HOST_CONTROL_TOOLS: set[str] = {
     "browser_download",
     "editor_new_document",
     "focused_document",
+    "window_arrange",   # 10bg CAP2 C2
     "fleet_browse",   # 11da
     "net_probe",      # 11ds: router, internet by number, DNS two ways, the path out -- fixed targets only
     "lan_neighbors",  # 11ds: the devices this PC has seen on the LAN, named by the router's DNS
@@ -369,6 +371,7 @@ TRUST_PROFILE_TOOLSETS: Dict[str, set[str]] = {
         "browser_download",
         "editor_new_document",
         "focused_document",
+        "window_arrange",   # 10bg CAP2 C2: windows side by side
         "browser_owner_view",
         "browser_owner_input",
         "browser_session_tabs",
@@ -5990,6 +5993,11 @@ def _dispatch_tool_unlocked(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return handle_window_wait(args)
     if tool == "window_bounds":
         return handle_window_bounds(args)
+    if tool == "window_arrange":
+        try:
+            return window_layout.handle_window_arrange(args, window_layout.arrange_side_by_side)
+        except window_layout.ArrangeError as exc:
+            raise HTTPException(status_code=409, detail=f"window_arrange: {exc}") from exc
     if tool == "process_list":
         return handle_process_list(args)
     if tool == "process_kill":

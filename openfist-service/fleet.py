@@ -57,7 +57,7 @@ PROFILE_TOOLS: Dict[str, set] = {
                        "folder_list", "folder_create", "file_search", "folder_scan", "file_fetch", "ocr_read", "browser_session_open", "browser_navigate", "browser_wait",
                        "browser_extract", "browser_click", "browser_type", "browser_find_element", "browser_screenshot", "browser_upload", "browser_select_option",
                        "target_discover", "observe_state", "browser_close", "run_script", "stack_control", "ui_tree", "ui_find", "ui_click", "ui_set_value", "ui_wait_change",
-                       "screenshot_marks", "browser_accessibility", "browser_attach", "browser_tabs", "browser_download", "editor_new_document", "focused_document",
+                       "screenshot_marks", "browser_accessibility", "browser_attach", "browser_tabs", "browser_download", "editor_new_document", "focused_document", "window_arrange",
                        "browser_owner_view", "browser_owner_input", "browser_session_tabs", "fleet_browse",
                        "net_probe", "lan_neighbors", "file_tail", "event_log_read", "jobs_list", "gpu_users"},
     "browser_operator": {"browser_open", "screenshot", "screen_capture", "clipboard_read", "clipboard_write", "browser_session_open", "browser_navigate", "browser_wait",
