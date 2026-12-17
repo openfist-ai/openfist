@@ -33,6 +33,8 @@ _PSEUDO_TOOL_SYNONYMS = {
     "screen_shot": "screenshot", "screencapture": "screen_capture", "browser_screenshot_tool": "browser_screenshot",
     "open_browser": "browser_open", "open_url": "browser_open", "navigate": "browser_navigate",
     "type_text": "keyboard_type", "click": "mouse_click", "launch_app": "app_launch", "open_app": "app_launch",
+    # 10bg CAP2 C3: the replanner's names for reading the window's elements (runs 950, 969)
+    "get_ui_tree": "ui_tree", "observe_ui_tree": "ui_tree", "read_ui_tree": "ui_tree",
 }
 
 

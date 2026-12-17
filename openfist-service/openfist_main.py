@@ -2013,6 +2013,7 @@ def trace_has_substantive_tool_success(trace: Sequence[Dict[str, Any]], tools: I
     )
 
 
+from plan_step_tools import admit_plan_step, replan_system_prompt  # noqa: E402  -- 10bg CAP2 C3
 from tool_dispatch import (  # noqa: F401  -- 10at row E: the tool-name table lives in its seam
     _PSEUDO_TOOL_SYNONYMS, _INVENTED_TOOLS, INVENTED_SEARCH_TOOLS, invented_search_query, invented_writing_tool,
     resolve_pseudo_tool,
@@ -21100,6 +21101,10 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                         )
                         if not speculative_decision or (speculative_decision.get("action") == "respond" and deliverable.plan_reply_is_stale(trace)):
                             continue   # 11fo: the plan's reply was written before anything was read ("Announcement delivered.")
+                        speculative_decision, _dropped_why = admit_plan_step(speculative_decision, host_tools_set)   # 10bg CAP2 C3
+                        if speculative_decision is None:
+                            trace.append({"step": step, "action": "plan_step_dropped", "tool": str(candidate_step.get("tool") or ""), "why": _dropped_why})
+                            continue
                         decision = speculative_decision
                         speculative_plan_step = candidate_step
                         break
@@ -21147,11 +21152,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                             _replan_data = await asyncio.wait_for(
                                 ollama_chat(
                                     messages=[
-                                        {"role": "system", "content": (
-                                            "You are Open Fist replanner. Generate a JSON execution plan "
-                                            "with 'plan_steps' array. Each step has 'kind' (run_tool/run_command/respond), "
-                                            "'tool', 'args', and 'description'. Only include steps still needed."
-                                        )},
+                                        {"role": "system", "content": replan_system_prompt(host_tools_text)},   # 10bg CAP2 C3
                                         {"role": "user", "content": _replan_context},
                                     ],
                                     model=planning_model,
@@ -21176,10 +21177,12 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                                 # Pop the first step from the new plan
                                 while plan_steps_remaining:
                                     candidate_step = plan_steps_remaining.pop(0)
-                                    speculative_decision = decision_from_semantic_plan_step(
+                                    speculative_decision, _dropped_why = admit_plan_step(decision_from_semantic_plan_step(
                                         candidate_step,
                                         max_parallel_tool_calls=max_parallel_tool_calls,
-                                    )
+                                    ), host_tools_set)   # 10bg CAP2 C3
+                                    if _dropped_why:
+                                        trace.append({"step": step, "action": "plan_step_dropped", "tool": str(candidate_step.get("tool") or ""), "why": _dropped_why})
                                     if speculative_decision:
                                         decision = speculative_decision
                                         speculative_plan_step = candidate_step
