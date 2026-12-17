@@ -64,6 +64,7 @@ import legacy_specs      # F14 (11ey): the older tools' arguments, read from the
 import job_tools         # W2.2/W2.3 (A1, A2, F3, F4): jobs as objects, holds that queue, the owner's presence
 import holds as job_holds
 import owner_presence
+import app_names         # 10bg CAP2 C4: an app by the name the shell knows (App Paths, Store apps)
 import file_tools        # W2.4 (A5, F9, F10): file_get/put with hashes, patch_apply, tree, grep, image_fetch, archive, git
 import changesets        # W3.0 (B4): patch_apply with a record, so a change can be rolled back
 import trash             # W3.1 (A6): deleting is moving to a same-volume trash only the owner empties
@@ -1427,11 +1428,14 @@ def resolve_app_launch_command(app_id: str, args: List[str], cwd: Optional[str])
         "edge": ["open", "-a", "Microsoft Edge"],
         "firefox": ["open", "-a", "Firefox"],
         "excel": ["open", "-a", "Microsoft Excel"],
+        "word": ["open", "-a", "Microsoft Word"],
+        "powerpoint": ["open", "-a", "Microsoft PowerPoint"],
+        "outlook": ["open", "-a", "Microsoft Outlook"],
     }
 
-    if running_on_windows():
-        base = windows_aliases.get(normalized, [normalized])
-        return base + safe_args, working_dir, normalized
+    if running_on_windows():                    # 10bg CAP2 C4: App Paths, friendly names, Store apps
+        base, resolved, _shell = app_names.resolve_windows(normalized, windows_aliases)
+        return base + safe_args, working_dir, resolved
     if running_on_macos():
         base = mac_aliases.get(normalized)
         if base is None:
@@ -3387,7 +3391,11 @@ def handle_app_launch(args: Dict[str, Any]) -> Dict[str, Any]:
             f"app_launch: no program '{app_id}' was found on this PC (not installed, or not on PATH): {exc}")) from exc
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"app_launch failed: {exc}") from exc
-    trusted = register_launched_process(resolved_app_id, command, int(process.pid or 0))
+    shell_launch = bool(command) and _norm_proc(command[0]) == "explorer" and any(
+        str(a).lower().startswith("shell:appsfolder") for a in command[1:])
+    # A Store app handed to the shell: trust the app's name, never Explorer's (his own folder windows)
+    trusted = register_launched_process(resolved_app_id, [resolved_app_id] if shell_launch else command,
+                                        int(process.pid or 0))
     return {
         "ok": True,
         "app_id": resolved_app_id,
