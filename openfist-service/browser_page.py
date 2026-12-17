@@ -87,3 +87,35 @@ def extract_answer(extract: Dict[str, Any], trace: List[Dict[str, Any]], fallbac
         parts.append(_cap(text, limit))
     return "\n\n".join(parts) if parts else fallback
 
+
+
+# 10bg CAP2 C5 (run 956): after `browser_navigate` the service's check was `observe_state`, which reads window
+# titles, never the page, so a page's content never reached the evidence ("cannot verify"). A browser page step
+# on a session is checked by reading that session's page; every other acting tool keeps its desktop check.
+BROWSER_PAGE_STEPS = frozenset({"browser_navigate", "browser_click", "browser_type", "browser_select_option"})
+CHECK_TOOLS = frozenset({"screenshot", "observe_state", "ui_tree", "browser_extract"})
+_CHECK_PREFIX = "Auto-check: verify that "
+
+
+def after_action_check(tool_name: str, tool_args: Any, host_tools: Any, vision: bool = False,
+                       vision_max_width: int = 1280) -> Dict[str, Any]:
+    """The plan step the service inserts to check an acting tool's result (the only place it is chosen)."""
+    args = tool_args if isinstance(tool_args, dict) else {}
+    session_id = str(args.get("session_id") or "").strip()
+    tools = set(host_tools or ())
+    if tool_name in BROWSER_PAGE_STEPS and session_id and "browser_extract" in tools:
+        return {"kind": "run_tool", "tool": "browser_extract", "args": {"session_id": session_id, "mode": "readable"},
+                "objective": f"{_CHECK_PREFIX}{tool_name} succeeded by reading the page"}
+    if vision:
+        tool, check_args = "screenshot", {"return_base64": True, "save_to_disk": False, "max_width": vision_max_width}
+    elif "ui_tree" in tools and tool_name not in BROWSER_PAGE_STEPS:
+        tool, check_args = "ui_tree", {"max_nodes": 120}
+    else:
+        tool, check_args = "observe_state", {"include_targets": False, "include_text": True, "limit": 12}
+    return {"kind": "run_tool", "tool": tool, "args": check_args,
+            "objective": f"{_CHECK_PREFIX}{tool_name} succeeded by observing current screen state"}
+
+
+def is_after_action_check(tool_name: str, reason: Any) -> bool:
+    """True when this step is the service's own check, not an act the plan chose (it never ends a run early)."""
+    return tool_name in CHECK_TOOLS and str(reason or "").startswith(_CHECK_PREFIX)

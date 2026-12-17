@@ -22197,27 +22197,15 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                         # Queue an observe_state or screenshot as the next plan step
                         # so the agent sees what actually happened before deciding next action
                         _has_pending_observe = any(
-                            isinstance(ps, dict) and str(ps.get("tool") or "").strip() in {"screenshot", "observe_state", "ui_tree"}
+                            isinstance(ps, dict) and str(ps.get("tool") or "").strip() in browser_page.CHECK_TOOLS
                             for ps in plan_steps_remaining[:2]
                         )
                         if not _has_pending_observe:
-                            # observe_state returns window titles / active window text the model can actually read.
-                            # A screenshot with default args returned only a file path (the model never saw pixels).
-                            if DEFAULT_AGENT_VISION_ENABLED:
-                                _observe_tool = "screenshot"
-                                _observe_args: Dict[str, Any] = {"return_base64": True, "save_to_disk": False, "max_width": DEFAULT_AGENT_VISION_MAX_WIDTH}
-                            elif "ui_tree" in host_tools and tool_name not in {"browser_click", "browser_type", "browser_navigate", "browser_select_option"}:
-                                _observe_tool = "ui_tree"
-                                _observe_args = {"max_nodes": 120}
-                            else:
-                                _observe_tool = "observe_state"
-                                _observe_args = {"include_targets": False, "include_text": True, "limit": 12}
-                            plan_steps_remaining.insert(0, {
-                                "kind": "run_tool",
-                                "tool": _observe_tool,
-                                "args": _observe_args,
-                                "objective": f"Verify that {tool_name} succeeded by observing current screen state",
-                            })
+                            # 10bg CAP2 C5: one chooser; a browser page step is checked by reading its page.
+                            _check_step = browser_page.after_action_check(tool_name, tool_args, host_tools,
+                                                                          DEFAULT_AGENT_VISION_ENABLED, DEFAULT_AGENT_VISION_MAX_WIDTH)
+                            _observe_tool = _check_step["tool"]
+                            plan_steps_remaining.insert(0, _check_step)
                             scratchpad.append(
                                 f"[Auto-validate] Observing desktop state ({_observe_tool}) to verify {tool_name} result before proceeding."
                             )
@@ -22263,8 +22251,8 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                                 _satisfied = True
                             elif tool_name == "app_close":
                                 _satisfied = True
-                            elif tool_name == "browser_extract":
-                                _satisfied = True
+                            elif tool_name == "browser_extract":  # never the service's own check (10bg CAP2 C5)
+                                _satisfied = not browser_page.is_after_action_check(tool_name, reason)
                         if _satisfied and not plan_steps_remaining:
                             final_response = f"Successfully completed: {tool_name} executed for '{goal}'."
                             if tool_name == "browser_extract":
