@@ -58,3 +58,55 @@ def test_status_reads_missing_or_bad_as_empty(tmp_path, monkeypatch):
     assert A.read_status() == {}
     (tmp_path / "s.json").write_text('{"state": "connected", "child_session": 2}', encoding="utf-8")
     assert A.read_status()["child_session"] == 2
+
+
+# --------------------------------------------------------------------------- step c, first part: the typed tool
+def test_start_is_refused_while_he_is_at_the_pc_unless_he_asked():
+    assert "playing" in A.start_refusal({"level": "playing"}, owner_asked=True)       # his game first, always
+    assert "at the PC" in A.start_refusal({"level": "present"}, owner_asked=False)
+    assert "could not say" in A.start_refusal({}, owner_asked=False)                  # unknown is not away
+    assert A.start_refusal({"level": "present"}, owner_asked=True) == ""
+    assert A.start_refusal({"level": "away"}, owner_asked=False) == ""
+
+
+def test_the_tool_never_starts_a_session_it_was_refused(monkeypatch):
+    started = []
+    monkeypatch.setattr(A, "start", lambda wait_s=60: started.append(wait_s) or {"ok": True}, raising=False)
+    monkeypatch.setattr(A, "read_status", lambda: {"state": "ended"})
+    A.bind(lambda: {"level": "present"})
+    out = A.agent_session_tool(A.AgentSessionArgs(action="start"))
+    assert out["ok"] is False and "at the PC" in out["refused"] and started == []
+    A.bind(lambda: {"level": "away"})
+    out = A.agent_session_tool(A.AgentSessionArgs(action="start", wait_s=10))
+    assert out["ok"] is True and out["presence"]["level"] == "away" and started == [10]   # what it judged, on the record
+    assert A.agent_session_tool(A.AgentSessionArgs(action="status"))["session"]["state"] == "ended"
+
+
+def test_the_minimized_setting_is_read_user_first():
+    assert A.keeps_drawing_minimized({"user": 2, "machine": None})
+    assert not A.keeps_drawing_minimized({"user": None, "machine": None})
+    assert not A.keeps_drawing_minimized({"user": 0, "machine": 2})                   # the user's value wins
+    assert A.keeps_drawing_minimized({"user": None, "machine": 2})
+
+
+def test_the_tool_is_typed_owner_only_and_in_a_trust_profile():
+    import tool_specs
+    spec = tool_specs.REGISTRY["agent_session"]
+    assert spec.owner_only and not spec.read_only
+    import pytest
+    with pytest.raises(Exception):
+        tool_specs.validate("agent_session", {"action": "delete"})
+    src = (REPO / "host-control-agent" / "host_control_main.py").read_text(encoding="utf-8")
+    acting = src.split("W6_ACT_TOOLS = ", 1)[1].split("}", 1)[0]
+    blocked = src.split("UNAUTHENTICATED_BLOCKED_TOOLS = ", 1)[1].split("}", 1)[0]
+    assert '"agent_session"' in acting and '"agent_session"' in blocked
+    assert "agent_session.bind(owner_presence_now)" in src
+
+
+def test_stop_signs_out_only_windows_own_child_session():
+    assert A.signout_target({"child_session": 2}, 2) == 2
+    assert A.signout_target({}, 3) == 3                       # a status file lost: Windows' own id still names it
+    assert A.signout_target({"child_session": 2}, -1) == 0    # no child session: nothing
+    assert A.signout_target({"child_session": 1}, 1) == 0     # never the console
+    assert A.signout_target({"child_session": 0}, 0) == 0     # never services
+    assert A.signout_target({"child_session": 4}, 2) == 0     # disagreement: nothing is signed out

@@ -86,6 +86,7 @@ import watch_run         # D2 (11fj.19): a run watched -- frames of the screen o
 import tool_forge        # T1 + S11 (11fj.20): a tool it does not have -- written, tested under its own limits, pinned
 import content_search    # 11fk.2: which files mention a phrase (text, Office, PDF); open a document
 import second_seat       # A8 (11fj.21): the second-seat spike -- a hidden desktop, measured
+import agent_session     # 10bh LU2: its own Windows session (a child session); the typed tool agent_session
 import quiet_spawn as _qs  # 11fj.6: CHILD_ENV, the one place a child process gets its secrets
 import key_store         # W2.5 (S6, F11): scoped keys -- privilege is a property of the key, not a header
 import signing           # W2.6 (S1): signed requests -- the key never travels
@@ -448,7 +449,8 @@ TRUST_PROFILE_TOOLSETS["desktop_assist"] |= EVERYDAY_READ_TOOLS | EVERYDAY_ACT_T
 TRUST_PROFILE_TOOLSETS["file_crud"] |= {"office_read", "office_write", "media"}
 # W6 (11fj): the vault, the connections of jobs, wake-on-LAN, SSH. Reading is observation; the rest is the run_script level.
 W6_READ_TOOLS = {"vault_list", "job_connections", "screen_text", "contact_sheet", "forge_list", "file_contains"}
-W6_ACT_TOOLS = {"vault_set", "vault_forget", "env_backups", "ssh_run", "wake_on_lan", "forge_write", "forge_test", "forge_enable", "forge_disable", "forge_run", "second_seat_probe", "file_open"}
+W6_ACT_TOOLS = {"vault_set", "vault_forget", "env_backups", "ssh_run", "wake_on_lan", "forge_write", "forge_test", "forge_enable", "forge_disable", "forge_run", "second_seat_probe", "file_open",
+                "agent_session"}  # 10bh LU2: starting a session is the run_script level
 TRUST_PROFILE_TOOLSETS["observe_only"] |= W6_READ_TOOLS
 TRUST_PROFILE_TOOLSETS["desktop_assist"] |= W6_READ_TOOLS | W6_ACT_TOOLS
 TRUST_PROFILE_TOOLSETS["file_crud"] |= {"file_get", "tree", "grep", "image_fetch", "file_put", "patch_apply", "archive",
@@ -468,7 +470,8 @@ UNAUTHENTICATED_BLOCKED_TOOLS = {"run_script", "process_kill", "folder_delete", 
                                  "job_start", "job_kill", "file_put", "patch_apply", "archive", "git",
                                  "win_service", "scheduled_task", "firewall_rule", "package", "container",
                                  "vault_set", "vault_forget", "env_backups", "ssh_run", "wake_on_lan", "file_open",
-                                 "forge_write", "forge_test", "forge_enable", "forge_disable", "forge_run", "second_seat_probe"}
+                                 "forge_write", "forge_test", "forge_enable", "forge_disable", "forge_run", "second_seat_probe",
+                                 "agent_session"}
 
 
 def compute_allowed_tools(base_tools, profile, has_api_key):
@@ -5456,6 +5459,7 @@ def owner_presence_now() -> Dict[str, Any]:
                                 idle_limit=owner_presence.idle_threshold(cfg))
 
 
+agent_session.bind(owner_presence_now)   # 10bh LU2: start knows whether he is at the PC
 claude_code.bind(lambda spec: _job_start_from_spec(spec, host_jobs.new_stamp(), False), JOBS_DIR,     # 11fs D3
                  Path(os.getenv("OPENFIST_CLAUDE_WORKTREES", "") or (JOBS_DIR.parent / "claude-worktrees")),
                  cloud_keys.read_secret, run_quiet=lambda argv, timeout: quiet_run(argv, capture_output=True, text=True, timeout=timeout),

@@ -19,7 +19,9 @@ Three acts, each as one Windows PowerShell child (STA, for the ActiveX control):
   * `start()`  -- enables child sessions if they are off (an elevated agent; Windows remembers it), opens a small
                   window "OpenFist agent session" holding the control, connects, and writes what happened to
                   `evaluation/agent-session.json` (connecting / connected with the child session's id / ended and why).
-  * `stop()`   -- closes that window (WM_CLOSE by taskkill without /f): the child session signs out with it.
+  * `stop()`   -- closes that window (WM_CLOSE by taskkill without /f), then signs the child session out: closing
+                  the window only DISCONNECTS it (seen 2026-12-18: session 2 stayed signed in, "Disc", with his
+                  startup apps running a second time inside it).
 """
 from __future__ import annotations
 
@@ -30,7 +32,11 @@ import shutil
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
+
+from pydantic import Field
+
+import tool_specs
 
 ROOT = Path(__file__).resolve().parent.parent
 STATUS = ROOT / "evaluation" / "agent-session.json"
@@ -156,6 +162,27 @@ def verdict(facts: Dict[str, Any]) -> str:
     return f"a child session can be made here (child sessions {tail}); the first start may ask for his Windows password once"
 
 
+SUPPRESS_KEY = r"Software\Microsoft\Terminal Server Client"
+SUPPRESS_VALUE = "RemoteDesktop_SuppressWhenMinimized"
+
+
+def keeps_drawing_minimized(values: Dict[str, Any]) -> bool:
+    """2 keeps a minimized session drawing; the user's value wins over the machine's (the client reads HKCU first)."""
+    v = values.get("user") if values.get("user") is not None else values.get("machine")
+    return v == 2
+
+
+def signout_target(status: Dict[str, Any], windows_child_id: int) -> int:
+    """The session `stop` signs out, or 0. Only Windows' own child-session id, never the console (1) or services (0):
+    the status file's id must agree with it, or nothing is signed out."""
+    if windows_child_id is None or windows_child_id <= 1:
+        return 0
+    recorded = status.get("child_session")
+    if recorded not in (None, windows_child_id):
+        return 0
+    return int(windows_child_id)
+
+
 def read_status() -> Dict[str, Any]:
     try:
         return json.loads(STATUS.read_text(encoding="utf-8-sig"))
@@ -175,6 +202,18 @@ if sys.platform == "win32":
                 return winreg.QueryValueEx(k, name)[0]
         except OSError:
             return None
+
+    def suppress_when_minimized() -> Dict[str, Any]:
+        """`RemoteDesktop_SuppressWhenMinimized` (Terminal Server Client), read in both hives, never written here."""
+        out: Dict[str, Any] = {}
+        for hive, label in ((winreg.HKEY_CURRENT_USER, "user"), (winreg.HKEY_LOCAL_MACHINE, "machine")):
+            try:
+                with winreg.OpenKey(hive, SUPPRESS_KEY) as k:
+                    out[label] = winreg.QueryValueEx(k, SUPPRESS_VALUE)[0]
+            except OSError:
+                out[label] = None
+        out["keeps_drawing"] = keeps_drawing_minimized(out)
+        return out
 
     def child_sessions_enabled() -> Optional[bool]:
         try:
@@ -208,6 +247,8 @@ if sys.platform == "win32":
             # His own setting, read and never changed: the TCP listener for remote desktop (a child session does not use it).
             "rdp_tcp_listener_on": _reg(r"SYSTEM\CurrentControlSet\Control\Terminal Server", "fDenyTSConnections") == 0,
             "session": read_status(),
+            # Step b reads it first: the remote desktop client stops drawing a minimized session unless this is 2.
+            "suppress_when_minimized": suppress_when_minimized(),
         }
         if run_check:
             facts["check"] = check()
@@ -234,13 +275,29 @@ if sys.platform == "win32":
                 break
         return {"ok": cur.get("state") == "connected", "session": cur}
 
+    def child_session_id() -> int:
+        """Windows' own answer: the id of this user's child session, or -1 when there is none."""
+        try:
+            out = ctypes.c_ulong(0)
+            if ctypes.WinDLL("wtsapi32").WTSGetChildSessionId(ctypes.byref(out)):
+                return int(out.value)
+        except OSError:
+            pass
+        return -1
+
     def stop() -> Dict[str, Any]:
         cur = read_status()
         pid = cur.get("pid")
-        if not _alive(pid):
-            return {"ok": True, "was_running": False, "session": cur}
-        quiet_run(["taskkill", "/pid", str(int(pid))], capture_output=True, text=True, timeout=20)
-        return {"ok": True, "was_running": True}
+        was_running = _alive(pid)
+        if was_running:
+            quiet_run(["taskkill", "/pid", str(int(pid))], capture_output=True, text=True, timeout=20)
+        sid = signout_target(cur, child_session_id())
+        if sid:
+            quiet_run(["logoff", str(sid)], capture_output=True, text=True, timeout=30)
+        if was_running or sid:
+            STATUS.write_text(json.dumps({"state": "ended", "reason": "stopped", "signed_out": sid or None,
+                                          "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}), encoding="utf-8")
+        return {"ok": True, "was_running": was_running, "signed_out": sid or None}
 else:
     def probe(run_check: bool = True) -> Dict[str, Any]:
         facts: Dict[str, Any] = {"platform": sys.platform}
@@ -252,6 +309,55 @@ else:
 
     def stop() -> Dict[str, Any]:
         return {"ok": False, "reason": verdict({"platform": sys.platform})}
+
+
+# --------------------------------------------------------------------------- the typed host tool (LU2 step c, master key)
+ACTIONS = ("status", "probe", "start", "stop")
+_presence: Optional[Callable[[], Dict[str, Any]]] = None
+
+
+def bind(presence: Callable[[], Dict[str, Any]]) -> None:
+    """The host agent hands over its owner_presence, so `start` knows whether he is at the PC."""
+    global _presence
+    _presence = presence
+
+
+def start_refusal(presence: Dict[str, Any], owner_asked: bool) -> str:
+    """Why `start` must not open its window now ('' = go). The window and a possible password prompt land on his
+    screen: never while he plays, and while he is at the PC only when he asked for it himself. Unknown is not away."""
+    level = str((presence or {}).get("level") or "")
+    if level == "playing":
+        return "the owner is playing: the session's window would land on his game"
+    if owner_asked:
+        return ""
+    if level != "away":
+        return ("the owner is at the PC" if level == "present" else "the host could not say whether the owner is here") + \
+            ": the first start opens a window and may ask for his Windows password; he starts it himself (owner_asked)"
+    return ""
+
+
+class AgentSessionArgs(tool_specs.ToolArgs):
+    action: str = Field("status", pattern="^(status|probe|start|stop)$", description="status | probe | start | stop")
+    owner_asked: bool = Field(False, description="start while the owner is at the PC: only when he asked for it")
+    wait_s: int = Field(60, ge=5, le=90, description="start: seconds to wait for the session to connect")
+
+
+@tool_specs.register("agent_session", AgentSessionArgs, "LU2: OpenFist's own Windows session (a child session): its "
+                     "status, the probe, start (a window 'OpenFist agent session'; refused while he is at the PC unless "
+                     "he asked) and stop.", group="seat", owner_only=True)
+def agent_session_tool(a: AgentSessionArgs) -> Dict[str, Any]:
+    if a.action == "status":
+        return {"ok": True, "session": read_status()}
+    if a.action == "probe":
+        return dict(probe(), ok=True)
+    if a.action == "stop":
+        return stop()
+    presence = _presence() if _presence else {}
+    seen = {k: presence.get(k) for k in ("level", "idle_seconds")}       # on the record: what start judged by
+    why = start_refusal(presence, a.owner_asked)
+    if why:
+        return {"ok": False, "refused": why, "presence": seen, "session": read_status()}
+    return dict(start(a.wait_s), presence=seen)
 
 
 if __name__ == "__main__":
