@@ -37,6 +37,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from pydantic import Field
 
 import claude_burn
+import claude_checkpoint
 import host_paths
 import tool_specs
 from job_tools import ToolError
@@ -543,17 +544,22 @@ def on_pre_compact(conn: sqlite3.Connection, root: str, a: Any) -> Tuple[str, Li
         parts.append("Files changed this session (keep the list): " + ", ".join(flight))
     if jobs:
         parts.append("Still running (keep their ids): " + "; ".join(jobs))
+    state = claude_checkpoint.latest_state(conn, root, a.session_id)       # CC3b: read earlier, off the 8 s budget
+    if state:
+        parts.append(claude_checkpoint.HEADING + "\n" + state)
     if not parts:
         return "", []
     cp = "\n".join(parts)
     add_note(conn, root, "checkpoint", cp[:4000], a.session_id)
-    return cp[:CLAUDE_CAP - 100], ["transcript"] + (["jobs"] if jobs else [])
+    return cp[:CLAUDE_CAP - 100], ["transcript"] + (["jobs"] if jobs else []) + (["local model"] if state else [])
 
 
 def on_store(conn: sqlite3.Connection, root: str, a: Any) -> Tuple[str, List[str]]:
     """PostCompact, Stop, SessionEnd: nothing is added to Claude's context; what he said and where things stand go to the store."""
     if a.event == "PostCompact" and a.compact_summary.strip():
         add_note(conn, root, "checkpoint", a.compact_summary.strip()[:4000], a.session_id)
+    if a.event == "Stop":                                   # CC3b: the local model reads the session in the background
+        claude_checkpoint.refresh_later(a.session_id, a.transcript_path, transcript_rows, state_store(root, a.session_id))
     if a.event in ("Stop", "SessionEnd"):
         rows = transcript_rows(a.transcript_path, tail_bytes=2 * 1024 * 1024)
         for s in his_words(rows, limit=5):
@@ -563,6 +569,18 @@ def on_store(conn: sqlite3.Connection, root: str, a: Any) -> Tuple[str, List[str
             if m:
                 add_note(conn, root, "lesson" if m.group(1).lower() == "lesson" else "decision", m.group(2).strip(), a.session_id)
     return "", []
+
+
+def state_store(root: str, session: str) -> Callable[[str], None]:
+    """CC3b: where the background reading puts its answer (its own connection: the hook's is closed by then)."""
+    def store(text: str) -> None:
+        conn = _db()
+        try:
+            add_note(conn, root, "state", text, session)
+            conn.commit()
+        finally:
+            conn.close()
+    return store
 
 
 HANDLERS = {"SessionStart": on_session_start, "UserPromptSubmit": on_prompt, "PreCompact": on_pre_compact,

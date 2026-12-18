@@ -380,7 +380,7 @@ def card_free() -> str:
     return ""
 
 
-def local_ranker(rank: str) -> Tuple[Optional[Callable[[str], str]], str]:
+def local_ranker(rank: str, num_predict: int = 60, timeout: float = MODEL_TIMEOUT) -> Tuple[Optional[Callable[[str], str]], str]:
     """(ask, why_not). rank: 'search' = never; 'auto'/'model' = when the card is free and the model is already loaded."""
     if _CTX.get("llm") is not None:                      # tests
         return _CTX["llm"], ""
@@ -401,7 +401,7 @@ def local_ranker(rank: str) -> Tuple[Optional[Callable[[str], str]], str]:
 
     def ask(prompt: str) -> str:
         out = _http_json(url + "/api/generate", {"model": model, "prompt": prompt, "stream": False, "think": False,
-                                                 "options": {"temperature": 0, "num_predict": 60}}, MODEL_TIMEOUT)
+                                                 "options": {"temperature": 0, "num_predict": num_predict}}, timeout)
         return str(out.get("response") or "")
     return ask, ""
 
