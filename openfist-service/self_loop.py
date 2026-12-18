@@ -679,6 +679,8 @@ _SKILL_RE = skill_packs.SKILL_SWITCH_RE   # 11fr SI2: one pattern; the skill lan
 _CHANGE_RE = re.compile(r"\b(?:run|start|do|try) (?:a |the |your )?self[- ]?change\b|\bself[- ]?change (?:dry[- ]?run|status|requests?)\b",
                         re.I)   # 11fr SI4
 _OFF_RE = re.compile(r"\b(?:turn off|stop|disable|pause) (?:the )?(?:nightly )?self[- ]?improvement\b|\bstop improving yourself\b", re.I)
+_QUEUE_RE = re.compile(r"\bwhat (?:did|has|have) (?:the queue|you) (?:build|built|ship|shipped|done)\b|\bqueue (?:report|runs?)\b|"
+                       r"\bwhat(?: is|'s) the queue (?:doing|working on|building)\b", re.I)   # 10bf QR2
 
 
 def parse_request(goal: str) -> Optional[Dict[str, Any]]:
@@ -699,6 +701,8 @@ def parse_request(goal: str) -> Optional[Dict[str, Any]]:
         return {"action": "run", "dry": bool(re.search(r"\bdry[- ]?run\b|\bchange nothing\b|\bwithout changing\b", text, re.I))}
     if _REPORT_RE.search(text):
         return {"action": "report"}
+    if _QUEUE_RE.search(text) and not re.search(r"\b(?:start|run|stop|kick off)\b", text, re.I):
+        return {"action": "queue"}
     return None
 
 
@@ -723,6 +727,9 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
         return _out(False, {}, "No memory database is configured.")
     if what == "unavailable":
         return _out(False, {"unavailable": "run_script"}, "I can't do that on this host: the 'run_script' tool isn't enabled for the service.")
+    if what == "queue":   # 10bf QR2: from the runs' own reports, no model call
+        import queue_notes   # noqa: PLC0415
+        return _out(True, {}, queue_notes.answer(db) or "No queue run has reported yet: " + queue_notes.NO_REPORT + ".")
     if what == "skill":
         return _out(*skill_switch(db, str(args.get("name") or ""), bool(args.get("on"))))
     if what == "change":   # 11fr SI4: by his word too, every guard applies (a real build only at night)

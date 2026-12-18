@@ -332,8 +332,54 @@ def result(run_id: str) -> Dict[str, Any]:
     rec = {"id": run_id, "ended": float(_CTX["now"]()), "exit": exit_code, "done": DONE in log,
            "green": bool(DONE in log and exit_code == 0 and not parsed["is_error"]),
            **{k: parsed[k] for k in ("api_key_source", "model", "mcp", "is_error", "cost_usd", "num_turns", "subtype")}}
+    rec.update(report_fields(parsed["result"]))
     _append(rec)
-    return {"ok": True, "running": False, **run, **rec, "result": parsed["result"]}
+    return {"ok": True, "running": False, **run, **rec, "result": rec["report"]}
+
+
+# --------------------------------------------------------------------------- QR2: each run says what it built
+REPORT_CHARS = 2000      # the run's final report, kept in the runs file (PROMPT.md section 4 asks for under 2,000)
+HEADLINE_CHARS = 120     # its first line: the tray note's title and the chat answer's line
+
+
+def _mask(text: str) -> str:
+    """Known secret values (the vault's), then anything secret-shaped, never kept in the runs file."""
+    try:
+        import secret_vault  # noqa: PLC0415 -- the agent's own; absent in a bare test import
+        text = str(secret_vault.mask(text) or "")
+    except Exception:  # noqa: BLE001
+        pass
+    return re.sub(r"\b(?:sk-[A-Za-z0-9_\-]{16,}|[A-Za-z0-9]{40,})\b", "<masked>", text)
+
+
+def report_fields(report: str) -> Dict[str, str]:
+    """10bf QR2 (REQUIREMENTS 11gf.1): the run's report (masked, at most REPORT_CHARS) and its headline (the first
+    non-empty line, markdown stripped, at most HEADLINE_CHARS). A run that left none says so."""
+    text = _mask(str(report or "").strip())[:REPORT_CHARS]
+    first = next((ln for ln in text.splitlines() if ln.strip()), "")
+    first = re.sub(r"^[#>*\-\s]+|\*\*|`", "", first).strip()
+    if len(first) > HEADLINE_CHARS:
+        first = first[:HEADLINE_CHARS - 3].rstrip() + "..."
+    return {"report": text, "headline": first or "the run left no report"}
+
+
+def backfill_reports(runs: List[Dict[str, Any]]) -> int:
+    """An ended run read before QR2 has no report in the runs file: read its stream once and add one line, so the
+    chat answer covers the runs already done. Returns how many were added."""
+    added = 0
+    for run in runs:
+        rid = str(run.get("id") or "")
+        if not run.get("ended") or "report" in run or not _ID_RE.match(rid):
+            continue
+        try:   # only a stream actually read is written: an agent whose jobs folder is another's (staging) adds nothing
+            raw = _out_path(rid).read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        rec = {"id": rid, **report_fields(parse_stream(raw)["result"])}
+        _append(rec)
+        run.update(rec)
+        added += 1
+    return added
 
 
 def status() -> Dict[str, Any]:
@@ -341,6 +387,7 @@ def status() -> Dict[str, Any]:
     records = read_runs()
     budget = money("OPENFIST_QUEUE_RUN_BUDGET_USD")
     runs = sorted(runs_by_id(records).values(), key=lambda r: float(r.get("started") or 0), reverse=True)[:10]
+    backfill_reports(runs)   # QR2: once per run ended before reports were kept
     return {"ok": True, "lock": lock_busy(now), "quiet_hours": quiet_hours(), "run_budget_usd": budget,
             "monthly_budget_usd": money("OPENFIST_QUEUE_MONTHLY_BUDGET_USD"), "month_spend_usd": month_spend(records, now),
             "prompt": PROMPT, "prompt_present": (_root() / PROMPT).is_file(), "waits": why_wait(budget, now), "runs": runs,

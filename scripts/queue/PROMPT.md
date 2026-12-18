@@ -108,6 +108,14 @@ The suite's guards, so a push is not refused late:
 - End the batch committed, pushed and green, or with the tree restored to HEAD.
 
 ## 4. The report (your final message; it is recorded as the run's result)
-Short and plain, under 2,000 characters: what shipped (commit hashes, pushed or not); what is live; anything that touched the owner's chat or
-desktop; the last run's cost and which key paid (from step 1.5); what PLAN says is next; needs-owner items. Update
-PLAN's hand-over first (keep it short; history goes in the item's own section). No secrets.
+Short and plain, under 2,000 characters, in this shape (the first line is the tray note's title and his chat
+answer to "what did the queue build", so it stands alone; 10bf QR2):
+```
+<headline, at most 120 characters: what was built and its gain, before -> after>
+Shipped: <commit hashes, pushed or not>
+Live: <what is deployed or restarted; anything that touched the owner's chat or desktop>
+Last run: <its cost and which key paid, from step 1.5>
+Next: <what PLAN says is next>
+Needs the owner: <items, or none>
+```
+Update PLAN's hand-over first (keep it short; history goes in the item's own section). No secrets.

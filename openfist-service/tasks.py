@@ -487,7 +487,9 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
             return _out(False, {}, f"There is no schedule {args.get('id')}. Say \"what's scheduled\" to see them.")
         return _out(True, {"removed": int(row["id"])}, f"Done -- schedule {row['id']} ({row['label']}) will not run again.")
     if what == "list":
-        return _out(True, {"tasks": [public(t) for t in all_tasks(db, 12)]}, status_text(db))
+        import queue_notes   # noqa: PLC0415 -- 10bf QR2: what the queue built is part of "what are you working on"
+        built = queue_notes.answer(db)
+        return _out(True, {"tasks": [public(t) for t in all_tasks(db, 12)]}, status_text(db) + ("\n\n" + built if built else ""))
     if what == "show":
         t = get(db, int(args.get("id") or 0))
         if not t:

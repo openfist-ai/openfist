@@ -38,7 +38,7 @@ def test_each_ended_run_noted_once(tmp_path):
     assert N.note_runs(db, [GREEN, RED, RUNNING], NOW) == 2
     assert N.note_runs(db, [GREEN, RED, RUNNING], NOW + 10) == 0          # never twice
     titles = sorted(i["title"] for i in _tray(db))
-    assert titles == ["Queue run green: $5.79", "Queue run red: $15.00"]
+    assert titles == ["Queue run green, $5.79: the run left no report", "Queue run red, $15.00: the run left no report"]   # QR2
     detail = " ".join(str(i.get("detail")) for i in _tray(db))
     assert "ANTHROPIC_API_KEY" in detail and "88 turns" in detail and "MCP connected" in detail
 

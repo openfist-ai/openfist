@@ -6,6 +6,10 @@ every CHECK_SECONDS, it reads the host's `queue_status` (a read: nothing here st
 ended run not noted yet, writes one tray note (green or red, the cost, which key paid -- the variable's name, never a
 value), one ledger line, and the cost in the Anthropic provider's totals.
 
+10bf QR2 (REQUIREMENTS 11gf.1): each run's report (the host keeps it, masked, with its first line as a headline) is
+kept here too, the tray note's title carries the headline and its detail the report, and "what did the queue build" /
+"what are you working on" answer from the last runs' reports with no model call (`answer`).
+
 The cost is NOT added to the day's `cloud_spend`: that day's total is his chat's cloud allowance
 (OPENFIST_CLOUD_DAILY_BUDGET_USD) and the queue has its own caps (per run and per month, on the host). A queue run of a
 few dollars would otherwise use up the allowance his own "use the cloud for this" requests spend from. Recorded
@@ -14,6 +18,7 @@ default (PLAN 10bf part 4), his to change.
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import time
 from typing import Any, Dict, List, Optional
@@ -30,11 +35,16 @@ SOURCE = "queue_run"
 _STATE: Dict[str, float] = {"last": 0.0}
 
 _SCHEMA = "CREATE TABLE IF NOT EXISTS queue_run_notes (id TEXT PRIMARY KEY, noted_at REAL, green INTEGER, cost_usd REAL, summary TEXT)"
+_REPORTS = ("CREATE TABLE IF NOT EXISTS queue_run_reports (id TEXT PRIMARY KEY, ended REAL, green INTEGER, cost_usd REAL, "
+            "headline TEXT, report TEXT)")
+NO_REPORT = "the run left no report"
+SAY = "what did the queue build"
 
 
 def _conn(db_path: Any) -> sqlite3.Connection:
     conn = sqlite_conn.connect(str(db_path), timeout=30)
     conn.execute(_SCHEMA)
+    conn.execute(_REPORTS)
     return conn
 
 
@@ -66,9 +76,62 @@ def summary(run: Dict[str, Any]) -> str:
             + f", OpenFist's MCP {mcp}")
 
 
+def headline(run: Dict[str, Any]) -> str:
+    return str(run.get("headline") or "").strip() or NO_REPORT
+
+
+def keep_reports(db_path: Any, runs: List[Dict[str, Any]]) -> int:
+    """QR2: every ended run's report, kept (a later read with a report replaces one without)."""
+    kept = 0
+    with _conn(db_path) as conn:
+        for run in runs or []:
+            rid = str(run.get("id") or "")
+            if not rid or not run.get("done") or "report" not in run:
+                continue
+            conn.execute("INSERT OR REPLACE INTO queue_run_reports(id, ended, green, cost_usd, headline, report) VALUES(?,?,?,?,?,?)",
+                         (rid, float(run.get("ended") or 0.0), int(bool(run.get("green"))), float(run.get("cost_usd") or 0.0),
+                          headline(run), str(run.get("report") or "")[:2000]))
+            kept += 1
+    return kept
+
+
+def last_reports(db_path: Any, limit: int = 3) -> List[Dict[str, Any]]:
+    with _conn(db_path) as conn:
+        rows = conn.execute("SELECT id, ended, green, cost_usd, headline, report FROM queue_run_reports ORDER BY ended DESC LIMIT ?",
+                            (int(limit),)).fetchall()
+    return [dict(zip(("id", "ended", "green", "cost_usd", "headline", "report"), r)) for r in rows]
+
+
+def _next_line(report: str) -> str:
+    for line in str(report or "").splitlines():
+        m = re.match(r"^\W*next\W*:?\**\s*(.+)$", line.strip(), re.I)
+        if m:
+            return m.group(1).strip()[:300]
+    return ""
+
+
+def answer(db_path: Any, limit: int = 3) -> str:
+    """What the queue (headless Claude Code building OpenFist on the owner's API key) built lately, and what is next:
+    from the runs' own reports, no model call. Empty when no run has reported yet."""
+    try:
+        rows = last_reports(db_path, limit)
+    except sqlite3.Error:
+        return ""
+    if not rows:
+        return ""
+    lines = ["What the queue built lately (each run is Claude Code building OpenFist on your API key):"]
+    for r in rows:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(r["ended"] or 0))) if r["ended"] else "?"
+        lines.append(f"- {when}, {'green' if r['green'] else 'red'}, ${float(r['cost_usd'] or 0):.2f}: {r['headline'] or NO_REPORT}")
+    nxt = _next_line(rows[0]["report"])
+    lines.append("Next, as the last run left it: " + (nxt or "see PLAN's hand-over (the last run named nothing)") + ".")
+    return "\n".join(lines)
+
+
 def note_runs(db_path: Any, runs: List[Dict[str, Any]], now: Optional[float] = None) -> int:
     """Note every ended run not noted yet. Returns how many tray notes were written."""
     now = now or time.time()
+    keep_reports(db_path, runs)
     seen = _noted(db_path)
     written = 0
     for run in runs or []:
@@ -87,11 +150,11 @@ def note_runs(db_path: Any, runs: List[Dict[str, Any]], now: Optional[float] = N
         cloud_lane._count(db_path, PROVIDER, 0, 0, "" if green else f"queue run {rid} red", usd=cost,   # pylint: disable=protected-access
                           daily=False)
         ledger.record(db_path, source="cloud", action="cloud.queue_run", target=rid, ok=green, summary=f"ended {text}")
-        detail = (f"Run {rid} ({run.get('by') or 'started by hand'}), model {run.get('model') or 'default'}: {text}. "
-                  "Its report and commits are in PLAN's hand-over and the git log. The queue's caps (per run, per month) "
-                  "are on the host: \"queue status\" shows the month's spend.")
-        ledger.tray_open(db_path, "note", f"Queue run {'green' if green else 'red'}: ${cost:.2f}", detail=detail,
-                         run_id=rid, source=SOURCE)
+        report = str(run.get("report") or "").strip()
+        detail = (f"Run {rid} ({run.get('by') or 'started by hand'}), model {run.get('model') or 'default'}: {text}.\n"
+                  + (report[:800] if report else "The run left no report; its commits are in the git log."))
+        ledger.tray_open(db_path, "note", f"Queue run {'green' if green else 'red'}, ${cost:.2f}: {headline(run)}", detail=detail,
+                         say=SAY, run_id=rid, source=SOURCE)
         written += 1
     return written
 
