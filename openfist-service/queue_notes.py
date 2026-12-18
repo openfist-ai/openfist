@@ -152,8 +152,9 @@ def note_runs(db_path: Any, runs: List[Dict[str, Any]], now: Optional[float] = N
         ledger.record(db_path, source="cloud", action="cloud.queue_run", target=rid, ok=green, summary=f"ended {text}")
         report = str(run.get("report") or "").strip()
         detail = (f"Run {rid} ({run.get('by') or 'started by hand'}), model {run.get('model') or 'default'}: {text}.\n"
-                  + (report[:800] if report else "The run left no report; its commits are in the git log."))
-        ledger.tray_open(db_path, "note", f"Queue run {'green' if green else 'red'}, ${cost:.2f}: {headline(run)}", detail=detail,
+                  + (report[:800] if report else "Its report: ask \"what did the queue build\"; its commits are in the git log."))
+        title = f"Queue run {'green' if green else 'red'}, ${cost:.2f}" + (f": {headline(run)}" if "report" in run else "")   # a host before QR2 sends none
+        ledger.tray_open(db_path, "note", title, detail=detail,
                          say=SAY, run_id=rid, source=SOURCE)
         written += 1
     return written

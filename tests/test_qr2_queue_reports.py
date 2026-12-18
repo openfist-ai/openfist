@@ -141,3 +141,9 @@ def test_a_stream_not_found_writes_nothing(host):
     Q._append({"id": out["id"], "ended": NOW, "done": True, "green": True, "cost_usd": 1.6})
     n = len(Q.read_runs())
     assert "headline" not in Q.status()["runs"][0] and len(Q.read_runs()) == n
+
+
+def test_a_run_that_reported_nothing_says_so_in_the_title(tmp_path):
+    db = str(tmp_path / "of.db")
+    N.note_runs(db, [dict(RUN, headline="", report="")], NOW)
+    assert [i["title"] for i in ledger.tray_items(db) if i.get("source") == N.SOURCE] == ["Queue run green, $1.60: the run left no report"]
