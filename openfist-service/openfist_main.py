@@ -21,6 +21,7 @@ import uuid
 import auth_security
 import model_management
 import model_residency
+import tool_schema   # 10bh LU1: the planner's and the step's tool names by schema
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from html import escape as html_escape
@@ -20144,7 +20145,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                             {"role": "user", "content": planner_user_prompt},
                         ],
                         model=planning_model,
-                        options_override=llm_call_options("planner"),
+                        options_override=llm_call_options("planner", **tool_schema.options("planner", host_tools_set)),
                     ),
                     timeout=planner_timeout_seconds,
                 )
@@ -20255,7 +20256,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                                     {"role": "user", "content": refinement_prompt},
                                 ],
                                 model=planning_model,
-                                options_override=llm_call_options("planner"),
+                                options_override=llm_call_options("planner", **tool_schema.options("planner", host_tools_set)),
                             ),
                             timeout=planner_timeout_seconds,
                         )
@@ -20347,7 +20348,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                                 {"role": "user", "content": strict_replan_prompt},
                             ],
                             model=planning_model,
-                            options_override=llm_call_options("planner"),
+                            options_override=llm_call_options("planner", **tool_schema.options("planner", host_tools_set)),
                         ),
                         timeout=planner_timeout_seconds,
                     )
@@ -21157,7 +21158,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                                         {"role": "user", "content": _replan_context},
                                     ],
                                     model=planning_model,
-                                    options_override=llm_call_options("planner"),
+                                    options_override=llm_call_options("planner", **tool_schema.options("planner", host_tools_set)),
                                 ),
                                 timeout=planner_timeout_seconds,
                             )
@@ -21211,7 +21212,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                         _draft_model = (await model_residency.pick(fast_model, planning_model, get_shared_http_client, get_llm_api()))[0] if fast_model else ""   # 11db
                         if fast_model and _draft_model == fast_model and DEFAULT_AGENT_STEP_CASCADE and _cascade_ok and dead_end_streak == 0 and decision_failure_streak == 0:
                             try:
-                                _draft = await provider_chat(messages=_step_messages, model=fast_model, options_override=llm_call_options("step"))
+                                _draft = await provider_chat(messages=_step_messages, model=fast_model, options_override=llm_call_options("step", **tool_schema.options("step", host_tools_set)))
                                 _draft_text = str(_draft.get("message", {}).get("content", "") or "")
                                 _draft_decision = extract_json_object(_draft_text)
                                 _draft_conf = None
@@ -21237,7 +21238,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                             llm_data = await provider_chat(
                                 messages=_step_messages,
                                 model=planning_model,
-                                options_override=llm_call_options("step"),
+                                options_override=llm_call_options("step", **tool_schema.options("step", host_tools_set)),   # 10bh LU1
                             )
                         trace.append({"step": step, "action": "decision_model", "model": _decided_by})
                     except httpx.HTTPStatusError as exc:
