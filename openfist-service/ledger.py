@@ -23,7 +23,7 @@ import re
 import sqlite3
 import sqlite_conn
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import credential_gate
 
@@ -43,6 +43,18 @@ _TYPED_TEXT_TOOLS = {"keyboard_type", "text_insert", "browser_type", "ui_set_val
 _TARGET_KEYS = ("url", "path", "server", "title", "selector", "name", "app", "command", "action", "script")
 TRAY_KINDS = ("sign_in", "confirm", "permission", "remote_restart", "job_questions", "needs_you", "schedule_failed", "check_failed", "note", "fleet_join")
 TRAY_EXPIRE_HOURS = 72
+# 11gg (10bi UI1): one rule, in one place, for what the "Needs you" badge counts. A kind that asks him something, waits
+# on his approval or reports a failure he must act on needs him; a kind that only tells him something (queue-run
+# reports, the night's notes, "Task N finished") is an update: listed beside it, never in the count. A test fails on
+# any kind tray_open is called with that is not in one of the two.
+TRAY_NEEDS_YOU_KINDS = ("sign_in", "confirm", "permission", "remote_restart", "job_questions", "needs_you", "schedule_failed", "check_failed", "fleet_join")
+TRAY_UPDATE_KINDS = ("note",)
+TRAY_GROUPS = {"needs_you": TRAY_NEEDS_YOU_KINDS, "updates": TRAY_UPDATE_KINDS}
+
+
+def tray_group(kind: Any) -> str:
+    """'updates' for a kind that only informs, 'needs_you' for every other (an unknown kind is never hidden)."""
+    return "updates" if str(kind or "") in TRAY_UPDATE_KINDS else "needs_you"
 
 _SCHEMA = [
     """CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, run_id TEXT, source TEXT,
@@ -339,12 +351,16 @@ def tray_resolve_source(db_path: Any, source: str, answer: str = "done") -> int:
         return 0
 
 
-def tray_dismiss(db_path: Any, tray_id: int = 0) -> int:
-    """The owner set it aside (one item, or all)."""
+def tray_dismiss(db_path: Any, tray_id: int = 0, group: str = "") -> int:
+    """The owner set it aside (one item, all of one group -- "needs_you" or "updates" -- or all)."""
     try:
         with _conn(db_path) as conn:
             if tray_id:
                 cur = conn.execute("UPDATE tray SET state='dismissed', answered_at=? WHERE id=? AND state='open'", (_now(), int(tray_id)))
+            elif group in TRAY_GROUPS:
+                cur = conn.execute("UPDATE tray SET state='dismissed', answered_at=? WHERE state='open' AND "
+                                   + ("kind IN" if group == "updates" else "kind NOT IN") + " (" + ",".join("?" * len(TRAY_UPDATE_KINDS)) + ")",
+                                   (_now(), *TRAY_UPDATE_KINDS))
             else:
                 cur = conn.execute("UPDATE tray SET state='dismissed', answered_at=? WHERE state='open'", (_now(),))
             return int(cur.rowcount)
@@ -361,22 +377,45 @@ def tray_expire(db_path: Any, hours: float = TRAY_EXPIRE_HOURS) -> int:
         return 0
 
 
-def tray_items(db_path: Any, state: str = "open", limit: int = 50) -> List[Dict[str, Any]]:
+def tray_items(db_path: Any, state: str = "open", limit: int = 50, group: str = "") -> List[Dict[str, Any]]:
+    """Items newest first; `group` ("needs_you" or "updates", tray_group's rule) keeps one side only."""
     cols = ("id", "at", "run_id", "kind", "title", "detail", "say", "state", "answer", "answered_at", "source")
+    where, args = "state=?", [state]
+    if group in TRAY_GROUPS:
+        where += (" AND kind IN" if group == "updates" else " AND kind NOT IN") + " (" + ",".join("?" * len(TRAY_UPDATE_KINDS)) + ")"
+        args += list(TRAY_UPDATE_KINDS)
     try:
         with _conn(db_path) as conn:
-            rows = conn.execute(f"SELECT {', '.join(cols)} FROM tray WHERE state=? ORDER BY id DESC LIMIT ?", (state, int(limit))).fetchall()
+            rows = conn.execute(f"SELECT {', '.join(cols)} FROM tray WHERE {where} ORDER BY id DESC LIMIT ?", (*args, int(limit))).fetchall()
     except sqlite3.Error:
         return []
     return [dict(zip(cols, r)) for r in rows]
 
 
+def _tray_split(items: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    return ([it for it in items if tray_group(it.get("kind")) == "needs_you"],
+            [it for it in items if tray_group(it.get("kind")) == "updates"])
+
+
+def tray_number_to_id(db_path: Any, number: int) -> int:
+    """"dismiss 2" names the second item as render_tray numbered it (needs-you first, then updates), not a row id."""
+    needs, updates = _tray_split(tray_items(db_path))
+    listed = needs + updates
+    return int(listed[number - 1]["id"]) if 1 <= int(number) <= len(listed) else 0
+
+
 def render_tray(items: List[Dict[str, Any]], live_runs: Optional[set] = None) -> str:
+    """What needs him, numbered; updates after it under their own heading, never counted as needing him (11gg)."""
     if not items:
         return "Nothing needs you right now."
     live_runs = live_runs or set()
-    lines = [f"{len(items)} thing(s) need you:"]
-    for i, it in enumerate(items, 1):
+    needs, updates = _tray_split(items)
+    lines = [f"{len(needs)} thing(s) need you:" if needs else "Nothing needs you right now."]
+    if updates and not needs:
+        lines.append(f"Updates ({len(updates)}), nothing to do:")
+    for i, it in enumerate(needs + updates, 1):
+        if needs and updates and i == len(needs) + 1:
+            lines.append(f"Updates ({len(updates)}), nothing to do:")
         live = it["run_id"] and it["run_id"] in live_runs
         how = ("the dialog is open in the app" if live else (f"say \"{it['say']}\"" if it.get("say") else "")) or ""
         lines.append(f"{i}. [{it['kind'].replace('_', ' ')}] {it['title']}" + (f" — {it['detail'][:160]}" if it.get("detail") else "") +
@@ -430,8 +469,10 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
         return {"key": "ledger", "ok": False, "result": {}, "public": {}, "summary": "No memory database is configured."}
     what = args.get("action")
     if what == "dismiss":
-        n = tray_dismiss(db, int(args.get("id") or 0))
-        msg = (f"Set aside {n} item(s)." if n else "Nothing was open to dismiss.")
+        number = int(args.get("id") or 0)
+        tid = tray_number_to_id(db, number) if number else 0
+        n = tray_dismiss(db, tid) if (tid or not number) else 0
+        msg = (f"Set aside {n} item(s)." if n else (f"There is no item {number} in the tray." if number else "Nothing was open to dismiss."))
         return {"key": "ledger", "ok": True, "result": {"dismissed": n}, "public": {"dismissed": n}, "summary": msg}
     if what == "verify":
         v = verify_chain(db)
@@ -444,7 +485,8 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
         items = tray_items(db)
         live = getattr(ports, "live_runs", None)
         live_set = set(live()) if callable(live) else set()
-        public = {"open": len(items)}
+        needs, updates = _tray_split(items)
+        public = {"open": len(needs), "updates": len(updates)}
         return {"key": "ledger", "ok": True, "result": public, "public": public, "summary": render_tray(items, live_set)}
     hours = float(args.get("hours") or 24)
     rows = recent(db, hours)
@@ -460,18 +502,20 @@ _LIVE_FN: Any = None
 
 
 async def api_tray_get() -> Dict[str, Any]:
+    """`open` and `count` are what needs him (the badge); `updates` are the notes beside it, never counted (11gg)."""
     db = _DB_FN() if callable(_DB_FN) else ""
     tray_expire(db)
-    items = tray_items(db)
+    needs, updates = _tray_split(tray_items(db, limit=100))
     live = set(_LIVE_FN()) if callable(_LIVE_FN) else set()
-    for it in items:
+    for it in needs + updates:
         it["live"] = bool(it.get("run_id") and it["run_id"] in live)
-    return {"open": items, "count": len(items), "generated_at": _now()}
+    return {"open": needs, "count": len(needs), "updates": updates, "updates_count": len(updates), "generated_at": _now()}
 
 
-async def api_tray_dismiss(item_id: int) -> Dict[str, Any]:
+async def api_tray_dismiss(item_id: int, group: str = "") -> Dict[str, Any]:
+    """One item by id; id 0 with ?group=needs_you or ?group=updates clears that list; id 0 alone clears all."""
     db = _DB_FN() if callable(_DB_FN) else ""
-    n = tray_dismiss(db, int(item_id))
+    n = tray_dismiss(db, int(item_id), group=str(group or ""))
     return {"ok": n > 0, "dismissed": n}
 
 

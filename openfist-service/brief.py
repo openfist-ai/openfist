@@ -69,7 +69,7 @@ def compose(db_path: Any, *, egress_entries: Optional[List[Dict[str, Any]]] = No
     """Everything the brief says, as data. Deterministic; nothing leaves the machine to make it."""
     since = _cutoff(hours)
     ledger.tray_expire(db_path)
-    tray = ledger.tray_items(db_path)
+    tray = ledger.tray_items(db_path, group="needs_you")        # 11gg: updates are not "need you"
     acts = ledger.recent(db_path, hours)
     acts_summary = ledger.summarize(acts)
     schedules = scheduler.list_schedules(db_path)

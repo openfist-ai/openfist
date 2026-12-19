@@ -18,6 +18,8 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
+# 10be NA2: the tray-kind test reads every service module, so a change to any of them selects this file at pre-push.
+PREPUSH_SCANS = ("openfist-service/*.py",)
 sys.path.insert(0, str(REPO / "openfist-service"))
 import brief as B  # noqa: E402
 import job_apply as ja  # noqa: E402
@@ -160,7 +162,7 @@ def test_run_step_ledger_tray_dismiss(tmp_path):
     out = asyncio.run(L.run_step({"args": {"action": "ledger", "hours": 24}}, {}, run_id="1", ports=_Ports(db)))
     assert out["ok"] and out["public"] == {"acts": 1, "hours": 24.0} and "file_create" in out["summary"]
     out = asyncio.run(L.run_step({"args": {"action": "tray"}}, {}, run_id="1", ports=_Ports(db)))
-    assert out["ok"] and out["public"] == {"open": 1} and "1 thing(s) need you" in out["summary"]
+    assert out["ok"] and out["public"] == {"open": 1, "updates": 0} and "1 thing(s) need you" in out["summary"]
     out = asyncio.run(L.run_step({"args": {"action": "dismiss", "id": 0}}, {}, run_id="1", ports=_Ports(db)))
     assert out["ok"] and out["public"] == {"dismissed": 1}
 
@@ -268,6 +270,81 @@ def test_the_tray_routes_serve_and_dismiss(tmp_path):
     assert c.get("/api/tray").json()["count"] == 1
     led = c.get("/api/ledger?hours=24").json()
     assert led["summary"]["total"] == 1 and led["acts"][0]["action"] == "file_create"
+
+
+# ----------------------------------------------------------------------------- 11gg: the badge means "needs you"
+def test_every_tray_kind_is_either_needs_you_or_an_update_and_every_caller_uses_a_known_kind():
+    """One rule in one place (10bi UI1): a kind tray_open is called with that is not classified fails here, so a new
+    kind can never land in the badge's count, or out of it, by accident."""
+    assert set(L.TRAY_NEEDS_YOU_KINDS) | set(L.TRAY_UPDATE_KINDS) == set(L.TRAY_KINDS)
+    assert not set(L.TRAY_NEEDS_YOU_KINDS) & set(L.TRAY_UPDATE_KINDS)
+    assert L.tray_group("note") == "updates" and L.tray_group("check_failed") == "needs_you" and L.tray_group("???") == "needs_you"
+    import re as _re
+    seen = set()
+    for f in (REPO / "openfist-service").glob("*.py"):
+        src = f.read_text(encoding="utf-8")
+        for m in _re.finditer(r"tray_open\(\s*[^,]+,\s*(\"[a-z_]+\"|'[a-z_]+'|kind)", src):
+            if m.group(1) != "kind":
+                seen.add(m.group(1).strip("'\""))
+        for m in _re.finditer(r"\"(check_failed|note)\" if", src):      # self_change/self_loop pick between two literals
+            seen.add(m.group(1))
+    assert seen and seen <= set(L.TRAY_KINDS), seen - set(L.TRAY_KINDS)
+
+
+def test_notes_go_to_updates_never_into_the_count_and_each_list_clears_on_its_own(tmp_path):
+    fastapi = pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    db = tmp_path / "m.db"
+    app = fastapi.FastAPI()
+    L.register_routes(app, lambda: str(db), lambda: [])
+    L.tray_open(db, "needs_you", "Task 3 asks: which one?", source="tasks")
+    L.tray_open(db, "check_failed", "The bench could not run", source="bench")
+    for i in range(3):
+        L.tray_open(db, "note", f"Queue run green, ${i}.00", source="queue_run")
+    c = TestClient(app)
+    data = c.get("/api/tray").json()
+    assert data["count"] == 2 and {it["kind"] for it in data["open"]} == {"needs_you", "check_failed"}
+    assert data["updates_count"] == 3 and [it["title"] for it in data["updates"]][0] == "Queue run green, $2.00"   # newest first
+    assert c.post("/api/tray/0/dismiss?group=updates").json() == {"ok": True, "dismissed": 3}
+    data = c.get("/api/tray").json()
+    assert data["count"] == 2 and data["updates_count"] == 0
+    L.tray_open(db, "note", "Task 3 finished", source="tasks")
+    assert c.post("/api/tray/0/dismiss?group=needs_you").json() == {"ok": True, "dismissed": 2}
+    data = c.get("/api/tray").json()
+    assert data["count"] == 0 and data["updates_count"] == 1
+    # the brief and the chat count only what needs him
+    assert B.compose(db)["tray"] == []
+    out = asyncio.run(L.run_step({"args": {"action": "tray"}}, {}, run_id="1", ports=_Ports(db)))
+    assert out["public"] == {"open": 0, "updates": 1} and out["summary"].startswith("Nothing needs you right now.\nUpdates (1)")
+
+
+def test_dismiss_n_names_the_nth_item_as_listed_not_a_row_id(tmp_path):
+    db = tmp_path / "m.db"
+    first = L.tray_open(db, "note", "a report")
+    L.tray_open(db, "needs_you", "older question")
+    L.tray_open(db, "needs_you", "newer question")
+    text = L.render_tray(L.tray_items(db))
+    assert text.splitlines()[1].startswith("1. [needs you] newer question") and "Updates (1), nothing to do:" in text
+    assert "3. [note] a report" in text
+    out = asyncio.run(L.run_step({"args": {"action": "dismiss", "id": 3}}, {}, run_id="1", ports=_Ports(db)))
+    assert out["public"] == {"dismissed": 1} and [it["id"] for it in L.tray_items(db, group="updates")] == []
+    assert first not in [it["id"] for it in L.tray_items(db)]
+    out = asyncio.run(L.run_step({"args": {"action": "dismiss", "id": 9}}, {}, run_id="1", ports=_Ports(db)))
+    assert out["public"] == {"dismissed": 0} and "no item 9" in out["summary"] and len(L.tray_items(db)) == 2
+
+
+def test_the_page_lists_updates_apart_and_the_task_banner_can_be_cleared():
+    html = io.open(REPO / "openfist-service" / "static" / "index.html", encoding="utf-8").read()
+    js = io.open(REPO / "openfist-service" / "static" / "main-ui.js", encoding="utf-8").read()
+    tjs = io.open(REPO / "openfist-service" / "static" / "tasks-ui.js", encoding="utf-8").read()
+    assert 'id="trayUpdatesList"' in html and 'id="trayClearUpdatesBtn"' in html
+    tray = js[js.index("async function refreshTray("):js.index("function openTray(")]
+    assert "data.updates" in tray and "innerHTML" not in tray and "'☑ Needs you (' + items.length + ')'" in tray
+    assert "/api/tray/0/dismiss?group=updates" in js and "/api/tray/0/dismiss?group=needs_you" in js
+    banner = tjs[tjs.index("var BANNER_KEY"):tjs.index("async function poll(")]
+    assert "localStorage" in banner and "catch (_)" in banner and "BANNER_STALE_MS = 72 * 3600 * 1000" in banner
+    assert "control(t.id, 'stop')" in banner and "ev.stopPropagation()" in banner and "'✕'" in banner
+    assert "openPanel(state.bannerId || 0)" in tjs
 
 
 # ----------------------------------------------------------------------------- the wiring, structurally

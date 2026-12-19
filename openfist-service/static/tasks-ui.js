@@ -54,6 +54,7 @@
       '.tasks-modal{width:min(820px,calc(100vw - 2rem));}',
       '.task-banner{display:none;align-items:center;gap:.6rem;margin:.5rem 0 0;padding:.45rem .75rem;border:1px solid var(--panel-border);border-radius:10px;background:var(--panel-bg-raised,var(--panel-bg));cursor:pointer;font-size:.86rem;min-width:0;}',
       '.task-banner.waiting{border-color:var(--warn);background:var(--warn-soft);}',
+      '.task-banner .tb-btn{flex:none;padding:.1rem .45rem;font-size:.8rem;}',
       '.task-banner .tb-dot{width:.55rem;height:.55rem;border-radius:50%;background:var(--accent);flex:none;animation:tbPulse 1.4s ease-in-out infinite;}',
       '.task-banner.waiting .tb-dot{background:var(--warn);animation:none;}',
       '.task-banner .tb-title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:32%;flex:none;}',
@@ -112,10 +113,44 @@
     btn.classList.toggle('btn-primary', !!waiting);
   }
 
+  // 11gg (10bi UI1): the banner can be cleared. Its ✕ hides that task's banner in this browser until the task's status
+  // or question changes; a waiting task has ■ Stop beside it; a task waiting longer than the tray's 72 hours leaves the
+  // banner by itself (it stays in the Tasks panel and is never stopped by itself).
+  var BANNER_KEY = 'openfist.taskBannerHidden';
+  var BANNER_STALE_MS = 72 * 3600 * 1000;
+  function bannerSig(t) { return String(t.status || '') + '|' + String(t.question || ''); }
+  function bannerHidden() {
+    try { var v = JSON.parse(window.localStorage.getItem(BANNER_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; }
+    catch (_) { return {}; }
+  }
+  function hideBanner(t) {
+    var h = bannerHidden();
+    h[String(t.id)] = bannerSig(t);
+    var keep = {};
+    state.tasks.forEach(function (x) { if (h[String(x.id)]) keep[String(x.id)] = h[String(x.id)]; });   // forget tasks that are gone
+    try { window.localStorage.setItem(BANNER_KEY, JSON.stringify(keep)); } catch (_) { /* private mode: hidden until reload */ }
+    state.bannerSkip = keep;
+    renderBanner();
+  }
+  function bannerShows(t, hidden) {
+    if (hidden[String(t.id)] === bannerSig(t)) return false;
+    if (t.status === 'waiting') {
+      var since = Date.parse(t.updated_at || '');
+      if (since && Date.now() - since > BANNER_STALE_MS) return false;
+    }
+    return true;
+  }
+  function bannerTask() {
+    var hidden = Object.assign({}, bannerHidden(), state.bannerSkip || {});
+    var shown = state.tasks.filter(function (x) { return bannerShows(x, hidden); });
+    return shown.filter(function (x) { return x.status === 'waiting'; })[0] || shown.filter(live)[0];
+  }
+
   function renderBanner() {
     var b = $('taskBanner');
     if (!b) return;
-    var t = state.tasks.filter(function (x) { return x.status === 'waiting'; })[0] || state.tasks.filter(live)[0];
+    var t = bannerTask();
+    state.bannerId = t ? t.id : 0;
     if (!t) { b.style.display = 'none'; return; }
     b.style.display = 'flex';
     b.classList.toggle('waiting', t.status === 'waiting');
@@ -126,6 +161,15 @@
                t.status === 'queued' && !t.steps ? 'Starting…' : (t.last_thought || 'Working…');
     b.appendChild(el('span', 'tb-thought', line));
     b.appendChild(el('span', 'tb-meta', 'step ' + t.steps + '/' + t.max_steps + ' · ' + minutes(t)));
+    if (t.status === 'waiting') {
+      var stop = button('■ Stop', 'btn-ghost tb-btn', async function (ev) { ev.stopPropagation(); await control(t.id, 'stop'); poll(); });
+      stop.title = 'Stop task ' + t.id;
+      b.appendChild(stop);
+    }
+    var x = button('✕', 'btn-ghost tb-btn', function (ev) { ev.stopPropagation(); hideBanner(t); });
+    x.title = 'Hide this banner (it comes back if the task changes)';
+    x.setAttribute('aria-label', 'Hide this banner');
+    b.appendChild(x);
     b.title = 'Open the task';
   }
 
@@ -323,10 +367,7 @@
     $('openTasksBtn').addEventListener('click', function () { openPanel(0); });
     $('closeTasksBtn').addEventListener('click', closePanel);
     $('tasksOverlay').addEventListener('click', closePanel);
-    $('taskBanner').addEventListener('click', function () {
-      var t = state.tasks.filter(function (x) { return x.status === 'waiting'; })[0] || state.tasks.filter(live)[0];
-      openPanel(t ? t.id : 0);
-    });
+    $('taskBanner').addEventListener('click', function () { openPanel(state.bannerId || 0); });
     $('tasksNewBtn').addEventListener('click', startTask);
     // 11fv: Enter makes a new line; Start (or Ctrl/Cmd+Enter) starts the task
     $('tasksNewGoal').addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && !ev.isComposing) { ev.preventDefault(); startTask(); } });

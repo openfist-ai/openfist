@@ -4452,7 +4452,10 @@ async function refreshTray(render) {
     const res = await fetch('/api/tray');
     if (!res.ok) return;
     const data = await res.json();
+    // 11gg (10bi UI1): the badge counts only what needs him (the service's tray_group decides); reports and
+    // notes come as `updates`, listed below it and never counted.
     const items = data.open || [];
+    const updates = data.updates || [];
     const btn = document.getElementById('openTrayBtn');
     if (btn && items.length !== trayCount) {
       trayCount = items.length;
@@ -4460,10 +4463,19 @@ async function refreshTray(render) {
     }
     if (render) {
       const list = document.getElementById('trayList');
-      if (!list) return;
-      list.textContent = '';
-      if (!items.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'Nothing needs you right now.'; list.appendChild(p); return; }
-      items.forEach(function (it) { list.appendChild(trayItemNode(it)); });
+      if (list) {
+        list.textContent = '';
+        if (!items.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'Nothing needs you right now.'; list.appendChild(p); }
+        items.forEach(function (it) { list.appendChild(trayItemNode(it)); });
+      }
+      const ulist = document.getElementById('trayUpdatesList');
+      const uhead = document.getElementById('trayUpdatesHead');
+      if (uhead) uhead.textContent = updates.length ? ('Updates (' + updates.length + ')') : 'Updates';
+      if (ulist) {
+        ulist.textContent = '';
+        if (!updates.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'No updates.'; ulist.appendChild(p); }
+        updates.forEach(function (it) { ulist.appendChild(trayItemNode(it)); });
+      }
     }
   } catch (_) { /* service not up */ }
 }
@@ -5026,7 +5038,12 @@ function wireUiEvents() {
   if (trayRefreshBtn) trayRefreshBtn.addEventListener('click', function () { refreshTray(true); });
   const trayDismissAllBtn = document.getElementById('trayDismissAllBtn');
   if (trayDismissAllBtn) trayDismissAllBtn.addEventListener('click', async function () {
-    try { await fetch('/api/tray/0/dismiss', { method: 'POST' }); } catch (_) { /* offline */ }
+    try { await fetch('/api/tray/0/dismiss?group=needs_you', { method: 'POST' }); } catch (_) { /* offline */ }
+    refreshTray(true);
+  });
+  const trayClearUpdatesBtn = document.getElementById('trayClearUpdatesBtn');
+  if (trayClearUpdatesBtn) trayClearUpdatesBtn.addEventListener('click', async function () {
+    try { await fetch('/api/tray/0/dismiss?group=updates', { method: 'POST' }); } catch (_) { /* offline */ }
     refreshTray(true);
   });
   refreshTray(false);
