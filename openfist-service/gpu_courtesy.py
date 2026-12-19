@@ -132,6 +132,10 @@ def _bare(name: str) -> str:
 # ============================================================================================ GW5: programs seen before
 LEARNED_MAX = 8
 REWARM_GROWTH_MAX = 6          # the rewarm's quiet window grows with the hour's lends, at most 6 x (30 minutes at 5)
+# GW5 part 2: tools that run under anything, OpenFist's own work included, are never "a program of his seen before":
+# a learned name running is lent at once without the full look, so one of these would lend the card all day.
+GENERIC = frozenset({"ffmpeg", "ffprobe", "node", "powershell", "pwsh", "cmd", "conhost", "python", "pythonw", "py",
+                     "wsl", "wslhost", "java", "javaw", "dotnet", "git", "bash", "sh"})
 
 
 def learned_apps(db: Any) -> List[str]:
@@ -139,7 +143,8 @@ def learned_apps(db: Any) -> List[str]:
     list, about a second) asks for them, so a game seen once is recognised again when the full look (Windows' per-process
     counters, up to 45 s) cannot finish on a loaded PC -- 2026-12-18 16:40-16:46 every full look timed out mid-game."""
     try:
-        return [str(x) for x in json.loads(_get(db, "learned") or "[]") if str(x).strip()][:LEARNED_MAX]
+        return [str(x) for x in json.loads(_get(db, "learned") or "[]")
+                if str(x).strip() and _bare(str(x)).lower() not in GENERIC][:LEARNED_MAX]
     except (ValueError, TypeError):
         return []
 
@@ -148,7 +153,7 @@ def _learn(db: Any, apps: List[Dict[str, Any]]) -> None:
     if not db:
         return
     new = [_bare(str(a.get("name") or "")) for a in apps]
-    new = [n for n in new if n and n.lower() not in IGNORE and n.lower() not in LLM_HOLDERS]
+    new = [n for n in new if n and n.lower() not in IGNORE and n.lower() not in LLM_HOLDERS and n.lower() not in GENERIC]
     if not new:
         return
     seen, out = set(), []

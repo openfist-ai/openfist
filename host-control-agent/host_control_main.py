@@ -6169,6 +6169,7 @@ def on_startup() -> None:
     threading.Thread(target=_job_pump_loop, name="openfist-job-pump", daemon=True).start()
     # 10bd GW1: the game check's backstop; its state beside this agent's jobs (a staging agent's is its own, and gets no beats)
     gpu_backstop.BACKSTOP.bind(JOBS_DIR.parent / "gpu-backstop.json", env=digest_tools.env_value, users=gpu_users.users)
+    gpu_backstop.BACKSTOP.cache.env = digest_tools.env_value    # 10bd GW5 part 2: the VM cache's settings, from .env
     gpu_backstop.BACKSTOP.start_in_background(_GPU_BACKSTOP_STOP)
     # 10bc PU2b part 2: the restart door's record beside this agent's jobs; the agent follows OpenFist's Python by itself
     agent_restart.RESTARTER.bind(_repo_root(), JOBS_DIR.parent / "agent-restart.json", boot=agent_log.boot_info, setting=digest_tools.env_value,

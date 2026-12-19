@@ -28,6 +28,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+import vm_cache
+
 WINDOW_SECONDS = 120.0          # silence that counts as "the game check stopped" (at least three of its intervals)
 TICK_SECONDS = 20.0
 FULL_EVERY_SECONDS = 60.0       # Windows' per-process counters cost a 5-7 s PowerShell: at most once a minute
@@ -100,6 +102,8 @@ class Backstop:
         self.last = ""
         self._thread: Optional[threading.Thread] = None
         self._error_at = 0.0
+        self.cache: Any = vm_cache.VM_CACHE     # 10bd GW5 part 2: the VM's file cache, given back while the card is lent
+        self.cache_last = ""
 
     def bind(self, state_path: Optional[Path], *, env: Optional[Callable[..., str]] = None,
              users: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None, ps: Optional[Callable[[], Optional[List[str]]]] = None,
@@ -182,14 +186,28 @@ class Backstop:
             state = "stale"
         return {"state": state, "beat_s": int(now - at), "window_s": int(window), "courtesy": st.get("courtesy"),
                 "lent": st.get("lent") or "", "backstop": backstop, "last": self.last,
-                "notes_waiting": len(st.get("notes") or [])}
+                "notes_waiting": len(st.get("notes") or []), "vm_cache": self.cache_last}
 
     # ------------------------------------------------------------------ the look
     def enabled(self) -> bool:
         return str(self.env("OPENFIST_GPU_BACKSTOP", "on") or "on").strip().lower() not in OFF
 
+    def _give_back_cache(self) -> None:
+        """GW5 part 2: while the last FRESH beat says the card is lent (by the check or by his hand), the Docker VM's file
+        cache goes back to Windows (vm_cache: at most every 5 minutes, a log line). A stale beat proves nothing."""
+        with self.lock:
+            st = dict(self.state)
+        window = max(WINDOW_SECONDS, 3.0 * _num(st.get("every"), 20.0, 5.0, 3600.0))
+        lent = (st.get("courtesy") == "on" and st.get("lent") in ("auto", "manual")
+                and self.clock() - float(st.get("at") or 0.0) < window)
+        try:
+            self.cache_last = self.cache.maybe_drop(lent)
+        except Exception as exc:  # noqa: BLE001 -- the cache never stops the backstop's own look
+            self.cache_last = f"failed: {exc}"[:200]
+
     def tick(self) -> str:
         """One look. Returns what it decided, in a word or two (for the tests and the log)."""
+        self._give_back_cache()
         now = self.clock()
         if not self.enabled():
             return "off"
