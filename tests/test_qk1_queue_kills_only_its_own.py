@@ -105,3 +105,14 @@ def test_nothing_in_the_agent_bypasses_the_door():
     for p in AGENT_DIR.glob("*.py"):
         text = io.open(p, encoding="utf-8").read()
         assert not re.search(r"\bJT\.job_kill\(|job_tools\.job_kill\(", text), p.name
+
+
+def test_the_check_run_from_a_queue_run_labels_its_jobs_so_it_may_end_them(monkeypatch, queue_ctx):
+    """12-19: `check --keys` inside a queue run got a 403 ending its own "kill me" job (labelled "openfist check")."""
+    monkeypatch.delenv("OPENFIST_QUEUE_RUN", raising=False)
+    assert OC.check_label("n1", "kill me") == "openfist check n1: kill me"
+    monkeypatch.setenv("OPENFIST_QUEUE_RUN", "1")
+    label = OC.check_label("n1", "kill me")
+    assert label.startswith(JT.QUEUE_LABEL_PREFIX) and "openfist check n1: kill me" in label
+    own = _start(label)["job"]
+    JT.job_kill(TS.validate("job_kill", {"id": own}))          # no 403

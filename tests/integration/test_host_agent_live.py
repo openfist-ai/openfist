@@ -54,7 +54,13 @@ class Agent:
         data = body if isinstance(body, bytes) else (json.dumps(body).encode() if body is not None else None)
         req = urllib.request.Request(self.url + path, data=data, headers=h, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            try:
+                r = urllib.request.urlopen(req, timeout=timeout)
+            except (ConnectionAbortedError, ConnectionResetError):
+                # 12-19 (a pre-push): Windows aborted the socket before the status line of a 403 at the front door
+                # (WinError 10053). No reply was read: send it once more.
+                r = urllib.request.urlopen(req, timeout=timeout)
+            with r:
                 return r.status, json.loads(r.read() or b"{}"), {k.lower(): v for k, v in r.headers.items()}
         except urllib.error.HTTPError as e:
             raw = e.read() or b"{}"

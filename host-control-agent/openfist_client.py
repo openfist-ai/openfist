@@ -70,6 +70,13 @@ class Client:
 
 # --------------------------------------------------------------------------- check: a running agent, end to end
 CHECK_LABEL = "openfist check"
+
+
+def check_label(nonce: str, what: str) -> str:
+    """The check's job label. QK1: inside a queue run the agent lets job_kill end only "OpenFist queue" jobs, so the
+    check's own jobs carry that prefix there (its "kill me" step ends its own job, not another session's)."""
+    label = f"{CHECK_LABEL} {nonce}: {what}"
+    return f"OpenFist queue: {label}" if os.getenv("OPENFIST_QUEUE_RUN") else label
 NEEDS = {
     "jobs": {"job_start", "job_wait", "job_kill"},
     "holds": {"holds_status", "owner_presence"},
@@ -111,7 +118,7 @@ class Check:
         return self.c.call(tool, **args)["result"]
 
     def job(self, script: str, what: str, **kw: Any) -> str:
-        out = self.r("job_start", script=script, language="python", label=f"{CHECK_LABEL} {self.nonce}: {what}", **kw)
+        out = self.r("job_start", script=script, language="python", label=check_label(self.nonce, what), **kw)
         if out.get("queued"):
             raise AssertionError(f"queued behind {out.get('waiting_for')}")
         return out["job"]

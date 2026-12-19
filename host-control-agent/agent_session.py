@@ -44,6 +44,8 @@ WINDOW_TITLE = "OpenFist agent session"
 RDP_CLSID = "1df7c823-b2d4-4b54-975a-f2ac5d7cf8b8"          # MsRdpClient11NotSafeForScripting, read from mstscax's type library
 EXT_SETTINGS_IID = "302D8188-0052-4807-806A-362B628F9AC5"   # IMsRdpExtendedSettings (IUnknown: put_Property, get_Property)
 ENDED = ("connected", "ended", "failed", "refused")
+CONNECT_S = 120     # a start that has not connected by then gives up (its window closes)
+SETTLE_S = 180      # LU2 step c: how long after connecting the start window ends his startup programs in the child session
 
 PRELUDE = r"""
 $ErrorActionPreference = 'Stop'
@@ -95,6 +97,19 @@ $out | ConvertTo-Json -Compress
 
 START = PRELUDE + r"""
 $status = '%STATUS%'
+$mySession = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+function Test-OfSweep($proc, $sid, $own, $windir) {
+  # Only Windows' own child-session id (never services 0, the console 1 or this window's session), and only a program
+  # with a path outside the Windows folder: Windows' own parts of the session keep running.
+  if ($sid -le 1 -or $sid -eq $own -or $proc.SessionId -ne $sid) { return $false }
+  $path = [string]$proc.Path
+  if (-not $path -or -not $windir) { return $false }
+  return -not $path.StartsWith($windir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+function Test-OfPrompt($proc, $t0) {
+  # Windows' password prompt (CredentialUIBroker, "Windows Security") that opened after this start began: ours.
+  return ($proc.ProcessName -eq 'CredentialUIBroker' -and [string]$proc.MainWindowTitle -ne '' -and $proc.StartTime -ge $t0)
+}
 function Save-OfStatus($h) {
   $h.pid = $PID; $h.at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
   [IO.File]::WriteAllText($status, ($h | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
@@ -115,9 +130,40 @@ try {
   $script:seen = $false
   Save-OfStatus @{ state = 'connecting' }
   $timer = New-Object Windows.Forms.Timer; $timer.Interval = 1000
+  $script:swept = @(); $script:sid = -1; $script:settleEnd = $null
+  $script:t0 = (Get-Date).AddSeconds(-2); $script:deadline = (Get-Date).AddSeconds(%CONNECT%); $unattended = %UNATTENDED%
   $timer.Add_Tick({
     $c = [int]$ocx.Connected
-    if ($c -eq 1 -and -not $script:seen) { $script:seen = $true; Save-OfStatus @{ state = 'connected'; child_session = [OfWts]::ChildId() } }
+    if (-not $script:seen) {
+      # 12-19: the sign-in is not always silent. Unattended, a password prompt is never left on his screen: the window
+      # closes the prompt it caused and itself. With him there (he asked), it waits for him until the deadline.
+      $prompts = @(Get-Process CredentialUIBroker -ErrorAction SilentlyContinue | Where-Object { Test-OfPrompt $_ $script:t0 })
+      $why = ''
+      if ($unattended -and $prompts.Count -gt 0) { $why = 'Windows asked for his password: an unattended start does not wait for it' }
+      elseif ((Get-Date) -ge $script:deadline) { $why = 'not connected within %CONNECT% s' }
+      if ($why) {
+        # A modal prompt keeps a polite close from landing (seen 12-19): its broker is ended (the same as Cancel) and
+        # this window's process exits outright.
+        foreach ($p in $prompts) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch {} }
+        Save-OfStatus @{ state = 'refused'; reason = $why }
+        [Environment]::Exit(3)
+      }
+    }
+    if ($c -eq 1 -and -not $script:seen) {
+      $script:seen = $true; $script:sid = [OfWts]::ChildId(); $script:settleEnd = (Get-Date).AddSeconds(%SETTLE%)
+      Save-OfStatus @{ state = 'connected'; child_session = $script:sid; settling = $true; swept = @() }
+    }
+    if ($c -eq 1 -and $script:settleEnd) {
+      # LU2 step c: nothing of his runs twice. While the session settles, every program in the CHILD session that
+      # lives outside the Windows folder is ended (his Run keys, Startup folder, Store startup tasks, logon tasks).
+      $ended = @(Get-Process | Where-Object { Test-OfSweep $_ $script:sid $mySession $env:windir })
+      foreach ($p in $ended) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop; $script:swept += $p.ProcessName } catch {} }
+      $done = (Get-Date) -ge $script:settleEnd
+      if ($ended.Count -gt 0 -or $done) {
+        Save-OfStatus @{ state = 'connected'; child_session = $script:sid; settling = (-not $done); swept = @($script:swept | Sort-Object -Unique) }
+      }
+      if ($done) { $script:settleEnd = $null }
+    }
     if ($c -eq 0 -and $script:seen) {
       Save-OfStatus @{ state = 'ended'; reason = [string]$ocx.ExtendedDisconnectReason }
       $timer.Stop(); $form.Close()
@@ -140,8 +186,10 @@ def _args(script: str) -> list:
     return [_powershell(), "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc]
 
 
-def start_script(status: Path = STATUS) -> str:
-    return START.replace("%STATUS%", str(status).replace("'", "''")).replace("%TITLE%", WINDOW_TITLE)
+def start_script(status: Path = STATUS, unattended: bool = True) -> str:
+    return (START.replace("%STATUS%", str(status).replace("'", "''")).replace("%TITLE%", WINDOW_TITLE)
+            .replace("%SETTLE%", str(SETTLE_S)).replace("%CONNECT%", str(CONNECT_S))
+            .replace("%UNATTENDED%", "$true" if unattended else "$false"))
 
 
 def verdict(facts: Dict[str, Any]) -> str:
@@ -158,6 +206,9 @@ def verdict(facts: Dict[str, Any]) -> str:
     sess = facts.get("session") or {}
     if sess.get("state") == "connected":
         return f"a child session is open (session {sess.get('child_session')}): LU2's host agent can start in it"
+    if sess.get("state") == "refused" and "password" in str(sess.get("reason", "")):
+        return ("the last unattended start met Windows' password prompt and gave up: a start waits for the owner "
+                "(he runs `python host-control-agent/agent_session.py start` and signs in once)")
     tail = "enabled" if facts.get("child_sessions_enabled") else "off until the first start (enabled then)"
     return f"a child session can be made here (child sessions {tail}); the first start may ask for his Windows password once"
 
@@ -261,13 +312,14 @@ if sys.platform == "win32":
         r = quiet_run(["tasklist", "/fi", f"PID eq {int(pid)}", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=20)
         return f'"{int(pid)}"' in (r.stdout or "")
 
-    def start(wait_s: int = 60) -> Dict[str, Any]:
+    def start(wait_s: int = 60, unattended: bool = True) -> Dict[str, Any]:
+        """unattended: a password prompt is closed at once (never left on his screen); False when he started it."""
         cur = read_status()
         if cur.get("state") in ("connecting", "connected") and _alive(cur.get("pid")):
             return {"ok": True, "already": True, "session": cur}
         STATUS.parent.mkdir(parents=True, exist_ok=True)
         STATUS.write_text(json.dumps({"state": "starting"}), encoding="utf-8")   # before the child, which writes its own
-        quiet_popen(_args(start_script()))
+        quiet_popen(_args(start_script(unattended=unattended)))
         for _ in range(wait_s):
             time.sleep(1)
             cur = read_status()
@@ -304,7 +356,7 @@ else:
         facts["verdict"] = verdict(facts)
         return facts
 
-    def start(wait_s: int = 60) -> Dict[str, Any]:
+    def start(wait_s: int = 60, unattended: bool = True) -> Dict[str, Any]:
         return {"ok": False, "reason": verdict({"platform": sys.platform})}
 
     def stop() -> Dict[str, Any]:
@@ -357,12 +409,13 @@ def agent_session_tool(a: AgentSessionArgs) -> Dict[str, Any]:
     why = start_refusal(presence, a.owner_asked)
     if why:
         return {"ok": False, "refused": why, "presence": seen, "session": read_status()}
-    return dict(start(a.wait_s), presence=seen)
+    return dict(start(a.wait_s, unattended=not a.owner_asked), presence=seen)
 
 
 if __name__ == "__main__":
     act = (sys.argv[1:] or ["probe"])[0]
-    fn = {"probe": probe, "start": start, "stop": stop, "status": read_status}.get(act)
+    # From the command line it is the owner's own start (10am.3): he may answer Windows' password prompt himself.
+    fn = {"probe": probe, "start": lambda: start(unattended=False), "stop": stop, "status": read_status}.get(act)
     if fn is None:
         sys.exit("usage: agent_session.py probe|start|stop|status")
     print(json.dumps(fn(), indent=1))
