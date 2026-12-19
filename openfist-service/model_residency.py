@@ -167,6 +167,9 @@ async def warm_on_start(get_client: Callable[[], Awaitable[Any]], llm_api: str, 
     for name in [str(m or "").strip() for m in models]:
         if not name or any(model_management.same_model(name, s) for s in seen):
             continue
+        if lent_to():                  # 10bd GW5: lent while an earlier model loaded: nothing more goes on the card
+            _WARM["skipped"] = f"the GPU is lent to {lent_to()}"
+            break
         seen.append(name)
         try:
             if ensure_room is not None:
@@ -177,6 +180,10 @@ async def warm_on_start(get_client: Callable[[], Awaitable[Any]], llm_api: str, 
                 body["options"] = options_for(name, seen[0], options)    # 11dy: a side model warms at the context it will run at
             response = await client.post(f"{llm_api}/api/generate", json=body, timeout=600.0)
             response.raise_for_status()
+            if len(seen) == 1 and lent_to():   # 10bd GW5: no real-sized prompt onto a card his program just took
+                _WARM["skipped"] = f"the GPU is lent to {lent_to()}"
+                _WARM["done"].append(name)
+                break
             if len(seen) == 1:   # 11dl: the main model also reads one real-sized prompt before the owner's first question does
                 prime = {"model": name, "keep_alive": keep_alive(name), "prompt": PRIME_PROMPT, "stream": False,
                          "options": {**dict(options or {}), "num_predict": 1}}

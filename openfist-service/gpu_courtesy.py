@@ -52,7 +52,7 @@ IGNORE = busy_guard.IGNORE   # never the owner's program: Windows' own, the mode
 LLM_HOLDERS = ("vmwp", "vmmem", "vmmemwsl", "ollama", "ollama_llama_server", "llama-server")
 _SCHEMA = "CREATE TABLE IF NOT EXISTS gpu_courtesy (key TEXT PRIMARY KEY, value TEXT)"
 STATE: Dict[str, Any] = {"busy": 0, "clear": 0, "last_full": 0.0, "apps": [], "manual": False, "last": "", "lent_at": 0.0, "first": True,
-                         "rewarm_at": 0.0, "started_at": 0.0, "beat_at": 0.0, "round_at": 0.0}
+                         "rewarm_at": 0.0, "rewarm_wait": 0.0, "lends": [], "started_at": 0.0, "beat_at": 0.0, "round_at": 0.0}
 _CFG: Dict[str, Any] = {"get_client": None, "api": None, "rewarm": None}
 # 10bd GW1: the beat this round of the loop sends (a context variable, so a look the owner asked for never carries it)
 _BEAT: "contextvars.ContextVar[Optional[Dict[str, Any]]]" = contextvars.ContextVar("gpu_courtesy_beat", default=None)
@@ -127,6 +127,56 @@ def named_apps(db: Any) -> List[str]:
 
 def _bare(name: str) -> str:
     return re.sub(r"\.exe$", "", str(name or "").strip(), flags=re.I)
+
+
+# ============================================================================================ GW5: programs seen before
+LEARNED_MAX = 8
+REWARM_GROWTH_MAX = 6          # the rewarm's quiet window grows with the hour's lends, at most 6 x (30 minutes at 5)
+
+
+def learned_apps(db: Any) -> List[str]:
+    """PLAN 10bd GW5: the programs the card was lent to on the counters' word, newest first. The quick look (a process
+    list, about a second) asks for them, so a game seen once is recognised again when the full look (Windows' per-process
+    counters, up to 45 s) cannot finish on a loaded PC -- 2026-12-18 16:40-16:46 every full look timed out mid-game."""
+    try:
+        return [str(x) for x in json.loads(_get(db, "learned") or "[]") if str(x).strip()][:LEARNED_MAX]
+    except (ValueError, TypeError):
+        return []
+
+
+def _learn(db: Any, apps: List[Dict[str, Any]]) -> None:
+    if not db:
+        return
+    new = [_bare(str(a.get("name") or "")) for a in apps]
+    new = [n for n in new if n and n.lower() not in IGNORE and n.lower() not in LLM_HOLDERS]
+    if not new:
+        return
+    seen, out = set(), []
+    for n in [*new, *learned_apps(db)]:
+        if n.lower() not in seen:
+            seen.add(n.lower())
+            out.append(n)
+    try:
+        _set(db, "learned", json.dumps(out[:LEARNED_MAX]))
+    except sqlite3.Error as exc:
+        LOGGER.debug("gpu courtesy: could not remember %s: %s", new, exc)
+
+
+def looked_for(db: Any) -> List[str]:
+    """The names a quick look asks for: the ones he named, then the ones seen before (the host reads at most 20)."""
+    out: List[str] = []
+    for n in [*named_apps(db), *learned_apps(db)]:
+        if n and _bare(n).lower() not in {_bare(o).lower() for o in out}:
+            out.append(n)
+    return out[:20]
+
+
+def rewarm_wait(now: Optional[float] = None) -> float:
+    """GW5: the quiet window before a rewarm, times the lends of the last hour (one lend = the plain window). A session
+    that runs Godot every few minutes gets a longer wait instead of a 17 GB reload after every run."""
+    now = time.time() if now is None else now
+    lends = [t for t in (STATE.get("lends") or []) if now - float(t) < 3600.0]
+    return rewarm_quiet_seconds() * min(REWARM_GROWTH_MAX, max(1, len(lends)))
 
 
 # ============================================================================================ who is using the card
@@ -205,6 +255,9 @@ async def lend(db: Any, apps: List[Dict[str, Any]], *, manual: bool = False, why
     label = _label(apps) if apps else "you"
     model_residency.COURTESY.update(lent_to=label, since=time.time(), keep_alive=keep_alive())
     STATE.update(apps=[str(a.get("name") or "") for a in apps], manual=manual, clear=0, busy=0, lent_at=time.time(), rewarm_at=0.0)
+    STATE["lends"] = [t for t in (STATE.get("lends") or []) if time.time() - float(t) < 3600.0][-20:] + [time.time()]
+    if not manual:
+        _learn(db, apps)
     names = await unload_all()
     summary = f"Gave the GPU to {label}{' (' + why + ')' if why else ''}: " + (f"unloaded {', '.join(names)}." if names else "nothing of mine was on it.")
     if db:
@@ -230,10 +283,12 @@ async def take_back(db: Any, why: str, *, at_once: bool = False, now: Optional[f
     model_residency.COURTESY.update(lent_to="", since=0.0)
     STATE.update(apps=[], manual=False, clear=0, busy=0, lent_at=0.0, rewarm_at=0.0)
     warming = _rewarm() if at_once else False
+    wait = rewarm_wait()
+    STATE["rewarm_wait"] = wait
     if not at_once and model_residency.pin_enabled():
-        STATE["rewarm_at"] = now + rewarm_quiet_seconds()
+        STATE["rewarm_at"] = now + wait
     tail = ("; warming the main model again." if warming else
-            f"; my model loads again once the card has been free for {rewarm_quiet_seconds() / 60:.0f} minutes, or with your next question."
+            f"; my model loads again once the card has been free for {wait / 60:.0f} minutes, or with your next question."
             if STATE["rewarm_at"] else ".")
     summary = f"Took the GPU back from {label or 'you'} after {minutes} min ({why})" + tail
     if db:
@@ -252,6 +307,7 @@ async def check(db: Any, ports: Any, now: Optional[float] = None) -> str:
             return "taken back"
         return "off"
     named = named_apps(db)
+    looking = looked_for(db)
     if lent:
         if STATE.get("manual"):
             return "lent (until you take it back)"
@@ -279,24 +335,26 @@ async def check(db: Any, ports: Any, now: Optional[float] = None) -> str:
     due = float(STATE.get("rewarm_at") or 0.0)
     if due and resident:
         STATE["rewarm_at"] = 0.0          # a question loaded it first
-    elif due and now >= due:
-        q = await _tool(ports, {"quick": True, "names": named}, 20)
+    elif due and now >= due:             # GW5: a program seen before still running keeps the model waiting
+        q = await _tool(ports, {"quick": True, "names": looking}, 20)
         util = (q.get("gpu") or {}).get("util") if q.get("ok") else None
         if q.get("ok") and not q.get("running") and isinstance(util, (int, float)) and util < BUSY_UTIL:
             STATE["rewarm_at"] = 0.0
             if _rewarm() and db:
                 ledger.record(str(db), source="gpu_courtesy", action="gpu.rewarm", target="", ok=True,
-                              summary=f"The card has been free for {rewarm_quiet_seconds() / 60:.0f} minutes: warming the main model again.")
+                              summary=f"The card has been free for {float(STATE.get('rewarm_wait') or rewarm_quiet_seconds()) / 60:.0f} minutes: warming the main model again.")
             return "warming"
         return "waiting to warm"
     if not resident and not named:
         STATE["busy"] = 0
         return "nothing on the card"
-    q = await _tool(ports, {"quick": True, "names": named}, 20)
+    q = await _tool(ports, {"quick": True, "names": looking}, 20)
     if not q.get("ok"):
         return "error"
-    if q.get("running"):           # a program he named: lent even with nothing loaded, so my background work waits too
-        await lend(db, _spelled(q["running"], named), why="you asked me to, while it runs")
+    running = [str(r) for r in (q.get("running") or [])]
+    his = [r for r in running if r.lower() in {_bare(n).lower() for n in named}]
+    if his:                        # a program he named: lent even with nothing loaded, so my background work waits too
+        await lend(db, _spelled(his, named), why="you asked me to, while it runs")
         return "lent"
     if not resident:
         STATE["busy"] = 0
@@ -305,6 +363,9 @@ async def check(db: Any, ports: Any, now: Optional[float] = None) -> str:
     if not isinstance(util, (int, float)) or util < BUSY_UTIL:
         STATE["busy"] = 0
         return "quiet"
+    if running:                    # GW5: a program the card was lent to before, running while the card is busy: no full look
+        await lend(db, _spelled(running, looking), why=f"seen before, the card {util:.0f}% busy")
+        return "lent"
     STATE["busy"] = int(STATE.get("busy") or 0) + 1
     if STATE["busy"] < BUSY_POLLS or now - float(STATE.get("last_full") or 0.0) < FULL_EVERY_SECONDS:
         return "busy"
@@ -323,15 +384,21 @@ async def check(db: Any, ports: Any, now: Optional[float] = None) -> str:
 async def _first_look(db: Any, ports: Any, named: List[str], now: float) -> str:
     model_residency.COURTESY["looking"] = True
     try:
-        q = await _tool(ports, {"quick": True, "names": named}, 20)
+        looking = looked_for(db)
+        q = await _tool(ports, {"quick": True, "names": looking}, 20)
         if not q.get("ok"):
             return "error"
-        if q.get("running"):
-            await lend(db, _spelled(q["running"], named), why="you asked me to, while it runs")
+        running = [str(r) for r in (q.get("running") or [])]
+        his = [r for r in running if r.lower() in {_bare(n).lower() for n in named}]
+        if his:
+            await lend(db, _spelled(his, named), why="you asked me to, while it runs")
             return "lent"
         util = (q.get("gpu") or {}).get("util")
         if not isinstance(util, (int, float)) or util < BUSY_UTIL:
             return "quiet"
+        if running:                # GW5: seen before and the card busy: lent without the full look
+            await lend(db, _spelled(running, looking), why="it was using the card when I started")
+            return "lent"
         STATE["last_full"] = now
         full = await _tool(ports, {}, 45)
         apps = owner_apps(list(full.get("processes") or []), named) if full.get("ok") else []

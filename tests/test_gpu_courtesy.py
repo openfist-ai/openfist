@@ -44,7 +44,8 @@ def _reset(monkeypatch):
     for k in ("OPENFIST_GPU_COURTESY", "OPENFIST_GPU_COURTESY_3D_PERCENT", "OPENFIST_GPU_COURTESY_KEEP_ALIVE"):
         monkeypatch.delenv(k, raising=False)
     MR.COURTESY.update(lent_to="", since=0.0, keep_alive="2m")
-    G.STATE.update(busy=0, clear=0, last_full=0.0, apps=[], manual=False, last="", lent_at=0.0, first=False, rewarm_at=0.0)
+    G.STATE.update(busy=0, clear=0, last_full=0.0, apps=[], manual=False, last="", lent_at=0.0, first=False, rewarm_at=0.0,
+                   rewarm_wait=0.0, lends=[])
     MR.COURTESY.pop("looking", None)
     G._CFG.update(get_client=None, api=None, rewarm=None)
     yield
@@ -200,11 +201,13 @@ def test_after_a_lend_the_model_waits_until_the_card_has_been_free_for_five_minu
         out = await G.check(db, ports, now=t)
         await asyncio.sleep(0)
         return out
-    assert asyncio.run(at(2299.0)) == "nothing on the card"
+    # GW5: the second lend within the hour doubles the wait (10 minutes, not 5)
+    assert G.STATE["rewarm_at"] == 2600.0
+    assert asyncio.run(at(2599.0)) == "nothing on the card"
     ports.util = 70.0
-    assert asyncio.run(at(2301.0)) == "waiting to warm" and warmed == []      # the card is busy again: not yet
+    assert asyncio.run(at(2601.0)) == "waiting to warm" and warmed == []      # the card is busy again: not yet
     ports.util = 2.0
-    assert asyncio.run(at(2321.0)) == "warming" and warmed == [True]
+    assert asyncio.run(at(2621.0)) == "warming" and warmed == [True]
 
 
 def test_take_back_warms_the_main_model_when_pinning_is_on(tmp_path, monkeypatch):
@@ -344,3 +347,82 @@ def test_wired():
     assert "import gpu_courtesy" in MAIN and "gpu_courtesy.compile_gpu(_og, host_tools_set)" in MAIN
     assert '"__gpu__": gpu_courtesy.run_step' in MAIN and "gpu_courtesy.run_forever(" in MAIN and "gpu_courtesy.configure(" in MAIN
     assert "COPY gpu_courtesy.py /app/gpu_courtesy.py" in io.open(REPO / "openfist-service" / "Dockerfile", encoding="utf-8").read()
+
+
+# ============================================================================== 10bd GW5: programs seen before
+def test_a_game_lent_to_once_is_lent_again_on_the_quick_look_when_the_full_look_cannot_finish(tmp_path):
+    """2026-12-18 16:40-16:46: every full look (45 s of Windows' counters) timed out on the loaded PC mid-game, so the
+    check said "error" each round and the model stayed on the card beside his game."""
+    db = tmp_path / "m.db"
+    ollama = _Ollama()
+    _configure(ollama, [])
+    ports = _Ports(db, util=97.0, running=["armareforgerworkbenchsteamdiag"])
+    asyncio.run(G.check(db, ports, now=1000.0))
+    assert asyncio.run(G.check(db, ports, now=1020.0)) == "lent"
+    assert G.learned_apps(db) == ["ArmaReforgerWorkbenchSteamDiag"]
+    asyncio.run(G.take_back(db, "closed", at_once=False, now=1100.0))
+    ollama.models.append("gemma4:26b")
+    MR._PS["at"] = 0.0
+    ports.calls.clear()
+    ports.full = "this would time out"                           # no full look may be needed
+    assert asyncio.run(G.check(db, ports, now=2000.0)) == "lent"
+    assert ports.calls == ["quick"] and MR.lent_to() == "ArmaReforgerWorkbenchSteamDiag" and ollama.models == []
+
+
+def test_a_program_seen_before_on_a_quiet_card_is_not_a_reason(tmp_path):
+    db = tmp_path / "m.db"
+    _configure(_Ollama(), [])
+    G._set(db, "learned", json.dumps(["Godot"]))
+    ports = _Ports(db, util=3.0, running=["godot_v4.7.2-stable_mono_win64"])
+    assert asyncio.run(G.check(db, ports, now=1000.0)) == "quiet" and MR.lent_to() == ""
+
+
+def test_the_rewarm_waits_while_a_program_seen_before_still_runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENFIST_LLM_PIN_MAIN_MODEL", "true")
+    db = tmp_path / "m.db"
+    ollama, warmed = _Ollama(models=()), []
+    _configure(ollama, warmed)
+    G._set(db, "learned", json.dumps(["SomeGame"]))
+    G.STATE["rewarm_at"] = 500.0
+    ports = _Ports(db, util=2.0, running=["somegame"])          # at its menu: the card quiet, the game open
+    assert asyncio.run(G.check(db, ports, now=1000.0)) == "waiting to warm" and warmed == []
+    ports.running = []
+    assert asyncio.run(G.check(db, ports, now=1020.0)) == "warming"
+
+
+def test_windows_own_and_the_models_holders_are_never_learned(tmp_path):
+    db = tmp_path / "m.db"
+    G._learn(db, [{"name": "vmwp"}, {"name": "dwm"}, {"name": "SomeGame.exe"}, {"name": "somegame"}])
+    assert G.learned_apps(db) == ["SomeGame"]
+    for i in range(12):
+        G._learn(db, [{"name": f"Game{i}"}])
+    assert len(G.learned_apps(db)) == G.LEARNED_MAX and G.learned_apps(db)[0] == "Game11"
+    assert len(G.looked_for(db)) <= 20
+
+
+def test_the_rewarm_window_grows_with_the_hours_lends():
+    base = G.rewarm_quiet_seconds()
+    G.STATE["lends"] = [1000.0]
+    assert G.rewarm_wait(now=1100.0) == base
+    G.STATE["lends"] = [1000.0, 1500.0, 2000.0]
+    assert G.rewarm_wait(now=2100.0) == 3 * base
+    assert G.rewarm_wait(now=4700.0) == 2 * base                 # the first is older than an hour
+    assert G.rewarm_wait(now=9000.0) == base                     # none in the hour: the plain window
+    G.STATE["lends"] = [float(t) for t in range(20)]
+    assert G.rewarm_wait(now=30.0) == G.REWARM_GROWTH_MAX * base
+
+
+def test_a_lend_during_the_warm_ups_load_skips_its_prime():
+    """16:39-16:43 12-18: the warm-up's real-sized prompt ran 4m25s beside his game."""
+    posts = []
+
+    class _C:
+        async def post(self, url, json=None, timeout=None):
+            posts.append(json)
+            MR.COURTESY.update(lent_to="SomeGame")               # his game started while the model loaded
+            return type("R", (), {"raise_for_status": lambda _s: None})()
+
+    async def get_client():
+        return _C()
+    out = asyncio.run(MR.warm_on_start(get_client, "http://llm:11434", ["gemma4:26b", "gemma4:e4b"], lambda m: -1))
+    assert len(posts) == 1 and "prompt" not in posts[0] and "lent to SomeGame" in out["skipped"]
