@@ -43,7 +43,7 @@ def test_a_look_runs_beside_the_call_and_in_the_callers_context():
 
 def test_a_look_always_stops_what_it_started_unless_asked_to_keep_it():
     finally_part = SRC.split("    finally:\n        _phase(rec, \"stopping\")", 1)[1].split("@tool_specs.register", 1)[0]
-    assert "JT.job_kill" in finally_part and "SV.service_stop" in finally_part and "if not a.keep_services" in finally_part
+    assert "JT.end_job" in finally_part and "SV.service_stop" in finally_part and "if not a.keep_services" in finally_part
 
 
 def test_pictures_come_only_from_inside_the_callers_roots_and_since_the_look_began():

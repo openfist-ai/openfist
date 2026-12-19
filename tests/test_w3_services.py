@@ -36,7 +36,7 @@ def fake(tmp_path, monkeypatch):
         f.end(a.id, 137)
         killed.append(a.id)
         return {"ok": True, "processes_ended": 1, "how": "job object"}
-    monkeypatch.setattr(JT, "job_kill", kill)
+    monkeypatch.setattr(JT, "end_job", kill)
     monkeypatch.setattr(SV, "BLOCK_SECONDS", 1.5)
     f.killed = killed
     yield f

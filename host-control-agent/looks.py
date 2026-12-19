@@ -263,7 +263,7 @@ def _run_look(lid: str, a: LookArgs) -> None:
             try:
                 r = host_jobs.get(JT.ctx().jobs_dir, run_stamp, boot=JT.ctx().boot_id) or {}
                 if r.get("running"):
-                    JT.job_kill(tool_specs.validate("job_kill", {"id": run_stamp}))
+                    JT.end_job(tool_specs.validate("job_kill", {"id": run_stamp}))
                 r = host_jobs.get(JT.ctx().jobs_dir, run_stamp, boot=JT.ctx().boot_id) or {}
                 rec.setdefault("run", {}).update({"exit_code": r.get("exit_code"), "minutes": r.get("minutes")})
             except ToolError:

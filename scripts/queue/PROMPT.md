@@ -26,7 +26,8 @@ Claude Code. Start no other Claude work from here: never call `queue_start`, `cl
   `OPENFIST_AGENT_URL` overrides). `python` on PATH may be a `.bat` shim that breaks a `&` in the JSON: keep `&` out
   of the args. Never print a key, a token or a secret; never write one into a file or a message.
 - **Your own job** is the running host job labelled "OpenFist queue run"; label every job you start
-  "OpenFist queue: <what>". Neither is another session's work. Never kill a job you did not start.
+  "OpenFist queue: <what>". Neither is another session's work. Never kill a job you did not start (the agent refuses
+  a queue run's `job_kill` of any other label).
 - **Logs:** the host agent's `evaluation/host-control.log` (rotated `.1`-`.9`), a job's log under
   `evaluation/detached/`, the service's records in its database inside the `openfist` container
   (`docker exec -i openfist python - < _q_<item>.py`).
@@ -88,7 +89,8 @@ The suite's guards, so a push is not refused late:
   Write `_q_push_<item>.ps1` (`git push *> _push_<item>.txt`, then `"push exit $LASTEXITCODE"`, the file's tail,
   `git log -1 --oneline origin/master`, `"=== done"`), start it with `job_start`
   (`{"script":"./_q_push_<item>.ps1","language":"powershell","cwd":"","label":"OpenFist queue: push <item>"}`;
-  an empty `cwd` is the install root, this repo), then `job_wait` (`until` "=== done", `timeout` 110, `since` the last
+  an empty `cwd` is the install root, this repo; its id is `result.job`: the `running_jobs` listed with it are other
+  sessions'), then `job_wait` (`until` "=== done", `timeout` 110, `since` the last
   `next_offset`, `max_chars` 2000) until it ends. The hook tests the files on disk: never edit the tree while a push
   runs. A refused push: `.pytest_cache/v/cache/lastfailed` names the failing test; fix it, commit again, push again.
 - **The release gate** (in the suite) refuses any shipped file that names the owner, his machines or projects, LAN

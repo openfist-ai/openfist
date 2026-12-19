@@ -44,6 +44,8 @@ class Client:
             headers.update(signing.sign_with_key(self.key, method, path, data))
         else:
             headers["X-Openfist-Api-Key"] = self.key
+        if os.getenv("OPENFIST_QUEUE_RUN"):           # QK1: inside a queue run, the agent lets job_kill end only its jobs
+            headers["X-Openfist-Via"] = "queue"
         req = urllib.request.Request(self.url + path, data=data if body is not None else None, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:

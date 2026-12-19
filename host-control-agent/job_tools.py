@@ -63,8 +63,11 @@ class Context:
 
     def __init__(self, jobs_dir: Path, boot_id: str, start_job: Callable[[Dict[str, Any], str, bool], Dict[str, Any]],
                  presence: Callable[[], Dict[str, Any]], caller: Callable[[], str] = lambda: "owner",
-                 prepare: Callable[[Dict[str, Any]], Dict[str, Any]] = lambda spec: spec) -> None:
+                 prepare: Callable[[Dict[str, Any]], Dict[str, Any]] = lambda spec: spec,
+                 queue_run: Callable[[], bool] = lambda: False) -> None:
         self.jobs_dir, self.boot_id, self.start_job, self.presence, self.caller = Path(jobs_dir), boot_id, start_job, presence, caller
+        # queue_run: this request comes from a queue run (QK1, 11gd.7): its job_kill ends only "OpenFist queue" jobs
+        self.queue_run = queue_run
         # prepare: the agent's script guard and its standard-user decision, made NOW, in the caller's context -- a
         # queued job is started later by the pump, where nobody's words or headers are in context any more
         self.prepare = prepare
@@ -298,8 +301,24 @@ def job_tail(a: JobTailArgs) -> Dict[str, Any]:
     return {"ok": True, **_brief(rec), "lines": lines, "size": size_hint}
 
 
+QUEUE_LABEL_PREFIX = "OpenFist queue"
+
+
 @tool_specs.register("job_kill", JobIdArgs, "End a job and every process it started (or take it out of the queue).", group="jobs")
 def job_kill(a: JobIdArgs) -> Dict[str, Any]:
+    """The tool's door. QK1 (11gd.7): a queue run may end only its own kind of job -- never another session's build.
+    The agent's own callers (services, looks) use end_job and are not asked."""
+    c = ctx()
+    if c.queue_run():
+        rec = H.entry(c.jobs_dir, a.id) or host_jobs.get(c.jobs_dir, a.id, boot=c.boot_id)
+        label = str((rec or {}).get("label") or "")
+        if rec is not None and not label.startswith(QUEUE_LABEL_PREFIX):
+            raise ToolError(403, f"a queue run ends only jobs labelled \"{QUEUE_LABEL_PREFIX} ...\"; "
+                                 f"job {a.id} is \"{label[:60]}\", another session's: left running")
+    return end_job(a)
+
+
+def end_job(a: JobIdArgs) -> Dict[str, Any]:
     c = ctx()
     q = H.entry(c.jobs_dir, a.id)
     if q is not None and _queue_mine([q]):

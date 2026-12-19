@@ -5473,7 +5473,7 @@ claude_context.bind(state_dir=JOBS_DIR.parent / "claude-context", keys=KEY_STORE
                     agent_dir=Path(__file__).resolve().parent, agent_url=f"http://127.0.0.1:{DEFAULT_PORT}",
                     key_roots=lambda: None if CURRENT_KEY.get().master else list(CURRENT_KEY.get().roots))
 job_tools.bind(job_tools.Context(JOBS_DIR, agent_log.BOOT_ID, start_job=_job_start_from_spec, presence=owner_presence_now,
-                                 prepare=_job_prepare,
+                                 prepare=_job_prepare, queue_run=lambda: REQUEST_VIA.get() == "queue",
                                  caller=lambda: "owner" if CURRENT_KEY.get().master else CURRENT_KEY.get().id))
 _PUMP_STOP = threading.Event()
 

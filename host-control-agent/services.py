@@ -190,7 +190,7 @@ def _settle(stamp: str, deadline_kill: bool = True) -> Dict[str, Any]:
         return {"state": "exited", "rec": rec}
     if deadline_kill and time.time() >= float(svc.get("ready_deadline") or 0):
         try:
-            JT.job_kill(tool_specs.validate("job_kill", {"id": stamp}))
+            JT.end_job(tool_specs.validate("job_kill", {"id": stamp}))
         except ToolError:
             pass
         svc["ended_by"] = "not ready in time"
@@ -295,7 +295,7 @@ def service_stop(a: ServiceNameArgs) -> Dict[str, Any]:
     if j is None:
         raise ToolError(404, f"no running service {a.name}")
     _mark_ended(j["id"], "service_stop")           # 11fj.5: the reason first, then the kill (see expire_once)
-    k = JT.job_kill(tool_specs.validate("job_kill", {"id": j["id"]}))
+    k = JT.end_job(tool_specs.validate("job_kill", {"id": j["id"]}))
     print(f"SERVICE {a.name} stopped (job {j['id']}, {k.get('processes_ended')} process(es))", flush=True)
     return {"ok": bool(k.get("ok")), "name": a.name, "job": j["id"], "processes_ended": k.get("processes_ended")}
 
@@ -326,7 +326,7 @@ def expire_once(now: Optional[float] = None) -> List[str]:
             # in that gap saw "not running" with no reason (the lease test's flake, reproduced on the cloud copy)
             _mark_ended(j["id"], "lease ended")
             try:
-                JT.job_kill(tool_specs.validate("job_kill", {"id": j["id"]}))
+                JT.end_job(tool_specs.validate("job_kill", {"id": j["id"]}))
             except ToolError:
                 _mark_ended(j["id"], None)            # it is still running: the next pass tries again
                 continue

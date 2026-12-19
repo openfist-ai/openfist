@@ -226,12 +226,13 @@ def script_for(*, root: str, prompt: str, out: str, argv: List[str], powershell:
             "$OutputEncoding = New-Object Text.UTF8Encoding $false   # the prompt reaches claude's stdin as UTF-8",
             "try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }",
             f"Set-Location -LiteralPath {_ps(root)}",
+            "$env:OPENFIST_QUEUE_RUN = '1'   # QK1: the run's client tells the agent; job_kill then ends only queue jobs",
             "'QUEUE_STAGE claude'",
             f"Get-Content -Raw -LiteralPath {_ps(prompt)} | & {' '.join(_ps(a) for a in argv)} | "
             f"Set-Content -LiteralPath {_ps(out)} -Encoding utf8",
             "\"QUEUE_EXIT $LASTEXITCODE\"",
             f"'{DONE}'"]) + "\n"
-    return "\n".join([f"cd {_sh(root)} || exit 3", "echo 'QUEUE_STAGE claude'",
+    return "\n".join([f"cd {_sh(root)} || exit 3", "export OPENFIST_QUEUE_RUN=1", "echo 'QUEUE_STAGE claude'",
                       f"{' '.join(_sh(a) for a in argv)} < {_sh(prompt)} > {_sh(out)}",
                       "echo \"QUEUE_EXIT $?\"", f"echo '{DONE}'"]) + "\n"
 
