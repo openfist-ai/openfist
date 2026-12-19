@@ -19,10 +19,17 @@ which key paid (`apiKeySource`) and whether OpenFist's MCP server connected; the
 
 The guard: a start that would wait says why and starts nothing. In order: the queue's lock held by a fresh run (any
 worker's, the claude.ai one's too); the quiet hours (the night's window); any host job running (his other sessions'
-work, the night's steps); a Claude Code session open in the repo; his game, or the card lent; this month's spend (the
-ended runs' costs and the budgets of runs not yet ended) plus this run's budget past the monthly cap. Unattended work
+work, the night's steps); a Claude Code session open in the repo; his game, or the card lent; the cycle's spend
+past its cap or its even pace (below). Unattended work
 never reaches Claude (10au D3R); this tool is the one exception his words named, and the only door to it
 (`tests/test_qr1_queue_runs.py` fails a second place that runs Claude Code with permissions bypassed).
+
+10bf QR3 (the owner 2026-12-19, his API credit renews on the 25th: "Stay within $200"): the cap counts the credit's
+cycle, not the calendar month (OPENFIST_QUEUE_CYCLE_DAY, 1 = the calendar month), and the service's own cloud spend
+(its `cloud_spend` days, sent on the `queue_status` read it makes anyway) counts in the same cycle. A start without an
+explicit budget (every scheduled one) is paced: by day N of the cycle it may bring the spend to cap x N / days, so a
+missed day's share carries forward and the cycle never runs dry halfway; its budget is what fits, and it waits while
+that is under PACE_MIN_USD, unless it is the cycle's first run. An explicit budget by hand checks the cap only.
 """
 from __future__ import annotations
 
@@ -32,9 +39,9 @@ import sys
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from pydantic import Field
 
@@ -52,6 +59,11 @@ _MODEL_RE = re.compile(r"^[A-Za-z0-9._:\-\[\]]{1,80}$")
 _QUIET_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$")
 DEFAULTS = {"OPENFIST_QUEUE_RUN_BUDGET_USD": 15.0, "OPENFIST_QUEUE_MONTHLY_BUDGET_USD": 300.0}
 BUDGET_MIN, BUDGET_MAX = 0.5, 50.0
+CYCLE_SETTING = "OPENFIST_QUEUE_CYCLE_DAY"  # QR3: the day of the month the API credit renews (1-28; 1 = calendar month)
+PACE_MIN_USD = 2.0                          # QR3: a paced run smaller than this waits for the next day's share
+SERVICE_SPEND_FILE = "evaluation/queue-service-spend.json"   # QR3: the service's cloud_spend days, as it last sent them
+SERVICE_SPEND_DAYS = 62
+_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DEFAULT_QUIET = "01:30-06:30"
 _WRITE = threading.Lock()
 
@@ -162,21 +174,115 @@ def runs_by_id(records: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     return merged
 
 
+def cycle_day() -> int:
+    """QR3: the day of the month the queue's cycle starts (the API credit's renewal day); 1 when unset or not 1-28."""
+    try:
+        day = int(_setting(CYCLE_SETTING, "1") or 1)
+    except ValueError:
+        return 1
+    return day if 1 <= day <= 28 else 1
+
+
+def cycle(now: float) -> Tuple[float, float]:
+    """(start, end) timestamps of the cycle holding `now`: local midnight on the cycle day, to the next one."""
+    local, day = datetime.fromtimestamp(now), cycle_day()
+    y, m = local.year, local.month
+    if local.day < day:
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
+    return datetime(y, m, day).timestamp(), datetime(ny, nm, day).timestamp()
+
+
 def month_spend(records: List[Dict[str, Any]], now: float) -> float:
-    """This calendar month's (local time) spend: an ended run's own reported cost; a run not yet ended counts its whole
-    budget, so two starts cannot both fit under the cap."""
-    month = datetime.fromtimestamp(now).strftime("%Y-%m")
+    """The queue's spend in the cycle holding `now` (QR3; with the cycle day 1, the calendar month): an ended run's own
+    reported cost; a run not yet ended counts its whole budget, so two starts cannot both fit under the cap. A run
+    belongs to the cycle it started in."""
+    start, end = cycle(now)
     total = 0.0
     for run in runs_by_id(records).values():
-        if datetime.fromtimestamp(float(run.get("started") or 0)).strftime("%Y-%m") != month:
+        if not start <= float(run.get("started") or 0) < end:
             continue
         total += float(run.get("cost_usd") or 0.0) if run.get("ended") else float(run.get("budget_usd") or 0.0)
     return round(total, 4)
 
 
+def record_service_spend(days: Dict[str, Any], now: float) -> int:
+    """QR3: the service's own cloud spend per day (its `cloud_spend` table), replaced whole on each send; malformed
+    days are dropped. Returns how many were kept."""
+    clean: Dict[str, float] = {}
+    for day, usd in sorted((days or {}).items(), reverse=True):
+        try:
+            value = float(usd)
+        except (TypeError, ValueError):
+            continue
+        if _DAY_RE.match(str(day)) and 0 <= value < 100000 and len(clean) < SERVICE_SPEND_DAYS:
+            clean[str(day)] = round(value, 4)
+    path = _root() / SERVICE_SPEND_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _WRITE:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"at": now, "days": clean}, sort_keys=True), encoding="utf-8")
+        tmp.replace(path)
+    return len(clean)
+
+
+def service_spend(now: float) -> float:
+    """The service's cloud spend in the cycle holding `now`, from its last send (none yet = 0)."""
+    try:
+        days = json.loads((_root() / SERVICE_SPEND_FILE).read_text(encoding="utf-8")).get("days") or {}
+    except (OSError, ValueError, AttributeError):
+        return 0.0
+    start, end = (date.fromtimestamp(t).isoformat() for t in cycle(now))
+    total = 0.0
+    for day, usd in days.items():
+        if start <= str(day) < end:
+            try:
+                total += float(usd)
+            except (TypeError, ValueError):
+                continue
+    return round(total, 4)
+
+
+def cycle_status(now: float, budget: float, explicit: bool, records: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """QR3: the cycle, its spend (the queue's and the service's), the even share by today, and what a start may spend.
+    `budget`: the setting's (paced: `budget_usd` is what fits) or an explicit one (the cap only). `why` '' = it fits."""
+    records = read_runs() if records is None else records
+    start, end = cycle(now)
+    days = max(1, round((end - start) / 86400.0))
+    day_no = min(days, int((now - start) // 86400) + 1)
+    cap = money("OPENFIST_QUEUE_MONTHLY_BUDGET_USD")
+    queue, service = month_spend(records, now), service_spend(now)
+    spent = round(queue + service, 4)
+    share = round(cap * day_no / days, 2)
+    first = not any(start <= float(r.get("started") or 0) < end for r in runs_by_id(records).values())
+    cap_room = cap - spent
+    pace_room = cap_room if first else min(cap_room, share - spent)
+    since = date.fromtimestamp(start).isoformat()
+    out = {"start": since, "end": date.fromtimestamp(end).isoformat(), "day": day_no, "days": days, "cap_usd": cap,
+           "spent_usd": spent, "queue_usd": queue, "service_usd": service, "share_by_today_usd": share,
+           "daily_share_usd": round(cap / days, 2), "first_run": first, "why": ""}
+    spend_why = f"this cycle's queue spend is ${spent:.2f} of ${cap:.2f} (since {since}, the service's ${service:.2f} included)"
+    if explicit:
+        out["budget_usd"] = round(budget, 2)
+        if spent + budget > cap + 1e-9:
+            out["why"] = f"{spend_why}; a run of up to ${budget:.2f} would pass it (OPENFIST_QUEUE_MONTHLY_BUDGET_USD)"
+        return out
+    fit = int(max(0.0, min(budget, pace_room)) * 100) / 100.0
+    out["budget_usd"] = fit
+    if fit < min(PACE_MIN_USD, budget):
+        if cap_room < PACE_MIN_USD:
+            out["why"] = f"{spend_why}; under ${PACE_MIN_USD:.2f} is left (OPENFIST_QUEUE_MONTHLY_BUDGET_USD)"
+        else:
+            nxt = (date.fromtimestamp(start) + timedelta(days=day_no)).isoformat()
+            out["why"] = (f"today's share is spent: ${spent:.2f} of ${share:.2f} by day {day_no} of {days} "
+                          f"(an even ${cap / days:.2f} a day); the next share opens {nxt}")
+    return out
+
+
 # --------------------------------------------------------------------------- the guard
-def why_wait(budget: float, now: float) -> str:
-    """'' = a run may start now; else the first reason it waits (nothing is started)."""
+def why_wait(budget: float, now: float, explicit: bool = True) -> str:
+    """'' = a run may start now; else the first reason it waits (nothing is started). `explicit=False`: the budget is
+    the setting's, and the run gets what of it fits the cycle's even pace (`cycle_status`, QR3)."""
     why = lock_busy(now)
     if why:
         return why
@@ -191,11 +297,9 @@ def why_wait(budget: float, now: float) -> str:
         return f"could not ask which Claude Code sessions are open: {str(exc)[:120]}"
     if sessions:
         return f"a Claude Code session is open in the repo ({len(sessions)})"
-    cap = money("OPENFIST_QUEUE_MONTHLY_BUDGET_USD")
-    spent = month_spend(read_runs(), now)
-    if spent + budget > cap + 1e-9:
-        return (f"this month's queue spend is ${spent:.2f} of ${cap:.2f}; a run of up to ${budget:.2f} would pass it "
-                "(OPENFIST_QUEUE_MONTHLY_BUDGET_USD)")
+    spend = cycle_status(now, budget, explicit)
+    if spend["why"]:
+        return spend["why"]
     try:
         game = str(_need("game_check")() or "")
     except Exception as exc:  # noqa: BLE001
@@ -247,7 +351,8 @@ def start(budget_usd: Optional[float] = None, model: str = "", dry_run: bool = F
     prompt = root / PROMPT
     if not prompt.is_file():
         raise ToolError(409, f"the queue's prompt is missing: {PROMPT}")
-    budget = float(budget_usd) if budget_usd else money("OPENFIST_QUEUE_RUN_BUDGET_USD")
+    explicit = bool(budget_usd)
+    budget = float(budget_usd) if explicit else money("OPENFIST_QUEUE_RUN_BUDGET_USD")
     if not BUDGET_MIN <= budget <= BUDGET_MAX:
         raise ToolError(400, f"budget_usd must be between {BUDGET_MIN} and {BUDGET_MAX}")
     model = (model or _setting("OPENFIST_QUEUE_MODEL", "")).strip()
@@ -259,7 +364,9 @@ def start(budget_usd: Optional[float] = None, model: str = "", dry_run: bool = F
     if not _need("read_key")("anthropic"):
         raise ToolError(409, "no Anthropic key is stored on this PC (say \"add my anthropic key\")")
     now = float(_CTX["now"]())
-    why = why_wait(budget, now)
+    why = why_wait(budget, now, explicit)
+    if not explicit:   # QR3: the run's budget is what fits the cycle's even pace
+        budget = float(cycle_status(now, budget, False)["budget_usd"])
     argv = claude_argv(claude, budget, model)
     if why or dry_run:
         return {"ok": True, "started": False, "waits": why, "dry_run": bool(dry_run), "budget_usd": budget,
@@ -383,15 +490,20 @@ def backfill_reports(runs: List[Dict[str, Any]]) -> int:
     return added
 
 
-def status() -> Dict[str, Any]:
+def status(service_days: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """`service_days`: the service's cloud_spend days (QR3), kept before the cycle is counted."""
     now = float(_CTX["now"]())
+    if service_days:
+        record_service_spend(service_days, now)
     records = read_runs()
     budget = money("OPENFIST_QUEUE_RUN_BUDGET_USD")
+    cyc = cycle_status(now, budget, False, records)
     runs = sorted(runs_by_id(records).values(), key=lambda r: float(r.get("started") or 0), reverse=True)[:10]
     backfill_reports(runs)   # QR2: once per run ended before reports were kept
     return {"ok": True, "lock": lock_busy(now), "quiet_hours": quiet_hours(), "run_budget_usd": budget,
-            "monthly_budget_usd": money("OPENFIST_QUEUE_MONTHLY_BUDGET_USD"), "month_spend_usd": month_spend(records, now),
-            "prompt": PROMPT, "prompt_present": (_root() / PROMPT).is_file(), "waits": why_wait(budget, now), "runs": runs,
+            "monthly_budget_usd": cyc["cap_usd"], "month_spend_usd": cyc["spent_usd"], "cycle": cyc,
+            "prompt": PROMPT, "prompt_present": (_root() / PROMPT).is_file(),
+            "waits": why_wait(budget, now, False), "runs": runs,
             "schedule": _schedule_status()}
 
 
@@ -406,7 +518,8 @@ def _schedule_status() -> Dict[str, Any]:
 
 # --------------------------------------------------------------------------- the typed tools (master key only)
 class QueueStatusArgs(tool_specs.ToolArgs):
-    pass
+    service_spend: Dict[str, float] = Field(default_factory=dict, max_length=SERVICE_SPEND_DAYS,
+                                            description="the service's cloud spend per day (YYYY-MM-DD: USD), QR3")
 
 
 class QueueStartArgs(tool_specs.ToolArgs):
@@ -419,10 +532,10 @@ class QueueResultArgs(tool_specs.ToolArgs):
     id: str = Field(..., max_length=40)
 
 
-@tool_specs.register("queue_status", QueueStatusArgs, "The queue run's lock, this month's spend and why a start would wait.",
+@tool_specs.register("queue_status", QueueStatusArgs, "The queue run's lock, this cycle's spend and why a start would wait.",
                      group="queue", read_only=True, owner_only=True)
 def queue_status(a: QueueStatusArgs) -> Dict[str, Any]:
-    return status()
+    return status(a.service_spend)
 
 
 @tool_specs.register("queue_start", QueueStartArgs, "Start one queue run: headless Claude Code in the repo on the stored "

@@ -86,7 +86,7 @@ def test_it_is_not_due_until_the_period_since_the_last_start_has_passed(fake):
     (lambda f: f.running.append({"id": "j1", "label": "another session's ship"}), "a host job is running"),
     (lambda f: f.sessions.append("s1"), "Claude Code session is open"),
     (lambda f: setattr(f, "game", "in use: a game"), "the graphics card"),
-    (lambda f: f.settings.update(OPENFIST_QUEUE_MONTHLY_BUDGET_USD="10"), "this month's queue spend"),
+    (lambda f: f.settings.update(OPENFIST_QUEUE_MONTHLY_BUDGET_USD="1.5"), "this cycle's queue spend"),   # QR3: under $2 left
 ])
 def test_every_guard_of_a_start_by_hand_holds_a_scheduled_start(fake, setup, needle):
     setup(fake)

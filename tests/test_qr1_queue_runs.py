@@ -123,10 +123,10 @@ def test_the_monthly_cap_counts_ended_costs_and_whole_budgets_of_runs_not_ended(
     Q._append({"id": "qr-20261115-100000-bbbb", "started": datetime(2026, 11, 15, 10).timestamp(), "budget_usd": 15.0})
     Q._append({"id": "qr-20261214-100000-cccc", "started": datetime(2026, 12, 14, 10).timestamp(), "budget_usd": 15.0})
     assert Q.month_spend(Q.read_runs(), fake.now) == 21.5            # 6.50 spent + 15 reserved; November's is not this month
-    assert Q.start(dry_run=True)["waits"] == ""                        # 21.5 + 15 <= 40
+    assert Q.start(budget_usd=15.0, dry_run=True)["waits"] == ""       # 21.5 + 15 <= 40 (an explicit budget: the cap only, QR3)
     fake.settings["OPENFIST_QUEUE_MONTHLY_BUDGET_USD"] = "30"
-    out = Q.start()
-    assert not out["started"] and "this month's queue spend is $21.50 of $30.00" in out["waits"] and not fake.started
+    out = Q.start(budget_usd=15.0)
+    assert not out["started"] and "this cycle's queue spend is $21.50 of $30.00" in out["waits"] and not fake.started
 
 
 def test_refusals_that_are_not_waits(fake):

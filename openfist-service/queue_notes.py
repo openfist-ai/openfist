@@ -14,6 +14,11 @@ The cost is NOT added to the day's `cloud_spend`: that day's total is his chat's
 (OPENFIST_CLOUD_DAILY_BUDGET_USD) and the queue has its own caps (per run and per month, on the host). A queue run of a
 few dollars would otherwise use up the allowance his own "use the cloud for this" requests spend from. Recorded
 default (PLAN 10bf part 4), his to change.
+
+10bf QR3 (the owner 2026-12-19: "Stay within $200"): the queue's cap counts the API credit's cycle, the service's own
+cloud spend included. The tick's `queue_status` read sends this database's `cloud_spend` days (SPEND_DAYS of them; a
+host before QR3 refuses the argument, and the read is asked again without it), and each run's tray note says where
+the cycle stands.
 """
 from __future__ import annotations
 
@@ -39,6 +44,7 @@ _REPORTS = ("CREATE TABLE IF NOT EXISTS queue_run_reports (id TEXT PRIMARY KEY, 
             "headline TEXT, report TEXT)")
 NO_REPORT = "the run left no report"
 SAY = "what did the queue build"
+SPEND_DAYS = 40              # QR3: the cloud_spend days sent to the host (a cycle is at most 31)
 
 
 def _conn(db_path: Any) -> sqlite3.Connection:
@@ -128,8 +134,30 @@ def answer(db_path: Any, limit: int = 3) -> str:
     return "\n".join(lines)
 
 
-def note_runs(db_path: Any, runs: List[Dict[str, Any]], now: Optional[float] = None) -> int:
-    """Note every ended run not noted yet. Returns how many tray notes were written."""
+def cloud_days(db_path: Any) -> Dict[str, float]:
+    """QR3: the service's own cloud spend per day, newest SPEND_DAYS days ({} when there is none yet)."""
+    try:
+        with sqlite_conn.connect(str(db_path), timeout=30) as conn:
+            rows = conn.execute("SELECT day, usd FROM cloud_spend ORDER BY day DESC LIMIT ?", (SPEND_DAYS,)).fetchall()
+    except sqlite3.Error:
+        return {}
+    return {str(d): round(float(u or 0.0), 4) for d, u in rows if d}
+
+
+def cycle_line(cycle: Any) -> str:
+    """'This cycle (since 2026-12-25): $12.40 of $195.00 spent, $13.00 by today at an even $6.29 a day.'"""
+    if not isinstance(cycle, dict) or "spent_usd" not in cycle:
+        return ""
+    try:
+        return (f"This cycle (since {cycle.get('start')}): ${float(cycle['spent_usd']):.2f} of ${float(cycle.get('cap_usd') or 0):.2f} "
+                f"spent, ${float(cycle.get('share_by_today_usd') or 0):.2f} by today at an even "
+                f"${float(cycle.get('daily_share_usd') or 0):.2f} a day.")
+    except (TypeError, ValueError):
+        return ""
+
+
+def note_runs(db_path: Any, runs: List[Dict[str, Any]], now: Optional[float] = None, cycle: Any = None) -> int:
+    """Note every ended run not noted yet. Returns how many tray notes were written. `cycle`: the host's (QR3)."""
     now = now or time.time()
     keep_reports(db_path, runs)
     seen = _noted(db_path)
@@ -152,7 +180,8 @@ def note_runs(db_path: Any, runs: List[Dict[str, Any]], now: Optional[float] = N
         ledger.record(db_path, source="cloud", action="cloud.queue_run", target=rid, ok=green, summary=f"ended {text}")
         report = str(run.get("report") or "").strip()
         detail = (f"Run {rid} ({run.get('by') or 'started by hand'}), model {run.get('model') or 'default'}: {text}.\n"
-                  + (report[:800] if report else "Its report: ask \"what did the queue build\"; its commits are in the git log."))
+                  + (report[:800] if report else "Its report: ask \"what did the queue build\"; its commits are in the git log.")
+                  + ("\n" + cycle_line(cycle) if cycle_line(cycle) else ""))
         title = f"Queue run {'green' if green else 'red'}, ${cost:.2f}" + (f": {headline(run)}" if "report" in run else "")   # a host before QR2 sends none
         ledger.tray_open(db_path, "note", title, detail=detail,
                          say=SAY, run_id=rid, source=SOURCE)
@@ -166,8 +195,13 @@ async def tick(db_path: Any, ports: Any, now: Optional[float] = None) -> int:
     if now - _STATE["last"] < CHECK_SECONDS:
         return 0
     _STATE["last"] = now
+    ask = cloud_lane._owner_tool(ports)   # pylint: disable=protected-access
     try:
-        res = _inner(await cloud_lane._owner_tool(ports)(tool="queue_status", args={}, timeout_seconds=30))   # pylint: disable=protected-access
+        try:
+            res = _inner(await ask(tool="queue_status", args={"service_spend": cloud_days(db_path)}, timeout_seconds=30))
+        except Exception as exc:  # noqa: BLE001 -- a host before QR3 refuses the argument: ask again without it
+            LOGGER.info("queue_status with the service's spend not read (%s); asking without it", str(exc)[:120])
+            res = _inner(await ask(tool="queue_status", args={}, timeout_seconds=30))
     except Exception as exc:  # noqa: BLE001 -- the host may be down or older; the next check tries again
         LOGGER.info("queue_status not read: %s", str(exc)[:200])
         return 0
@@ -175,4 +209,4 @@ async def tick(db_path: Any, ports: Any, now: Optional[float] = None) -> int:
     if not isinstance(runs, list):
         LOGGER.warning("queue_status answered without runs: %s", str(sorted(res))[:200] if isinstance(res, dict) else type(res).__name__)
         return 0
-    return note_runs(db_path, runs, now)
+    return note_runs(db_path, runs, now, res.get("cycle"))
