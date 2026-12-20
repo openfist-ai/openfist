@@ -67,7 +67,7 @@ def should_log_call(method: str, path: str, tool: str, status: int) -> bool:
 
 
 def call_line(*, req: str, key: str, src: str, method: str, path: str, status: int, ms: float,
-              tool: str = "", job: str = "") -> str:
+              tool: str = "", job: str = "", why: Any = "") -> str:
     parts = [f"CALL req={_clean(req, 16)}", f"key={_clean(key, 12)}", f"src={_clean(src, 46)}",
              f"{_clean(method, 8)} {_clean(path, 60)}"]
     if tool:
@@ -76,6 +76,8 @@ def call_line(*, req: str, key: str, src: str, method: str, path: str, status: i
     parts.append(f"ms={int(round(ms))}")
     if job:
         parts.append(f"job={_clean(job, 32)}")
+    if why:                                   # 10bj GA1: a refusal says why, so every guard can be judged by its records
+        parts.append(f"why={_clean(why, 160)}")
     return " ".join(parts)
 
 

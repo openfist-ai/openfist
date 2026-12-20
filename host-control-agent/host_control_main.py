@@ -40,6 +40,7 @@ import uvicorn
 from platform_backends import get_platform_backend
 import ui_automation
 import window_layout       # 10bg CAP2 C2: window_arrange, windows side by side and read back
+import read_provenance      # 10bj GA1: a file read inside the install folder is stamped as OpenFist's own
 import cloud_keys  # 11cx: the cloud lane's hands -- the only code that holds a cloud API key or speaks to a cloud provider
 import claude_code  # 11fs D3: Claude Code, headless in a worktree, for a code change; the key reaches only its process
 import discord_bot  # 11fm: the community Discord's hands -- the only code that holds the bot token or speaks to Discord
@@ -1039,7 +1040,8 @@ async def front_door_middleware(request: Request, call_next: Any) -> Any:
         if agent_log.should_log_call(request.method, path, getattr(request.state, "tool", ""), status):
             print(agent_log.call_line(req=req_id, key=kid, src=src, method=request.method, path=path, status=status,
                                       ms=(time.perf_counter() - started) * 1000, tool=getattr(request.state, "tool", ""),
-                                      job=getattr(request.state, "job", "")) + f" auth={getattr(request.state, 'auth', 'none')}", flush=True)
+                                      job=getattr(request.state, "job", ""), why=getattr(request.state, "why", "") if status >= 400 else "")
+                  + f" auth={getattr(request.state, 'auth', 'none')}", flush=True)
 
 
 def capture_screenshot_image() -> Any:
@@ -6480,16 +6482,16 @@ def control(
     CURRENT_KEY.set(ident)                                           # W2.5: what this key may do, for every check below
     request.state.tool = str(payload.tool or "")[:40]                # W1 (F2): for this request's CALL line
 
-    tool = validate_tool_name(payload.tool)
-    enforce_key_scope(ident, tool, payload.args)
-    if not isinstance(payload.args, dict):
-        raise HTTPException(status_code=400, detail="args must be an object")
-    enforce_scope_policy(tool, payload.args)
-
     try:
-        result = dispatch_tool(tool, payload.args)
+        tool = validate_tool_name(payload.tool)
+        enforce_key_scope(ident, tool, payload.args)
+        if not isinstance(payload.args, dict):
+            raise HTTPException(status_code=400, detail="args must be an object")
+        enforce_scope_policy(tool, payload.args)
+        result = read_provenance.stamp(tool, dispatch_tool(tool, payload.args), _INSTALL_ROOT)   # 10bj GA1: OpenFist's own files say so
     except HTTPException as exc:                      # 11fj.6 (S7): an error never carries a secret either
         exc.detail = secret_vault.mask_obj(exc.detail)
+        request.state.why = exc.detail                # 10bj GA1: a refusal's reason goes into its CALL line, so it can be audited
         raise
     except Exception as exc:  # pylint: disable=broad-except
         if pyautogui is not None and exc.__class__.__name__ == "FailSafeException":

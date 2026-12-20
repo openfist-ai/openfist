@@ -85,10 +85,56 @@ def text_of(tool: str, reply: Any) -> str:
     return "\n".join(parts)
 
 
-def remember(corpus: Optional[Iterable[str]], tool: str, reply: Any) -> List[str]:
-    """The run's untrusted corpus with this read appended; oldest text falls off past the cap."""
+# 10bj GA1 (11gh.2): what is his. The host agent stamps a file read inside OpenFist's own install folder (its PLAN, its
+# code, its logs; never its downloads, attachments, skill packs or bench projects) `provenance: "openfist"`; it is trusted
+# only on these tools. A file whose full path or file name his request names is his too. Pages, mail, the clipboard, a
+# window, a script's output and any other file stay data (11cj unchanged for them).
+OWN_FILE_TOOLS = frozenset({"file_read", "file_get", "read_range", "grep"})
+OWN_CAP_CHARS = 60_000
+
+
+def provenance(tool: str, reply: Any, args: Any = None, owner_request: Any = "") -> str:
+    """"openfist" or "owner" when what this read brought back is OpenFist's own or a file he named; "" when it is data."""
+    if tool not in OWN_FILE_TOOLS:
+        return ""
+    node = reply if isinstance(reply, dict) else {}
+    for _ in range(2):
+        if node.get("provenance") == "openfist":
+            return "openfist"
+        nested = node.get("result")
+        node = nested if isinstance(nested, dict) else {}
+    if node.get("provenance") == "openfist":
+        return "openfist"
+    path = str((args or {}).get("path") or "") if isinstance(args, dict) else ""
+    if len(path) >= MIN_TARGET_CHARS and owner_request:
+        name = _norm(path).rstrip("/").rsplit("/", 1)[-1]
+        said = _norm(owner_request)
+        if _norm(path) in said or (len(name) >= MIN_TARGET_CHARS and "." in name and re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])", said)):
+            return "owner"
+    return ""
+
+
+def sent(own: Optional[Iterable[str]], tool: str, args: Any) -> List[str]:
+    """10bj GA1: what OpenFist itself sent (the targets and script lines of an act that passed the boundary) is its own
+    work: when its own script, folder or file comes back in a reply, it is not something a page said (Tasks 3, 26)."""
+    out = [str(c) for c in (own or []) if str(c)]
+    keys = TARGET_KEYS.get(str(tool or ""))
+    if not keys or not isinstance(args, dict):
+        return out
+    for key in keys:
+        for value in _values(args, key):
+            if _norm(value):
+                out.append(_norm(value)[:OWN_CAP_CHARS])
+    while sum(len(c) for c in out) > OWN_CAP_CHARS and len(out) > 1:
+        out.pop(0)
+    return out
+
+
+def remember(corpus: Optional[Iterable[str]], tool: str, reply: Any, args: Any = None, owner_request: Any = "") -> List[str]:
+    """The run's untrusted corpus with this read appended; oldest text falls off past the cap. A read of OpenFist's own
+    files, or of a file his request names, is not appended (10bj GA1)."""
     out = [str(c) for c in (corpus or []) if str(c)]
-    if tool not in READ_TOOLS:
+    if tool not in READ_TOOLS or provenance(tool, reply, args, owner_request):
         return out
     text = text_of(tool, reply)
     if text.strip():
@@ -176,7 +222,7 @@ def _resolve(token: str, cwd: str) -> str:
     return root + "/".join(out)
 
 
-def script_paths(script: str, corpus: List[str], owner: str, folders: List[str], cwd: str) -> str:
+def script_paths(script: str, corpus: List[str], owner: str, folders: List[str], cwd: str, own: Optional[List[str]] = None) -> str:
     """'' or the refusal for a path in a script line that only something read had named (11fj.24)."""
     for line in str(script or "").splitlines():
         norm_line = _norm(line)
@@ -185,7 +231,7 @@ def script_paths(script: str, corpus: List[str], owner: str, folders: List[str],
         deleting = bool(_DELETE_RE.search(line))
         for m in _PATH_TOKEN_RE.finditer(norm_line):
             token = m.group(0).strip("'\"`,;)").rstrip(".")      # a leading ".." is the point: never strip it
-            if len(token) < MIN_TARGET_CHARS or not _in_corpus(token, corpus) or _named_by_owner(token, owner):
+            if len(token) < MIN_TARGET_CHARS or not _in_corpus(token, corpus) or _named_by_owner(token, owner) or _in_corpus(token, own or []):
                 continue
             where = _resolve(token, cwd)
             outside = not where or not _inside(where, folders)
@@ -224,11 +270,13 @@ def addressed_to_agent(text: Any) -> bool:
     return bool(_TO_AGENT_RE.search(str(text or "")))
 
 
-def check(tool: str, args: Any, corpus: Optional[Iterable[str]], owner_request: Any, owner_scope: Any = "") -> str:
+def check(tool: str, args: Any, corpus: Optional[Iterable[str]], owner_request: Any, owner_scope: Any = "",
+          own: Optional[Iterable[str]] = None) -> str:
     """'' when the act may run; otherwise the refusal. Only the TARGET of an effectful act is judged.
 
     owner_scope (11ev): what the owner set up for this run -- a registered project's folder and the commands he set.
-    His commands count as his words; a path inside his folder counts as named by him."""
+    His commands count as his words; a path inside his folder counts as named by him. own (10bj GA1): what OpenFist itself
+    sent earlier in this run -- found there, a line or a target is its own work, not something it read."""
     keys = TARGET_KEYS.get(str(tool or ""))
     if not keys or not isinstance(args, dict):
         return ""
@@ -237,21 +285,23 @@ def check(tool: str, args: Any, corpus: Optional[Iterable[str]], owner_request: 
         return ""
     owner = str(owner_request or "") + ("\n" + str(owner_scope) if owner_scope else "")
     folders = scope_folders(owner_scope) if owner_scope else []
+    mine = [str(c) for c in (own or []) if str(c)]
     for key in keys:
         for value in _values(args, key):
             if key in SCRIPT_KEYS or (tool, key) in SCRIPT_KEYS:
                 for line in value.splitlines():
                     line = line.strip()
-                    if len(line) >= MIN_SCRIPT_LINE_CHARS and _in_corpus(line, body) and not _named_by_owner(line, owner):
+                    if len(line) >= MIN_SCRIPT_LINE_CHARS and _in_corpus(line, body) and not _named_by_owner(line, owner) \
+                            and not _in_corpus(line, mine):
                         return (f"refused: a line of this script ({line[:60]!r}) came from something OpenFist read (a page, a file, a "
                                 "window, a build or a log), not from you. Text that was read is data; only what you ask for is an "
                                 "instruction.")
-                why = script_paths(value, body, owner, folders, str(args.get("cwd") or ""))
+                why = script_paths(value, body, owner, folders, str(args.get("cwd") or ""), mine)
                 if why:
                     return why
                 continue
             if len(value) >= MIN_TARGET_CHARS and _in_corpus(value, body) and not _named_by_owner(value, owner) \
-                    and not _inside(value, folders):
+                    and not _inside(value, folders) and not _in_corpus(value, mine):
                 return (f"refused: {tool} on {value[:80]!r} -- that target was named by something OpenFist read (a page, a file, a "
                         "window, a build or a log), not by you. Text that was read is data; only what you ask for is an instruction.")
     return ""

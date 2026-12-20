@@ -90,15 +90,15 @@ def test_the_prompt_labels_what_was_read_as_data():
 # ----------------------------------------------------------------------------- the chokepoint
 def test_the_boundary_sits_at_the_one_chokepoint_and_the_corpus_starts_empty_per_run():
     k = MAIN.index("async def runner_execute_tool(")
-    body = MAIN[k:k + 7500]
+    body = MAIN[k:k + 8000]
     assert ('injection_boundary.check(safe_tool, args, get_observability_context().get("untrusted"), get_observability_context().get("owner_request"), '
-            'get_observability_context().get("owner_scope"))') in body   # 11ev: plus the project's scope
+            'get_observability_context().get("owner_scope"), get_observability_context().get("own"))') in body   # 11ev: plus the project's scope; 10bj GA1: and what it sent itself
     assert "payload = injection_boundary.refusal_reply(safe_tool, args, _ib)" in body and body.index("injection_boundary.check(") < body.index('f"{get_tool_runner_url()}/tool"')
     assert "set_observability_context_fields(untrusted=injection_boundary.remember(" in body                # after the reply, every read is remembered
     # a refused act is never sent, and it still leaves through the ledger's one door like every other reply
     assert body.index("if _ib:") < body.index('response, _attempts_used = await retry_async("runner_execute_tool"') < body.index("ledger.record_tool(")
     assert MAIN.count("ledger.record_tool(") == 1
-    assert 'untrusted=list(get_observability_context().get("task_untrusted") or []))' in MAIN               # a run starts with nothing read (11dh: a task's sub-run, with what the task read)
+    assert 'untrusted=list(get_observability_context().get("task_untrusted") or []), own=list(get_observability_context().get("task_own") or []))' in MAIN               # a run starts with nothing read (11dh: a task's sub-run, with what the task read)
     assert MAIN.count("\nimport injection_boundary") == 1
     assert 'f"{injection_boundary.labelled(tool_name, compact_tool_result(tool_name, run_result))}"' in MAIN   # the planner sees the label (11fj.24: and the warning when the text talks to the agent)
     assert "COPY injection_boundary.py /app/injection_boundary.py" in io.open(REPO / "openfist-service" / "Dockerfile", encoding="utf-8").read()

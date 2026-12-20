@@ -11867,7 +11867,7 @@ async def runner_execute_tool(tool: str, args: Dict[str, Any], timeout_seconds: 
     if os.getenv("OPENFIST_ADAPTIVE_TOOL_TIMEOUT", "true").strip().lower() in {"1", "true", "yes", "on"}:
         timeout_seconds = get_adaptive_tool_timeout(safe_tool, int(timeout_seconds))
     if (_unasked := deliverable.unrequested_act(safe_tool, args, get_observability_context().get("owner_request"))): return {"ok": False, "tool": tool, "args": args, "error": _unasked, "not_requested": True}   # 11fo: he asked for words -- nothing is opened, typed, written or sent; reads run
-    _ib = injection_boundary.check(safe_tool, args, get_observability_context().get("untrusted"), get_observability_context().get("owner_request"), get_observability_context().get("owner_scope"))   # 11ev: + the project's scope
+    _ib = injection_boundary.check(safe_tool, args, get_observability_context().get("untrusted"), get_observability_context().get("owner_request"), get_observability_context().get("owner_scope"), get_observability_context().get("own"))   # 11ev: + the project's scope
     body = {
         "tool": tool,
         "args": reliability.stamp_owner_request(args, get_observability_context().get("owner_request")),  # 11cg: what the owner asked, verbatim
@@ -11901,8 +11901,10 @@ async def runner_execute_tool(tool: str, args: Dict[str, Any], timeout_seconds: 
             body["args"] = reliability.stamp_owner_request(args, _again["owner_request"])
             payload = reliability.strip_owner_request((await retry_async("runner_execute_tool", do_request, retry_attempts=1))[0].json())
         payload = _again.get("reply") or payload
-    if safe_tool in injection_boundary.READ_TOOLS and not _ib:  # 11cj: what was read is this run's untrusted corpus
-        set_observability_context_fields(untrusted=injection_boundary.remember(get_observability_context().get("untrusted"), safe_tool, payload))
+    if safe_tool in injection_boundary.READ_TOOLS and not _ib:  # 11cj: what was read is this run's untrusted corpus; 10bj GA1: never OpenFist's own files or one he named
+        set_observability_context_fields(untrusted=injection_boundary.remember(get_observability_context().get("untrusted"), safe_tool, payload, args, _q_words))
+    if safe_tool in injection_boundary.TARGET_KEYS and not _ib and not _perm:   # 10bj GA1: what OpenFist itself sent is its own work
+        set_observability_context_fields(own=injection_boundary.sent(get_observability_context().get("own"), safe_tool, args))
     if safe_tool in cacheable_tools and bool(payload.get("ok", True)):
         tool_result_cache_set(cache_key, payload)
     tool_ok = bool(payload.get("ok", True))
@@ -19013,7 +19015,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
 
     try:
         append_memory("agent_run_start", f"run_id={run_id}; goal={goal}")
-        set_observability_context_fields(run_id=run_id, step=0, phase="semantic_planning", owner_request=str(get_observability_context().get("task_owner_request") or goal or "")[:4000], untrusted=list(get_observability_context().get("task_untrusted") or []))  # 11cg: the owner's words ride with every tool call; 11cj: what this run reads starts empty; 11dh: a task's sub-run carries the TASK's owner words and what the task read, never the model-written goal
+        set_observability_context_fields(run_id=run_id, step=0, phase="semantic_planning", owner_request=str(get_observability_context().get("task_owner_request") or goal or "")[:4000], untrusted=list(get_observability_context().get("task_untrusted") or []), own=list(get_observability_context().get("task_own") or []))  # 11cg: the owner's words ride with every tool call; 11cj: what this run reads starts empty; 11dh: a task's sub-run carries the TASK's owner words and what the task read, never the model-written goal
         emit_agent_event(
             run_id=run_id,
             event_type="run_start",

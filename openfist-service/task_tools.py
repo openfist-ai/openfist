@@ -31,7 +31,7 @@ async def act(ports: Any, t: Dict[str, Any], action: str, args: Dict[str, Any], 
     except Exception:  # pylint: disable=broad-except -- no registry, no scope: the boundary stays as strict as before
         project = None
     ctx = dict(run_id=f"task-{t['id']}", phase="task", step=n, owner_request=owner_request_of(t), untrusted=list(st.get("untrusted") or []),
-               task_owner_request=owner_request_of(t), task_untrusted=list(st.get("untrusted") or []), cloud=None, machine=None, owner_lane=None,
+               task_owner_request=owner_request_of(t), task_untrusted=list(st.get("untrusted") or []), own=list(st.get("own") or []), task_own=list(st.get("own") or []), cloud=None, machine=None, owner_lane=None,
                task_cloud=str((st.get("cloud") or {}).get("provider") or "") or None,   # 11fs: his Claude words for the task reach its sub-runs
                unattended="task",   # 10au D3R: a task's steps and sub-runs never reach Claude on OpenFist's own say
                owner_scope=projects.scope_text(project) or None)   # 11ev: his project's folder and commands count as his words
@@ -47,7 +47,9 @@ async def act(ports: Any, t: Dict[str, Any], action: str, args: Dict[str, Any], 
         except Exception as exc:  # pylint: disable=broad-except
             LOGGER.warning("task %s step %s %s failed: %s", t["id"], n, action, exc)
             ok, text = False, f"{action} failed: {str(exc)[:300]}"
-        corpus = ports.context().get("untrusted")
+        corpus, own = ports.context().get("untrusted"), ports.context().get("own")
+    if isinstance(own, list):
+        st["own"] = own[-40:]             # 10bj GA1: what this task itself sent stays its own on the next step
     if isinstance(corpus, list):
         st["untrusted"] = corpus
     while sum(len(str(c)) for c in st.get("untrusted") or []) > CORPUS_KEEP and len(st["untrusted"]) > 1:
