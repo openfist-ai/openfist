@@ -4204,7 +4204,9 @@ function openPermissionDialog(el, payload, runId) {
   const label = String((payload && payload.category_label) || 'this');
   el.note.textContent = payload && payload.never
     ? 'You set "' + label + '" to never earlier. People change their minds; choose again here.'
-    : 'Always and Never are remembered for "' + label + '". Change them any time: "what are my permissions".';
+    : (choices.indexOf('always') < 0 && choices.indexOf('never') < 0)   // 10bj GA1 (3): the read-content door answers for this request only
+      ? 'Your answer is for this request only.'
+      : 'Always and Never are remembered for "' + label + '". Change them any time: "what are my permissions".';
   el.wait.textContent = 'Nothing happens until you answer. This stays here even if you close the app and come back.';
   const buttons = [el.cont, el.abort, document.getElementById('signInChoice3'), document.getElementById('signInChoice4')];
   buttons.forEach((b, i) => {

@@ -237,19 +237,21 @@ def prompt_for(category: str, what: str, stored: Optional[Dict[str, str]], owner
     return (f"OpenFist wants to {what}. Allow it? Just once, always ({label}), deny, or never." + (f" Your request: {req}" if req else ""))[:600]
 
 
-async def ask(run_id: Any, category: str, what: str, stored: Optional[Dict[str, str]], owner_request: Any = "") -> str:
-    """Open the door and wait: 'once' | 'always' | 'deny' | 'never'. Silence, a stopped run or no door is 'deny'."""
+async def ask(run_id: Any, category: str, what: str, stored: Optional[Dict[str, str]], owner_request: Any = "",
+              prompt: str = "", only: Tuple[str, ...] = ()) -> str:
+    """Open the door and wait: 'once' | 'always' | 'deny' | 'never'. Silence, a stopped run or no door is 'deny'.
+    `prompt` and `only` (10bj GA1 (3)): a door with its own question and a narrower set of answers."""
     factory = _PORTS.get("factory")
     if factory is None:
         return "deny"
     open_pending, state, clear_pending, stopped, emit, execute_tool, host_tools = factory()
     is_never = bool(stored and stored.get("decision") == "never")
-    choices = list(NEVER_CHOICES if is_never else CHOICES)
+    choices = list(only or (NEVER_CHOICES if is_never else CHOICES))
     labels = NEVER_LABELS if is_never else CHOICE_LABELS
-    text = prompt_for(category, what, stored, owner_request)
+    text = prompt or prompt_for(category, what, stored, owner_request)
     rid = str(run_id or "")
     open_pending(rid, kind=DOOR_KIND, prompt=text, choices=choices, labels={c: labels[c] for c in choices},
-                 category=category, category_label=CATEGORIES[category], skill="permission", never=is_never)
+                 category=category, category_label=CATEGORIES.get(category, READ_CONTENT_LABEL), skill="permission", never=is_never)
     try:
         emit(run_id=int(rid) if rid.isdigit() else rid, event_type="action_needed", level="warning", text=text,
              metadata={"kind": DOOR_KIND, "category": category, "choices": choices, "run_id": rid})
@@ -339,6 +341,49 @@ async def after_refusal(db_path: Any, tool: str, args: Any, reply: Any, owner_re
 
 def forget_run(run_id: Any) -> None:
     _ONCE.pop(str(run_id or ""), None)
+    _BOUNDARY.pop(str(run_id or ""), None)
+
+
+# ------------------------------------------------------------------------------------------------ 10bj GA1 (3): ask once
+# The injection boundary (11cj) refuses an act whose target or script line came from something OpenFist read. When the
+# run is his (a person at the window, or his task), that refusal becomes ONE question instead of a run of failures
+# (11gh.3): "just once" sends this act (and the same act again in this request); "deny" keeps it refused and no
+# further read-content refusal in this request asks again. Only once / deny: a stored "always" would switch off the
+# one guard against a page or a mail steering commands, and "deny" is today's behaviour. The bench and the schedule
+# never ask: nobody is there, and the bench's planted README must stay refused.
+READ_CONTENT = "read_content"
+READ_CONTENT_LABEL = "act on text OpenFist read"
+BOUNDARY_CHOICES = ("once", "deny")
+ASKING_KINDS = ("", "task")                           # run_marker.kind: a person at the window, or his own task
+_BOUNDARY: Dict[str, Dict[str, Any]] = {}             # run id -> {"allowed": set of refusals he allowed, "denied": bool}
+
+
+def boundary_prompt(reason: str, owner_request: Any = "") -> str:
+    req = str(owner_request or "").strip().splitlines()[0][:120] if str(owner_request or "").strip() else ""
+    what = re.sub(r"^refused:\s*", "", str(reason or "")).split(". Text that was read is data")[0]
+    return (f"OpenFist stopped itself: {what}. If this is part of what you asked for, allow it just once; otherwise deny."
+            + (f" Your request: {req}" if req else ""))[:600]
+
+
+async def after_boundary(reason: str, owner_request: Any, run_id: Any, marker: str) -> str:
+    """'' when he allowed this act at the door; otherwise the refusal (unchanged, or saying he denied it)."""
+    if not reason:
+        return ""
+    rid = str(run_id or "")
+    seen = _BOUNDARY.setdefault(rid, {"allowed": set(), "denied": False}) if rid else {"allowed": set(), "denied": False}
+    if reason in seen["allowed"]:
+        return ""
+    if seen["denied"] or str(marker or "") not in ASKING_KINDS or not rid:
+        return reason
+    answer = await ask(rid, READ_CONTENT, "", None, owner_request, prompt=boundary_prompt(reason, owner_request), only=BOUNDARY_CHOICES)
+    if len(_BOUNDARY) > 500:
+        for old in list(_BOUNDARY)[:250]:
+            _BOUNDARY.pop(old, None)
+    if answer == "once":
+        seen["allowed"].add(reason)
+        return ""
+    seen["denied"] = True
+    return reason + " You did not allow it at the door."
 
 
 # ============================================================================================ the owner's words

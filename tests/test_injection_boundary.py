@@ -90,7 +90,7 @@ def test_the_prompt_labels_what_was_read_as_data():
 # ----------------------------------------------------------------------------- the chokepoint
 def test_the_boundary_sits_at_the_one_chokepoint_and_the_corpus_starts_empty_per_run():
     k = MAIN.index("async def runner_execute_tool(")
-    body = MAIN[k:k + 8000]
+    body = MAIN[k:k + 9000]   # 10bj GA1 (3): the ask-once line
     assert ('injection_boundary.check(safe_tool, args, get_observability_context().get("untrusted"), get_observability_context().get("owner_request"), '
             'get_observability_context().get("owner_scope"), get_observability_context().get("own"))') in body   # 11ev: plus the project's scope; 10bj GA1: and what it sent itself
     assert "payload = injection_boundary.refusal_reply(safe_tool, args, _ib)" in body and body.index("injection_boundary.check(") < body.index('f"{get_tool_runner_url()}/tool"')

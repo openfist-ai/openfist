@@ -11888,6 +11888,7 @@ async def runner_execute_tool(tool: str, args: Dict[str, Any], timeout_seconds: 
         return response
 
     _q_run, _q_words = get_observability_context().get("run_id") or "", get_observability_context().get("owner_request")
+    _ib = await permissions.after_boundary(_ib, _q_words, _q_run, run_marker.kind(get_observability_context()))   # 10bj GA1 (3): his run asks once instead of failing
     _perm = await permissions.before(str(get_memory_db_path()), safe_tool, args, _q_words, _q_run) if not _ib else None   # 11fa (was 11cu's one "are you sure?"): just once / always / deny / never
     if _perm:
         payload = _perm["reply"]
