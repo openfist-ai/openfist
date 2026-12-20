@@ -61,6 +61,11 @@ class EngineError(Exception):
     pass
 
 
+def say(line: str) -> None:
+    """A progress line, flushed (a host job's log is a pipe, which buffers)."""
+    print(line, flush=True)
+
+
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -115,7 +120,7 @@ def _open(url: str, start: int):
 
 
 def download(home: Path, url: str, dest: Path, size: int, sha256: str, what: str,
-             opener: Callable[[str, int], Any] = _open, log: Callable[[str], None] = print) -> Path:
+             opener: Callable[[str, int], Any] = _open, log: Callable[[str], None] = say) -> Path:
     """`url` to `dest`, checked against `size` and `sha256`; resumes `dest`.part. Egress line first."""
     if dest.exists() and dest.stat().st_size == size and sha256_of(dest) == sha256:
         return dest
@@ -297,7 +302,7 @@ def check_schema_answer(text: str) -> bool:
 
 
 def measure(manifest: Dict[str, Any], name: str, n_cpu_moe: Optional[int] = None, ctx: int = 8192,
-            home: Path = HOME, log: Callable[[str], None] = print) -> Dict[str, Any]:
+            home: Path = HOME, log: Callable[[str], None] = say) -> Dict[str, Any]:
     if name not in manifest.get("models", {}):
         raise EngineError(f"no model {name!r} in the manifest")
     model = manifest["models"][name]
@@ -368,8 +373,9 @@ def measure(manifest: Dict[str, Any], name: str, n_cpu_moe: Optional[int] = None
         r = _post(base + "/v1/chat/completions", {
             "messages": [{"role": "user", "content": "Plan the next step: open Notepad and type a shopping list. "
                                                     "Answer with the tool, its arguments and why."}],
-            "max_tokens": 200, "response_format": {"type": "json_schema",
-                                                   "json_schema": {"name": "step", "schema": PLANNER_SCHEMA}}})
+            "max_tokens": 200, "chat_template_kwargs": {"enable_thinking": False},
+            "response_format": {"type": "json_schema",
+                                "json_schema": {"name": "step", "schema": PLANNER_SCHEMA}}})
         text = r["choices"][0]["message"].get("content") or ""
         rec["schema"] = {"wall_s": round(time.monotonic() - t, 2), "valid": check_schema_answer(text),
                          "answer": text[:300]}
