@@ -1,0 +1,48 @@
+{
+  "_about": "PLAN 10bh LU3: every local inference engine and model file OpenFist may download, pinned by version, size and sha256. scripts/engines.py reads it; nothing outside this list comes down.",
+  "budget_gb": 300,
+  "engines": {
+    "llama.cpp": {
+      "version": "b13547",
+      "license": "MIT",
+      "server": "llama-server.exe",
+      "files": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13547/llama-b13547-bin-win-cuda-13.5-x64.zip",
+          "size": 240508177,
+          "sha256": "fa19c07d9f2c05aaf1c0c104a40d9fa00e1a76330e4d99c964fda2e64cdef7a8"
+        },
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13547/cudart-llama-bin-win-cuda-13.5-x64.zip",
+          "size": 426314199,
+          "sha256": "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"
+        }
+      ]
+    }
+  },
+  "models": {
+    "qwen3.8-flash-next-ud-q2_0": {
+      "about": "Qwen3.8 Flash Next 180B-A6B, unsloth's UD-Q2_0 GGUF (ungated)",
+      "engine": "llama.cpp",
+      "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+      "revision": "f5d175de2cf7f720d45d6064019a81fcf056e986",
+      "files": [
+        {
+          "path": "UD-Q2_0/Qwen3.8-Flash-Next-UD-Q2_0-00001-of-00003.gguf",
+          "size": 10946618,
+          "sha256": "38803c4e8d13077165aa9854502b3d4e7fef750e72a21d27a38ee42089f96ad6"
+        },
+        {
+          "path": "UD-Q2_0/Qwen3.8-Flash-Next-UD-Q2_0-00002-of-00003.gguf",
+          "size": 41738806688,
+          "sha256": "57af20207d5f18fa72fba503806d98d65f58ba3982fe55c89c6ed6e691471acc"
+        },
+        {
+          "path": "UD-Q2_0/Qwen3.8-Flash-Next-UD-Q2_0-00003-of-00003.gguf",
+          "size": 28800138432,
+          "sha256": "05716382c280d999b81afff92b2d527fadbfd926ac225ffdc273f2d1d13331c6"
+        }
+      ]
+    }
+  }
+}

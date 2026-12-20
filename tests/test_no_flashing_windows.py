@@ -55,6 +55,7 @@ GUARDED = [
     REPO / "host-control-agent" / "platform_backends" / "linux_backend.py",
     REPO / "host-control-agent" / "platform_backends" / "macos_backend.py",
     REPO / "scripts" / "install.py",
+    REPO / "scripts" / "engines.py",                    # 10bh LU3: llama-server and nvidia-smi through quiet_popen/quiet_run
     REPO / "scripts" / "selfimprove" / "loop.py",       # 11fr: the night cycle runs the bench and docker compose on the desktop
     REPO / "tests" / "conftest.py",                     # P4-E5: it hashes the tree with git on every full run
 ]

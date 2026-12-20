@@ -40,6 +40,7 @@ _do_commit.ps1
 .venv-host/
 .venv-trainer/
 .openfist-python/
+.openfist-engines/
 _to_delete/
 *.bak-*
 !REQUIREMENTS.md
