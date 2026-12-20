@@ -75,6 +75,7 @@ def test_the_tool_never_starts_a_session_it_was_refused(monkeypatch):
     started = []
     monkeypatch.setattr(A, "start", lambda wait_s=60, unattended=True: started.append(wait_s) or {"ok": True}, raising=False)
     monkeypatch.setattr(A, "read_status", lambda: {"state": "ended"})
+    monkeypatch.setattr(A, "signin", lambda: A.silent_signin(True, False), raising=False)   # LU2b's gate: its own test
     A.bind(lambda: {"level": "present"})
     out = A.agent_session_tool(A.AgentSessionArgs(action="start"))
     assert out["ok"] is False and "at the PC" in out["refused"] and started == []
@@ -165,6 +166,7 @@ def test_an_unattended_start_never_leaves_a_password_prompt_on_his_screen(monkey
     seen = {}
     monkeypatch.setattr(A, "start", lambda wait_s=60, unattended=True: seen.update(u=unattended) or {"ok": False}, raising=False)
     monkeypatch.setattr(A, "_presence", lambda: {"level": "away"})
+    monkeypatch.setattr(A, "signin", lambda: A.silent_signin(True, False), raising=False)   # LU2b's gate: its own test
     A.agent_session_tool(A.AgentSessionArgs(action="start"))
     assert seen["u"] is True
     monkeypatch.setattr(A, "_presence", lambda: {"level": "present"})
@@ -189,3 +191,51 @@ def test_the_verdict_says_when_a_start_waits_for_his_password():
     sess = {"state": "refused", "reason": "Windows asked for his password: an unattended start does not wait for it"}
     v = A.verdict(dict(WIN, check=OK_CHECK, session=sess, child_sessions_enabled=True))
     assert "password" in v and "agent_session.py start" in v
+
+
+# --------------------------------------------------------------------------- LU2b: no start raises a prompt it cannot pass
+def test_the_saved_signin_is_read_by_target_name_only():
+    assert A.saved_target("\nCurrently stored credentials for TERMSRV/localhost:\n\n    Target: Domain:target=TERMSRV/localhost\n"
+                          "    Type: Domain Password\n    User: PC\\someone\n")
+    assert not A.saved_target("\nCurrently stored credentials for TERMSRV/localhost:\n\n* NONE *\n")
+    assert not A.saved_target("    Target: Domain:target=TERMSRV/otherhost\n")
+    assert not A.saved_target("")
+    assert A.policy_covers(1, ["TERMSRV/localhost"]) and A.policy_covers(1, ["wsman/x", "TERMSRV/*"])
+    assert not A.policy_covers(1, ["wsman/x"]) and not A.policy_covers(None, ["TERMSRV/localhost"])
+    assert A.silent_signin(None, False)["silent"] is False                              # unknown is not saved
+    assert A.silent_signin(True, False)["silent"] and A.silent_signin(False, True)["silent"]
+
+
+def test_an_unattended_start_without_a_saved_signin_opens_nothing(monkeypatch):
+    """12-19: every unattended start put Windows' password prompt on his screen for about 3 s. With no saved sign-in
+    Windows always asks, so the tool refuses before any window opens; his own start (owner_asked) still goes."""
+    started = []
+    monkeypatch.setattr(A, "start", lambda wait_s=60, unattended=True: started.append(unattended) or {"ok": True}, raising=False)
+    monkeypatch.setattr(A, "signin", lambda: A.silent_signin(False, False), raising=False)
+    monkeypatch.setattr(A, "_presence", lambda: {"level": "away"})
+    out = A.agent_session_tool(A.AgentSessionArgs(action="start"))
+    assert out["ok"] is False and "agent_session.py setup" in out["refused"] and started == []
+    A.agent_session_tool(A.AgentSessionArgs(action="start", owner_asked=True))
+    assert started == [False]
+    monkeypatch.setattr(A, "signin", lambda: A.silent_signin(True, False), raising=False)
+    A.agent_session_tool(A.AgentSessionArgs(action="start"))
+    assert started == [False, True]
+    assert "playing" in A.start_refusal({"level": "playing"}, owner_asked=False, silent=False)  # his game still first
+
+
+def test_the_verdict_names_the_setup_step():
+    v = A.verdict(dict(WIN, check=OK_CHECK, session={}, child_sessions_enabled=True,
+                       signin=A.silent_signin(False, False)))
+    assert "agent_session.py setup" in v
+    v = A.verdict(dict(WIN, check=OK_CHECK, session={}, child_sessions_enabled=True, signin=A.silent_signin(True, False)))
+    assert "setup" not in v
+
+
+def test_setup_leaves_the_password_to_windows():
+    """11gh.4: his password goes into Windows' own prompt (cmdkey's console, `/pass` with no value), never into
+    OpenFist: no argument, file or pipe of ours carries it."""
+    import inspect
+    src = inspect.getsource(A)
+    body = src[src.index("    def setup()"):src.index("    def check(")]
+    assert '"/pass"]' in body and "CREATE_NEW_CONSOLE" in body and "capture_output" not in body and "input=" not in body
+    assert "getpass" not in src and "ClearTextPassword" not in src

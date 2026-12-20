@@ -206,6 +206,11 @@ def verdict(facts: Dict[str, Any]) -> str:
     sess = facts.get("session") or {}
     if sess.get("state") == "connected":
         return f"a child session is open (session {sess.get('child_session')}): LU2's host agent can start in it"
+    sign = facts.get("signin") or {}
+    if sign and not sign.get("silent"):
+        return ("no saved sign-in for the local connection: an unattended start would only raise Windows' password "
+                "prompt, so it is refused before any window opens; the owner runs `python "
+                "host-control-agent/agent_session.py setup` once (Windows' own prompt keeps his password)")
     if sess.get("state") == "refused" and "password" in str(sess.get("reason", "")):
         return ("the last unattended start met Windows' password prompt and gave up: a start waits for the owner "
                 "(he runs `python host-control-agent/agent_session.py start` and signs in once)")
@@ -234,6 +239,29 @@ def signout_target(status: Dict[str, Any], windows_child_id: int) -> int:
     return int(windows_child_id)
 
 
+# LU2b (1), logs first 2026-12-20: the 12-18 starts were not silent either. Windows' prompt (CredentialUIBroker) opened
+# at both and was answered 57 s and 9 s later; 12-19's were closed unanswered. Local account, no Windows Hello, no saved
+# credential for TERMSRV/localhost, no delegation policy naming it: every start asks. A silent start needs one of these.
+SIGNIN_TARGET = "TERMSRV/localhost"
+DELEGATION_KEY = r"SOFTWARE\Policies\Microsoft\Windows\CredentialsDelegation"
+DELEGATION_LISTS = ("AllowDefaultCredentials", "AllowDefCredentialsWhenNTLMOnly")
+
+
+def saved_target(cmdkey_list_output: str) -> bool:
+    """`cmdkey /list:TERMSRV/localhost` names a saved credential (target names only; cmdkey never prints a password)."""
+    return any("target" in line.lower() and SIGNIN_TARGET.lower() in line.lower()
+               for line in (cmdkey_list_output or "").splitlines())
+
+
+def policy_covers(enabled: Any, entries: list) -> bool:
+    """A default-credential delegation list that is on and names this PC's own connection (or every TERMSRV)."""
+    return bool(enabled) and any(str(e).strip().lower() in (SIGNIN_TARGET.lower(), "termsrv/*") for e in entries)
+
+
+def silent_signin(saved: Optional[bool], policy: bool) -> Dict[str, Any]:
+    return {"saved_credential": saved, "delegation_policy": bool(policy), "silent": bool(saved) or bool(policy)}
+
+
 def read_status() -> Dict[str, Any]:
     try:
         return json.loads(STATUS.read_text(encoding="utf-8-sig"))
@@ -245,7 +273,7 @@ if sys.platform == "win32":
     import ctypes
     import winreg
 
-    from quiet_spawn import quiet_popen, quiet_run
+    from quiet_spawn import CREATE_NEW_CONSOLE, quiet_popen, quiet_run
 
     def _reg(path: str, name: str) -> Any:
         try:
@@ -275,6 +303,34 @@ if sys.platform == "win32":
             pass
         return None
 
+    def signin() -> Dict[str, Any]:
+        """Whether the control can sign in without a prompt: a credential Windows keeps for TERMSRV/localhost, or a
+        default-credential delegation policy naming it. Read only; never a password."""
+        try:
+            r = quiet_run(["cmdkey", f"/list:{SIGNIN_TARGET}"], capture_output=True, text=True, timeout=20)
+            saved: Optional[bool] = saved_target(r.stdout or "")
+        except Exception:  # noqa: BLE001 -- unknown is not saved
+            saved = None
+        policy = False
+        for name in DELEGATION_LISTS:
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, DELEGATION_KEY + "\\" + name) as k:
+                    entries = [winreg.EnumValue(k, i)[1] for i in range(winreg.QueryInfoKey(k)[1])]
+            except OSError:
+                continue
+            policy = policy or policy_covers(_reg(DELEGATION_KEY, name), entries)
+        return silent_signin(saved, policy)
+
+    def setup() -> Dict[str, Any]:
+        """The owner's one setup step (11gh.4), from his own command line: Windows' cmdkey opens its own console and
+        asks for his password; Windows keeps it for TERMSRV/localhost. OpenFist never sees, types or stores it."""
+        user = os.environ.get("USERDOMAIN") or os.environ.get("COMPUTERNAME") or "."
+        user = user + "\\" + os.environ.get("USERNAME", "")
+        print("Windows asks for your Windows password in its own window (cmdkey); OpenFist never sees it.")
+        r = quiet_run(["cmdkey", f"/add:{SIGNIN_TARGET}", f"/user:{user}", "/pass"],
+                      creationflags=CREATE_NEW_CONSOLE, timeout=600)
+        return {"ok": r.returncode == 0, "signin": signin()}
+
     def check(timeout: float = 40.0) -> Dict[str, Any]:
         try:
             r = quiet_run(_args(CHECK), capture_output=True, text=True, timeout=timeout)
@@ -300,6 +356,8 @@ if sys.platform == "win32":
             "session": read_status(),
             # Step b reads it first: the remote desktop client stops drawing a minimized session unless this is 2.
             "suppress_when_minimized": suppress_when_minimized(),
+            # LU2b: whether a start can sign in without Windows' prompt (a saved sign-in or the delegation policy).
+            "signin": signin(),
         }
         if run_check:
             facts["check"] = check()
@@ -351,6 +409,12 @@ if sys.platform == "win32":
                                           "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}), encoding="utf-8")
         return {"ok": True, "was_running": was_running, "signed_out": sid or None}
 else:
+    def signin() -> Dict[str, Any]:
+        return silent_signin(False, False)
+
+    def setup() -> Dict[str, Any]:
+        return {"ok": False, "reason": verdict({"platform": sys.platform})}
+
     def probe(run_check: bool = True) -> Dict[str, Any]:
         facts: Dict[str, Any] = {"platform": sys.platform}
         facts["verdict"] = verdict(facts)
@@ -374,7 +438,7 @@ def bind(presence: Callable[[], Dict[str, Any]]) -> None:
     _presence = presence
 
 
-def start_refusal(presence: Dict[str, Any], owner_asked: bool) -> str:
+def start_refusal(presence: Dict[str, Any], owner_asked: bool, silent: bool = True) -> str:
     """Why `start` must not open its window now ('' = go). The window and a possible password prompt land on his
     screen: never while he plays, and while he is at the PC only when he asked for it himself. Unknown is not away."""
     level = str((presence or {}).get("level") or "")
@@ -385,6 +449,10 @@ def start_refusal(presence: Dict[str, Any], owner_asked: bool) -> str:
     if level != "away":
         return ("the owner is at the PC" if level == "present" else "the host could not say whether the owner is here") + \
             ": the first start opens a window and may ask for his Windows password; he starts it himself (owner_asked)"
+    if not silent:
+        # LU2b: with no saved sign-in Windows always asks; an unattended start would only put a prompt on his screen.
+        return ("no saved sign-in for the local connection: Windows would ask for his password; the owner runs "
+                "`python host-control-agent/agent_session.py setup` once")
     return ""
 
 
@@ -406,7 +474,8 @@ def agent_session_tool(a: AgentSessionArgs) -> Dict[str, Any]:
         return stop()
     presence = _presence() if _presence else {}
     seen = {k: presence.get(k) for k in ("level", "idle_seconds")}       # on the record: what start judged by
-    why = start_refusal(presence, a.owner_asked)
+    silent = True if a.owner_asked else bool(signin().get("silent"))
+    why = start_refusal(presence, a.owner_asked, silent)
     if why:
         return {"ok": False, "refused": why, "presence": seen, "session": read_status()}
     return dict(start(a.wait_s, unattended=not a.owner_asked), presence=seen)
@@ -415,7 +484,8 @@ def agent_session_tool(a: AgentSessionArgs) -> Dict[str, Any]:
 if __name__ == "__main__":
     act = (sys.argv[1:] or ["probe"])[0]
     # From the command line it is the owner's own start (10am.3): he may answer Windows' password prompt himself.
-    fn = {"probe": probe, "start": lambda: start(unattended=False), "stop": stop, "status": read_status}.get(act)
+    fn = {"probe": probe, "start": lambda: start(unattended=False), "stop": stop, "status": read_status,
+          "setup": setup}.get(act)
     if fn is None:
-        sys.exit("usage: agent_session.py probe|start|stop|status")
+        sys.exit("usage: agent_session.py probe|setup|start|stop|status")
     print(json.dumps(fn(), indent=1))
