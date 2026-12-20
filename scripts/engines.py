@@ -17,14 +17,16 @@ Commands (one result line, RESULT_MARK + JSON):
     python scripts/engines.py status
     python scripts/engines.py install <engine>     # e.g. llama.cpp
     python scripts/engines.py fetch <model>        # resumes a partial file; a long one runs as a detached host job
-    python scripts/engines.py measure <model> [--n-cpu-moe N] [--ctx N]
+    python scripts/engines.py measure <model> [--n-cpu-moe N] [--ctx N] [--card-free] [--load-mode M] [--moe-cache-fit]
                                                    # LU3 (b): llama-server on loopback; cold load, first answer,
                                                    # prefill and decode at OpenFist's median and p90 call, a
                                                    # schema-constrained answer, how fast the card comes back
 
 `measure` never runs in the night window (01:30-06:30 local), while his game has the card (`loop.py playing`) or while
 he is at the PC (the bench's away rule), each asked before it starts and between calls: the server stops at once. Its record goes to
-`.openfist-engines/measure/`.
+`.openfist-engines/measure/`. `--card-free` takes the models Ollama keeps on the card off it first (keep_alive 0, the
+same loopback address as the night's model swap) and loads each back afterwards with the time it had left; the other
+flags are passed to llama-server as they are.
 
 A file whose hash differs is deleted and the step fails; a fetch that would take the models past the manifest's budget
 (300 GB) is refused before anything comes down.
@@ -301,8 +303,52 @@ def check_schema_answer(text: str) -> bool:
             and obj["tool"] in props["tool"]["enum"] and isinstance(obj["args"], dict) and isinstance(obj["why"], str))
 
 
+def _ollama(path: str, body: Optional[Dict[str, Any]] = None, timeout: float = 15.0) -> Any:
+    """The model runtime on this PC (loopback): the night's own helper, so its address is read in one place."""
+    sys.path.insert(0, str(REPO / "scripts" / "selfimprove"))
+    import loop  # noqa: E402
+    return loop._ollama(path, body, timeout)
+
+
+def keep_for(expires_at: str, now: Optional[datetime.datetime] = None) -> Any:
+    """The keep_alive that gives a model back the time it had left: -1 (forever) past a year, else whole seconds."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    try:
+        stamp = datetime.datetime.fromisoformat(expires_at.split(".")[0].rstrip("Z") + "+00:00")
+    except (ValueError, AttributeError):
+        return "30m"
+    left = (stamp - now).total_seconds()
+    return -1 if left > 365 * 86400 else max(60, int(left))
+
+
+def free_card(log: Callable[[str], None] = say, ollama: Callable[..., Any] = None) -> List[Dict[str, Any]]:
+    """Every model Ollama keeps loaded off the card (keep_alive 0); returns what to load back ({model, keep})."""
+    ollama = ollama or _ollama
+    loaded = [{"model": m["name"], "keep": keep_for(m.get("expires_at", ""))}
+              for m in (ollama("/api/ps") or {}).get("models", [])]
+    for m in loaded:
+        ollama("/api/generate", {"model": m["model"], "keep_alive": 0}, timeout=120)
+        log(f"unloaded {m['model']} (keep_alive back to {m['keep']} afterwards)")
+    return loaded
+
+
+def give_back(loaded: List[Dict[str, Any]], log: Callable[[str], None] = say, ollama: Callable[..., Any] = None) -> List[str]:
+    """Load back what free_card took off; best effort, each failure named (the service loads on its first call anyway)."""
+    ollama = ollama or _ollama
+    failed = []
+    for m in loaded:
+        try:
+            ollama("/api/generate", {"model": m["model"], "keep_alive": m["keep"]}, timeout=600)
+            log(f"loaded {m['model']} back")
+        except Exception as exc:  # noqa: BLE001
+            failed.append(m["model"])
+            log(f"could not load {m['model']} back: {str(exc)[:120]}")
+    return failed
+
+
 def measure(manifest: Dict[str, Any], name: str, n_cpu_moe: Optional[int] = None, ctx: int = 8192,
-            home: Path = HOME, log: Callable[[str], None] = say) -> Dict[str, Any]:
+            home: Path = HOME, log: Callable[[str], None] = say, card_free_first: bool = False,
+            load_mode: Optional[str] = None, moe_cache_fit: bool = False) -> Dict[str, Any]:
     if name not in manifest.get("models", {}):
         raise EngineError(f"no model {name!r} in the manifest")
     model = manifest["models"][name]
@@ -326,12 +372,23 @@ def measure(manifest: Dict[str, Any], name: str, n_cpu_moe: Optional[int] = None
            "--no-webui", "--jinja", "--fit", "on"]
     if n_cpu_moe is not None:
         cmd += ["--n-cpu-moe", str(n_cpu_moe)]
+    if load_mode:
+        cmd += ["--load-mode", load_mode]
+    if moe_cache_fit:
+        cmd += ["--moe-cache-fit"]
+    loaded = free_card(log) if card_free_first else []
     rec: Dict[str, Any] = {"model": name, "engine": f"{model['engine']} {engine['version']}", "ctx": ctx,
-                           "n_cpu_moe": n_cpu_moe, "started": _now(), "gpu_before_mib": gpu_used_mib(), "calls": {}}
+                           "n_cpu_moe": n_cpu_moe, "load_mode": load_mode, "moe_cache_fit": moe_cache_fit,
+                           "card_freed": [m["model"] for m in loaded], "started": _now(),
+                           "gpu_before_mib": gpu_used_mib(), "calls": {}}
     server_log = out_dir / f"server-{stamp}.log"
     t0 = time.monotonic()
-    with open(server_log, "wb") as sl:
-        proc = quiet_popen(cmd, stdout=sl, stderr=subprocess.STDOUT, cwd=str(server.parent))
+    try:
+        with open(server_log, "wb") as sl:
+            proc = quiet_popen(cmd, stdout=sl, stderr=subprocess.STDOUT, cwd=str(server.parent))
+    except OSError:
+        give_back(loaded, log)
+        raise
     try:
         while True:
             if proc.poll() is not None:
@@ -389,6 +446,8 @@ def measure(manifest: Dict[str, Any], name: str, n_cpu_moe: Optional[int] = None
         while time.monotonic() - t < 120 and gpu_used_mib() > rec["gpu_before_mib"] + 512:
             time.sleep(1)
         rec["card_back_s"] = round(time.monotonic() - t, 1)
+        if loaded:
+            rec["given_back_failed"] = give_back(loaded, log)
         rec["server_log"] = server_log.name
         p90 = rec["calls"].get("p90", {}).get("wall_s")
         rec["p90_call_s"] = p90
@@ -404,6 +463,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("name", nargs="?")
     ap.add_argument("--n-cpu-moe", type=int, default=None)
     ap.add_argument("--ctx", type=int, default=8192)
+    ap.add_argument("--card-free", action="store_true", help="measure: Ollama's models off the card first, back after")
+    ap.add_argument("--load-mode", choices=["auto", "none", "mmap", "mlock", "mmap+mlock"], default=None)
+    ap.add_argument("--moe-cache-fit", action="store_true")
     args = ap.parse_args(argv)
     try:
         manifest = load_manifest()
@@ -412,7 +474,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         elif args.command == "fetch":
             result = fetch(manifest, args.name or "")
         elif args.command == "measure":
-            result = {"measure": measure(manifest, args.name or "", args.n_cpu_moe, args.ctx)}
+            result = {"measure": measure(manifest, args.name or "", args.n_cpu_moe, args.ctx,
+                                         card_free_first=args.card_free, load_mode=args.load_mode,
+                                         moe_cache_fit=args.moe_cache_fit)}
         else:
             result = {}
         result = dict(result, ok=True, status=status(manifest))

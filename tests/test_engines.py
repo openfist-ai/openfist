@@ -190,3 +190,49 @@ def test_the_prompt_is_about_the_size_asked():
     words = lambda text: len(text.split())  # noqa: E731  (a stand-in tokenizer)
     text = engines.prompt_of(1849, words)
     assert 1700 <= words(text) <= 1900
+
+
+def test_keep_for_gives_back_the_time_left():
+    import datetime as dt
+    now = dt.datetime(2026, 12, 20, 18, 0, tzinfo=dt.timezone.utc)
+    assert engines.keep_for("2319-04-01T18:31:05.91852488Z", now) == -1        # "Forever"
+    assert engines.keep_for("2026-12-20T18:30:00.5Z", now) == 1800
+    assert engines.keep_for("2026-12-20T17:00:00Z", now) == 60                 # already past: a minute, not zero
+    assert engines.keep_for("", now) == "30m"
+
+
+def test_card_free_unloads_each_model_and_gives_it_back():
+    calls = []
+
+    def ollama(path, body=None, timeout=15.0):
+        calls.append((path, body))
+        if path == "/api/ps":
+            return {"models": [{"name": "gemma4:26b", "expires_at": "2319-04-01T18:31:05Z"}]}
+        return {}
+    loaded = engines.free_card(lambda m: None, ollama)
+    assert loaded == [{"model": "gemma4:26b", "keep": -1}]
+    assert calls[1] == ("/api/generate", {"model": "gemma4:26b", "keep_alive": 0})
+    assert engines.give_back(loaded, lambda m: None, ollama) == []
+    assert calls[2] == ("/api/generate", {"model": "gemma4:26b", "keep_alive": -1})
+
+
+def test_give_back_names_a_model_it_could_not_load():
+    def ollama(path, body=None, timeout=15.0):
+        raise OSError("refused")
+    assert engines.give_back([{"model": "m", "keep": -1}], lambda m: None, ollama) == ["m"]
+
+
+def test_measure_frees_nothing_when_it_refuses(tmp_path, monkeypatch):
+    freed = []
+    monkeypatch.setattr(engines, "free_card", lambda *a, **k: freed.append(1) or [])
+    monkeypatch.setattr(engines, "in_night", lambda: True)
+    manifest = engines.load_manifest()
+    name = next(iter(manifest["models"]))
+    monkeypatch.setattr(engines, "status", lambda m, h=None: {"models": {name: True}})
+    eng = manifest["models"][name]["engine"]
+    server = engines.engine_dir(tmp_path, eng, manifest["engines"][eng]) / manifest["engines"][eng]["server"]
+    server.parent.mkdir(parents=True)
+    server.write_bytes(b"")
+    with pytest.raises(engines.EngineError, match="night"):
+        engines.measure(manifest, name, home=tmp_path, card_free_first=True)
+    assert freed == []
