@@ -43,6 +43,24 @@
           "sha256": "05716382c280d999b81afff92b2d527fadbfd926ac225ffdc273f2d1d13331c6"
         }
       ]
+    },
+    "qwen4-35b-a3b-ud-q4_k_m": {
+      "about": "Qwen4 35B-A3B, unsloth's UD-Q4_K_M GGUF (ungated, Apache-2.0): the planning tier's candidate beside gemma4 (PLAN 10bh LU3 (b) step (2))",
+      "engine": "llama.cpp",
+      "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+      "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+      "files": [
+        {
+          "path": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+          "size": 23664328800,
+          "sha256": "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433"
+        },
+        {
+          "path": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+          "size": 11520258240,
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+        }
+      ]
     }
   }
 }
