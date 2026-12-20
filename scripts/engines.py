@@ -22,8 +22,8 @@ Commands (one result line, RESULT_MARK + JSON):
                                                    # prefill and decode at OpenFist's median and p90 call, a
                                                    # schema-constrained answer, how fast the card comes back
 
-`measure` never runs in the night window (01:30-06:30 local) or while his game has the card (`loop.py playing`, asked
-before it starts and between calls: the server is stopped at once when he starts one). Its record goes to
+`measure` never runs in the night window (01:30-06:30 local), while his game has the card (`loop.py playing`) or while
+he is at the PC (the bench's away rule), each asked before it starts and between calls: the server stops at once. Its record goes to
 `.openfist-engines/measure/`.
 
 A file whose hash differs is deleted and the step fails; a fetch that would take the models past the manifest's budget
@@ -259,6 +259,14 @@ def card_free() -> bool:
     return quiet_run([sys.executable, "-B", str(loop), "playing"], capture_output=True, timeout=120).returncode == 0
 
 
+def owner_here() -> str:
+    """Why not now ('' = he is away): the bench's own presence rule (`run_bench.owner_back`; unknown is not away).
+    A 70 GB model fills the card and most of RAM, so his desktop would page: measure runs only while he is away."""
+    sys.path.insert(0, str(REPO / "scripts" / "bench"))
+    import run_bench  # noqa: E402  (the bench's presence helpers ask the host agent's owner_presence)
+    return run_bench.owner_back(run_bench.owner_presence(), None)
+
+
 def gpu_used_mib() -> int:
     out = quiet_run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
                     capture_output=True, text=True, timeout=30)
@@ -302,6 +310,9 @@ def measure(manifest: Dict[str, Any], name: str, n_cpu_moe: Optional[int] = None
         raise EngineError("the night window (01:30-06:30) belongs to the self-improvement night")
     if not card_free():
         raise EngineError("the card is his (a game, or lent): nothing started")
+    why = owner_here()
+    if why:
+        raise EngineError(f"{why}: nothing started")
     base = f"http://127.0.0.1:{PORT}"
     out_dir = home / "measure"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -340,8 +351,10 @@ def measure(manifest: Dict[str, Any], name: str, n_cpu_moe: Optional[int] = None
         _post(base + "/completion", {"prompt": "Say hello.", "n_predict": 8, "cache_prompt": False})
         rec["first_answer_s"] = round(time.monotonic() - t, 2)
         for label, (p_tokens, a_tokens) in CALLS.items():
-            if not card_free():
-                raise EngineError("he started a game: stopped")
+            why = "" if card_free() else "the card is his"
+            why = why or owner_here()
+            if why:
+                raise EngineError(f"{why}: stopped")
             t = time.monotonic()
             r = _post(base + "/completion", {"prompt": prompt_of(p_tokens, count), "n_predict": a_tokens,
                                              "ignore_eos": True, "cache_prompt": False})

@@ -154,7 +154,7 @@ def _ready(tmp_path):
     return m
 
 
-def test_measure_starts_nothing_in_the_night_or_while_the_card_is_his(tmp_path, monkeypatch):
+def test_measure_starts_nothing_in_the_night_while_the_card_is_his_or_he_is_here(tmp_path, monkeypatch):
     m = _ready(tmp_path)
     started = []
     monkeypatch.setattr(engines, "quiet_popen", lambda *a, **k: started.append(a))
@@ -164,6 +164,10 @@ def test_measure_starts_nothing_in_the_night_or_while_the_card_is_his(tmp_path, 
     monkeypatch.setattr(engines, "in_night", lambda now=None: False)
     monkeypatch.setattr(engines, "card_free", lambda: False)
     with pytest.raises(engines.EngineError, match="card"):
+        engines.measure(m, "m", home=tmp_path)
+    monkeypatch.setattr(engines, "card_free", lambda: True)
+    monkeypatch.setattr(engines, "owner_here", lambda: "the owner is at the PC")
+    with pytest.raises(engines.EngineError, match="at the PC"):
         engines.measure(m, "m", home=tmp_path)
     assert started == []
 
