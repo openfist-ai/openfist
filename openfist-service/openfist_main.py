@@ -1756,8 +1756,8 @@ def llm_cache_get(cache_key: str) -> Optional[Dict[str, Any]]:
 
 def llm_cache_set(cache_key: str, payload: Dict[str, Any]) -> None:
     cache_ttl = clamp_int(int(os.getenv("OPENFIST_LLM_CACHE_SECONDS", str(DEFAULT_LLM_CACHE_SECONDS))), 0, 3600)
-    if cache_ttl <= 0:
-        return
+    if cache_ttl <= 0 or not str((payload.get("message") or {}).get("content") or payload.get("response") or "").strip():
+        return   # LU3 (d2): an empty answer is a failed call, never replayed from the cache
 
     cache_max_items = clamp_int(
         int(os.getenv("OPENFIST_LLM_CACHE_MAX_ITEMS", str(DEFAULT_LLM_CACHE_MAX_ITEMS))),

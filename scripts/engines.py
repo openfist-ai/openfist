@@ -25,6 +25,9 @@ Commands (one result line, RESULT_MARK + JSON):
                                                    # (a split GGUF merged first; loopback only)
     python scripts/engines.py measure --ollama <tag> [--card-free]
                                                    # the same calls through that Ollama (gemma4 and a candidate)
+    python scripts/engines.py serve <model> [--port 11435] [--ctx 16384]
+                                                   # LU3 (d2): the model as lu3-<model> behind an Ollama-shaped
+                                                   # front on 127.0.0.1, other models passed through (engines_face.py)
 
 `measure` never runs in the night window (01:30-06:30 local), while his game has the card (`loop.py playing`) or while
 he is at the PC (the bench's away rule), each asked before it starts and between calls: the server stops at once. Its record goes to
@@ -655,12 +658,94 @@ def measure(manifest: Dict[str, Any], name: str, n_cpu_moe: Optional[int] = None
     return rec
 
 
+SERVE_PORT = 11435      # LU3 (d2): the Ollama-shaped front (engines_face.py), 127.0.0.1 only
+BACKEND_PORT = 11436    # its llama-server, 127.0.0.1 only (measure's is PORT)
+
+
+def port_taken(port: int) -> bool:
+    import socket
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+class LlamaBackend:
+    """One llama-server for `serve`: started on first use, stopped by the front (engines_face.Face)."""
+
+    def __init__(self, server: Path, model_file: Path, ctx: int, log_dir: Path, log: Callable[[str], None] = say,
+                 port: int = BACKEND_PORT):
+        self.server, self.model_file, self.ctx, self.log_dir, self.log, self.port = server, model_file, ctx, log_dir, log, port
+        self.proc: Any = None
+        self.base = f"http://127.0.0.1:{port}"
+
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self) -> None:
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = self.log_dir / f"server-{time.strftime('%Y%m%d-%H%M%S')}.log"
+        cmd = [str(self.server), "-m", str(self.model_file), "-c", str(self.ctx), "--host", "127.0.0.1",
+               "--port", str(self.port), "--no-webui", "--jinja", "--fit", "on"]
+        with open(log_path, "wb") as sl:
+            self.proc = quiet_popen(cmd, stdout=sl, stderr=subprocess.STDOUT, cwd=str(self.server.parent))
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 900:
+            if self.proc.poll() is not None:
+                raise EngineError(f"llama-server ended (exit {self.proc.returncode}) while loading; see {log_path.name}")
+            try:
+                with urllib.request.urlopen(self.base + "/health", timeout=5) as r:
+                    if r.status == 200:
+                        return
+            except (OSError, ValueError):
+                pass
+            time.sleep(1)
+        self.stop()
+        raise EngineError("llama-server not ready after 15 minutes")
+
+    def stop(self) -> None:
+        if self.proc is None:
+            return
+        self.proc.terminate()
+        try:
+            self.proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        self.proc = None
+
+    def chat(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        return _post(self.base + "/v1/chat/completions", body, timeout=1800)
+
+
+def serve(manifest: Dict[str, Any], name: str, port: int = SERVE_PORT, ctx: int = 16384, home: Path = HOME,
+          log: Callable[[str], None] = say) -> Dict[str, Any]:
+    """LU3 (d2): the model behind an Ollama-shaped front on 127.0.0.1:<port> until the job stops (engines_face.py)."""
+    import engines_face  # noqa: E402  (beside this file)
+    if name not in manifest.get("models", {}):
+        raise EngineError(f"no model {name!r} in the manifest")
+    model = manifest["models"][name]
+    engine = manifest["engines"][model["engine"]]
+    server = engine_dir(home, model["engine"], engine) / engine["server"]
+    if not server.exists() or not status(manifest, home)["models"].get(name):
+        raise EngineError(f"{name}: install the engine and fetch the model first")
+    for p in (port, BACKEND_PORT):
+        if port_taken(p):
+            raise EngineError(f"127.0.0.1:{p} is already in use on this PC: nothing started")
+    backend = LlamaBackend(server, inside(home / "models" / name, model["files"][0]["path"]), ctx, home / "serve", log)
+    size = sum(int(f.get("size") or 0) for f in model["files"])
+    face = engines_face.Face(ollama_tag(name), size, backend, engines_face.http_upstream(_ollama_base()),
+                             card_free=card_free, free_card=lambda: free_card(log), log=log,
+                             give_back=lambda taken: give_back(taken, log))
+    engines_face.serve_forever(face, port, log)
+    return {"served": ollama_tag(name), "port": port}
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["status", "install", "fetch", "measure", "ollama"])
+    ap.add_argument("command", choices=["status", "install", "fetch", "measure", "ollama", "serve"])
     ap.add_argument("name", nargs="?")
     ap.add_argument("--n-cpu-moe", type=int, default=None)
-    ap.add_argument("--ctx", type=int, default=8192)
+    ap.add_argument("--ctx", type=int, default=None, help="measure: 8192; serve: 16384")
+    ap.add_argument("--port", type=int, default=SERVE_PORT, help="serve: the front's port (127.0.0.1)")
     ap.add_argument("--card-free", action="store_true", help="measure: Ollama's models off the card first, back after")
     ap.add_argument("--load-mode", choices=["auto", "none", "mmap", "mlock", "mmap+mlock"], default=None)
     ap.add_argument("--moe-cache-fit", action="store_true")
@@ -672,12 +757,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             result = install(manifest, args.name or "")
         elif args.command == "fetch":
             result = fetch(manifest, args.name or "")
+        elif args.command == "serve":
+            result = serve(manifest, args.name or "", args.port, args.ctx or 16384)
         elif args.command == "ollama":
             result = to_ollama(manifest, args.name or "")
         elif args.command == "measure" and args.ollama:
-            result = {"measure": measure_ollama(args.name or "", card_free_first=args.card_free, ctx=args.ctx)}
+            result = {"measure": measure_ollama(args.name or "", card_free_first=args.card_free, ctx=args.ctx or 8192)}
         elif args.command == "measure":
-            result = {"measure": measure(manifest, args.name or "", args.n_cpu_moe, args.ctx,
+            result = {"measure": measure(manifest, args.name or "", args.n_cpu_moe, args.ctx or 8192,
                                          card_free_first=args.card_free, load_mode=args.load_mode,
                                          moe_cache_fit=args.moe_cache_fit)}
         else:
