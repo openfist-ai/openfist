@@ -204,16 +204,14 @@ def scoreboard(db: Any, weeks: int = 4, now: Optional[datetime] = None) -> List[
     return out
 
 
-_HANDS_OFF_CLASSES = frozenset(p.split(".")[0] for p in self_improve.BENCH_HANDS_OFF)
-
-
 def _hard_rate(baseline: Any) -> Optional[Dict[str, int]]:
-    """10bk NT1 (5): the hard set's tasks (every class outside the hands-off set) in a night's baseline, both sets."""
+    """10bk NT1 (5): the hard set's tasks in a night's baseline, both sets, as the night counted them
+    (`loop.bench_summary`'s `hard`, by task id: `self_improve.is_hard_task`). A night before NT1 has none."""
     passed = total = 0
     for part in ((baseline or {}).get("fixed"), (baseline or {}).get("heldout")):
-        for cls, pt in ((part or {}).get("per_class") or {}).items():
-            if str(cls) not in _HANDS_OFF_CLASSES and isinstance(pt, (list, tuple)) and len(pt) == 2:
-                passed, total = passed + int(pt[0] or 0), total + int(pt[1] or 0)
+        pt = (part or {}).get("hard")
+        if isinstance(pt, (list, tuple)) and len(pt) == 2:
+            passed, total = passed + int(pt[0] or 0), total + int(pt[1] or 0)
     return {"passed": passed, "total": total} if total else None
 
 

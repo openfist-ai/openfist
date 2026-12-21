@@ -430,9 +430,17 @@ def test_the_scheduler_knows_the_night_by_his_words_without_taking_the_benchs():
 # --------------------------------------------------------------------------- 10bk NT1 (4), (5)
 HARD_NIGHT = {"state": "nothing_to_try", "summary": "no setting answers", "proposals": [],
               "baseline": {"fixed": {"passed": 40, "total": 44, "failed": ["desktop.word_save", "desktop.excel", "browser.tab", "desktop.paint"],
-                                     "per_class": {"files": [10, 10], "office": [2, 5], "browser": [2, 3]}},
+                                     "per_class": {"files": [10, 10], "office": [2, 5], "browser": [2, 3]}, "hard": [4, 8]},
                            "heldout": {"passed": 18, "total": 20, "failed": ["held.editor_type", "held.open_close"],
-                                       "per_class": {"info": [16, 16], "desktop_control": [2, 4]}}}}
+                                       "per_class": {"info": [16, 16], "desktop_control": [2, 4]}, "hard": [2, 4]}}}
+
+
+def test_the_hard_set_is_counted_by_task_id_never_by_class_name():
+    """Live 12-21: a hands-off night's classes (artifact_generation, file_crud) read as 'hard 15/15' by class name."""
+    import self_improve as si
+    assert si.is_hard_task("desktop.notepad_type") and si.is_hard_task("browser.tab") and si.is_hard_task("gen.editor_type.004")
+    assert not any(si.is_hard_task(t) for t in ("files.x", "artifact.chart", "gen.file_create.001", "skills.open_app_steps"))
+    assert S._hard_rate({"fixed": {"per_class": {"artifact_generation": [15, 15]}}}) is None
 
 
 def test_a_night_is_one_line_in_updates_saying_what_failed_tried_and_kept():

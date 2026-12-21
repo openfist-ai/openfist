@@ -316,7 +316,9 @@ def bench_summary(report: Dict[str, Any]) -> Dict[str, Any]:
         agg = per_class.setdefault(t["class"], [0, 0])
         agg[0] += 1 if t["ok"] else 0
         agg[1] += 1
+    hard = [(tid, t) for tid, t in tasks.items() if si.is_hard_task(tid)]      # 10bk NT1 (5): the hard set's rate
     return {"passed": sum(1 for t in tasks.values() if t["ok"]), "total": len(tasks), "per_class": per_class,
+            "hard": [sum(1 for _, t in hard if t["ok"]), len(hard)],
             "failed": sorted(k for k, t in tasks.items() if not t["ok"]), "wall_s": round(wall, 1),
             "label": str(report.get("label") or "")}
 

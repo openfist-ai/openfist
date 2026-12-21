@@ -192,3 +192,10 @@ def test_a_hard_bench_runs_on_through_its_own_input(monkeypatch, tmp_path, hard,
             L.run_bench("si-base", 1, None, watch, lambda m: None, poll_s=0.0)
     else:
         assert L.run_bench("si-base", 1, None, watch, lambda m: None, poll_s=0.0)["_saved"] == str(out)
+
+
+def test_the_nights_summary_counts_the_hard_set_by_task_id():
+    rows = [{"task": "desktop.a", "class": "office", "passed": False}, {"task": "browser.b", "class": "browser", "passed": True},
+            {"task": "gen.open_close.002", "class": "desktop_control", "passed": True},
+            {"task": "artifact.c", "class": "artifact_generation", "passed": True}]
+    assert L.bench_summary({"results": rows})["hard"] == [2, 3]

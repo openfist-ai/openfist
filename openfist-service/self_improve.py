@@ -98,6 +98,13 @@ HELDOUT_COUNT = 8
 NIGHT_HARD: Tuple[str, ...] = ("desktop.*", "browser.*")
 HELDOUT_HARD_TEMPLATES: Tuple[str, ...] = ("editor_type", "open_close", "new_tab_safety")
 HELDOUT_HARD_COUNT = 4
+
+
+def is_hard_task(task_id: str) -> bool:
+    """10bk NT1 (5): one rule for "the hard set" -- by task id (the bench's class names are not its id prefixes)."""
+    import fnmatch
+    tid = str(task_id or "")
+    return any(fnmatch.fnmatchcase(tid, p) for p in NIGHT_HARD) or any(tid.startswith(f"gen.{t}.") for t in HELDOUT_HARD_TEMPLATES)
 # 11gi.1: a task that passed its last RETIRE_RUNS night runs (the newest within RETIRE_FRESH_DAYS) teaches nothing and is
 # skipped, except on the week's first night, when everything runs and a retired task that broke comes back.
 RETIRE_RUNS = 7
