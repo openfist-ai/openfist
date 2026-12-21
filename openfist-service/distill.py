@@ -318,7 +318,8 @@ def action_of(text: Any) -> str:
     if isinstance(data, dict):
         if data.get("action"):
             return str(data["action"]).strip().lower()
-        steps = data.get("steps") or data.get("plan") or []
+        # the planner's own key is plan_steps (llm_client); without it every planner answer read as "no decision"
+        steps = data.get("plan_steps") or data.get("steps") or data.get("plan") or []
         if isinstance(steps, list) and steps and isinstance(steps[0], dict):
             return str(steps[0].get("tool") or steps[0].get("action") or "").strip().lower()
     return ""

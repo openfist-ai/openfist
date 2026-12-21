@@ -25,18 +25,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "openfist-service"))
-sys.path.append(str(Path(__file__).resolve().parent))   # trainer.py, beside this file (after the service: its distill wins)
+sys.path.append(str(Path(__file__).resolve().parent))   # trainer.py, service_db.py, beside this file
+import service_db  # noqa: E402
+service_db.add_service_path()   # first, so the service's distill wins over this file (inside the container too)
 import distill  # noqa: E402
 
 
-def _db(arg: str) -> Path:
-    if arg:
-        return Path(arg)
-    for p in (REPO / "data" / "openfist.db", Path("/data/openfist.db")):
-        if p.is_file():
-            return p
-    return REPO / "data" / "openfist.db"
+def _db(arg: str) -> Optional[Path]:
+    return service_db.find_db(arg)
 
 
 def _ollama_chat(model: str, messages: List[Dict[str, Any]], url: str) -> str:
@@ -57,6 +53,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--ollama", default=os.getenv("OPENFIST_OLLAMA_URL", "http://127.0.0.1:11434"))
     a = ap.parse_args(argv)
     db = _db(a.db)
+    if db is None:
+        print(service_db.no_db("distill.py " + a.command))
+        return 2
     if a.command == "status":
         print(distill.render(distill.status(db)))
         return 0
