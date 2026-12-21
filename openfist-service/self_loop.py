@@ -189,6 +189,7 @@ def scoreboard(db: Any, weeks: int = 4, now: Optional[datetime] = None) -> List[
                     if _table(conn, "corrections") else 0)
             out.append({
                 "week": start.strftime("%Y-%m-%d"),
+                "nights": night_week(conn, lo, hi),
                 "bench": _bench_week(conn, lo, hi, heldout=False),
                 "heldout": _bench_week(conn, lo, hi, heldout=True),
                 "requests": len(runs),
@@ -201,6 +202,67 @@ def scoreboard(db: Any, weeks: int = 4, now: Optional[datetime] = None) -> List[
                              for c, rs in sorted(by.items(), key=lambda kv: -len(kv[1]))},
             })
     return out
+
+
+_HANDS_OFF_CLASSES = frozenset(p.split(".")[0] for p in self_improve.BENCH_HANDS_OFF)
+
+
+def _hard_rate(baseline: Any) -> Optional[Dict[str, int]]:
+    """10bk NT1 (5): the hard set's tasks (every class outside the hands-off set) in a night's baseline, both sets."""
+    passed = total = 0
+    for part in ((baseline or {}).get("fixed"), (baseline or {}).get("heldout")):
+        for cls, pt in ((part or {}).get("per_class") or {}).items():
+            if str(cls) not in _HANDS_OFF_CLASSES and isinstance(pt, (list, tuple)) and len(pt) == 2:
+                passed, total = passed + int(pt[0] or 0), total + int(pt[1] or 0)
+    return {"passed": passed, "total": total} if total else None
+
+
+def _night_result(row: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        res = json.loads(row.get("result_json") or "{}")
+    except (TypeError, ValueError):
+        res = {}
+    return res if isinstance(res, dict) else {}
+
+
+def night_week(conn: sqlite3.Connection, lo: str, hi: str) -> Dict[str, Any]:
+    """10bk NT1 (5), 11gi.2: the week's nights -- how many ran, how many had failures to work on, how many tried a
+    change, how many kept one, and the hard set's pass rate on the newest night that ran it. A week that kept nothing
+    says so."""
+    out: Dict[str, Any] = {"nights": 0, "with_failures": 0, "tried": 0, "kept": 0, "hard": None}
+    if not _table(conn, "self_improve_nights"):
+        return out
+    rows = conn.execute("SELECT status, result_json FROM self_improve_nights WHERE mode='night' AND armed_at >= ? AND armed_at < ? "
+                        "ORDER BY id", (lo, hi)).fetchall()
+    for status, rj in rows:
+        res = _night_result({"result_json": rj})
+        base = res.get("baseline") or {}
+        out["nights"] += 1
+        if any(((base.get(k) or {}).get("failed")) for k in ("fixed", "heldout")):
+            out["with_failures"] += 1
+        if res.get("proposals") or status in ("kept", "reverted"):
+            out["tried"] += 1
+        out["kept"] += 1 if status == "kept" else 0
+        out["hard"] = _hard_rate(base) or out["hard"]
+    return out
+
+
+def night_line(result: Dict[str, Any]) -> str:
+    """10bk NT1 (4), 11gi.4: one line a night in Updates -- what failed, what it tried, what it kept. The bench's runs
+    never reach his chat; this line is all of it he sees."""
+    state = str(result.get("state") or "")
+    if state in ("yielded", "skipped", "failed", "lost"):
+        return f"Last night's self-improvement: {state} ({str(result.get('summary') or '')[:140]})"
+    base = result.get("baseline") or {}
+    failed = [t for k in ("fixed", "heldout") for t in ((base.get(k) or {}).get("failed") or [])]
+    total = sum(int((base.get(k) or {}).get("total") or 0) for k in ("fixed", "heldout"))
+    hard = _hard_rate(base)
+    what = (f"{len(failed)} of {total} tests failed" + (f" ({', '.join(failed[:3])}{', ...' if len(failed) > 3 else ''})" if failed else "")
+            if total else "nothing measured")
+    what += f"; the hard set {hard['passed']}/{hard['total']}" if hard else ""
+    tried = ", ".join(f"{p.get('knob')} {p.get('from')}->{p.get('to')}" for p in (result.get("proposals") or []) if isinstance(p, dict))
+    kept = "kept it" if state == "kept" else ("kept nothing" if tried else "")
+    return (f"Last night's self-improvement: {what}; " + (f"tried {tried[:160]}, {kept}" if tried else "nothing to try, kept nothing"))[:400]
 
 
 def _rate(b: Optional[Dict[str, Any]]) -> str:
@@ -233,6 +295,11 @@ def render_scoreboard(rows: List[Dict[str, Any]], nights: Optional[List[Dict[str
         share = "-" if w["no_model_share"] is None else f"{w['no_model_share']:.0%}"
         lines.append(f"- Week of {w['week']}: bench {_rate(w['bench'])}, held-out {_rate(w['heldout'])}; {w['requests']} request(s), "
                      f"{w['answered_well']} answered well, {share} with no model call; {w['corrections']} correction(s).")
+        n = w.get("nights") or {}
+        if n.get("nights"):
+            hard = f"; the hard set {_rate(n['hard'])}" if n.get("hard") else ""
+            lines.append(f"    Nights: {n['nights']} ran, {n['with_failures']} had failures to work on, {n['tried']} tried a change, "
+                         f"{n['kept']} kept{' (nothing improved on its own this week)' if not n['kept'] else ''}{hard}.")
         for cls, v in list(w["by_class"].items())[:5]:
             lines.append(f"    {cls}: {v['n']} request(s), {v['steps']:g} steps, {v['calls']:g} model calls, {v['seconds']:g} s (median)")
     if nights:
@@ -578,6 +645,8 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
         ledger.tray_open(db, "note", held[0], detail=held[1], say="how are you improving", source="self")
     elif state == "failed":
         ledger.tray_open(db, "check_failed", "The self-improvement night failed", detail=summary, say="how are you improving", source="self")
+    elif mode == "night":                 # 10bk NT1 (4): every other night is one line in Updates, never his chat
+        ledger.tray_open(db, "note", night_line(result)[:200], detail=night_line(result), say="how are you improving", source="self")
     return {"ok": state != "failed", "state": state, "summary": summary}
 
 

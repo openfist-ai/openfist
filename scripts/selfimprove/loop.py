@@ -536,11 +536,17 @@ class PresenceWatch:
         self.present_streak = 0
         self.why = ""
 
-    def back(self) -> bool:
+    def back(self, own_input: bool = False) -> bool:
+        """`own_input`: the bench is driving the desktop itself (10bk NT1's hard classes), so input is no sign of him and
+        only `playing` counts here; the bench's own --away-only rule (input newer than its last act) decides between
+        tasks. The first hard night (12-21) stopped itself after two minutes on its own typing."""
         level = str((self.ask() or {}).get("level") or "")
         if level == "playing":
             self.why = "the owner started playing"
             return True
+        if own_input:
+            self.present_streak = 0
+            return False
         self.present_streak = self.present_streak + 1 if level == "present" else 0
         if self.present_streak >= 2:
             self.why = "the owner is back at the keyboard"
@@ -578,7 +584,7 @@ def run_bench(label: str, repeats: int, tasks: Optional[Path], watch: Optional[P
         time.sleep(1.0)
         if watch is not None and time.time() - last >= poll_s:
             last = time.time()
-            if watch.back():
+            if watch.back(own_input=sel.hard):   # 10bk NT1: its own typing is not him coming back
                 proc.terminate()
                 try:
                     proc.wait(timeout=20)

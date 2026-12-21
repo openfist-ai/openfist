@@ -150,3 +150,45 @@ def test_the_bench_never_writes_into_his_chat():
     posts = re.findall(r"httpx\.post\([^\n]*?/api/agent\"[^\n]*", src)
     assert posts and not any("conversation" in p for p in posts)
     assert "conversation_id" not in src
+
+
+def test_the_benchs_own_typing_never_reads_as_him_coming_back():
+    """10bk NT1, the first hard night (12-21): the watcher saw the bench's own desktop input as 'present' twice and
+    stopped the night after two minutes. On a hard night only `playing` stops it mid-task; the bench's own
+    --away-only rule (input newer than its last act) decides between tasks."""
+    w = L.PresenceWatch(lambda: {"level": "present"})
+    assert not w.back(own_input=True) and not w.back(own_input=True) and not w.back(own_input=True)
+    assert L.PresenceWatch(lambda: {"level": "playing"}).back(own_input=True)
+    w = L.PresenceWatch(lambda: {"level": "present"})
+    assert not w.back() and w.back()
+
+
+class SlowProc(FakeProc):
+    def __init__(self, text, polls):
+        super().__init__(text)
+        self.polls = polls
+
+    def poll(self):
+        self.polls -= 1
+        return None if self.polls > 0 else 0
+
+    def terminate(self):
+        self.polls = 0
+
+    def wait(self, timeout=None):
+        return 0
+
+
+@pytest.mark.parametrize("hard,yields", [(True, False), (False, True)])
+def test_a_hard_bench_runs_on_through_its_own_input(monkeypatch, tmp_path, hard, yields):
+    out = tmp_path / "r.json"
+    out.write_text(json.dumps(report({"a": True})))
+    monkeypatch.setattr(L, "_SELECTION", L.NightSelection(hard))
+    monkeypatch.setattr(L, "quiet_popen", lambda cmd, **kw: SlowProc(f"Saved {out}\n", 4))
+    monkeypatch.setattr(L.time, "sleep", lambda s: None)
+    watch = L.PresenceWatch(lambda: {"level": "present"})
+    if yields:
+        with pytest.raises(L.Yielded):
+            L.run_bench("si-base", 1, None, watch, lambda m: None, poll_s=0.0)
+    else:
+        assert L.run_bench("si-base", 1, None, watch, lambda m: None, poll_s=0.0)["_saved"] == str(out)

@@ -425,3 +425,46 @@ def test_the_scheduler_knows_the_night_by_his_words_without_taking_the_benchs():
     assert scheduler.parse_schedule_request("improve yourself every night at 3")["target"] == S.ACTION
     assert scheduler.parse_schedule_request("run the self-improvement every night")["hour"] == 2
     assert scheduler.parse_schedule_request("run the bench every night at 2")["target"] == "bench.nightly"
+
+
+# --------------------------------------------------------------------------- 10bk NT1 (4), (5)
+HARD_NIGHT = {"state": "nothing_to_try", "summary": "no setting answers", "proposals": [],
+              "baseline": {"fixed": {"passed": 40, "total": 44, "failed": ["desktop.word_save", "desktop.excel", "browser.tab", "desktop.paint"],
+                                     "per_class": {"files": [10, 10], "office": [2, 5], "browser": [2, 3]}},
+                           "heldout": {"passed": 18, "total": 20, "failed": ["held.editor_type", "held.open_close"],
+                                       "per_class": {"info": [16, 16], "desktop_control": [2, 4]}}}}
+
+
+def test_a_night_is_one_line_in_updates_saying_what_failed_tried_and_kept():
+    line = S.night_line(HARD_NIGHT)
+    assert "6 of 64 tests failed" in line and "desktop.word_save" in line and ", ..." in line
+    assert "the hard set 6/12" in line and "nothing to try, kept nothing" in line
+    tried = dict(HARD_NIGHT, state="reverted", proposals=[{"knob": "OPENFIST_X", "from": 3, "to": 5}])
+    assert "tried OPENFIST_X 3->5, kept nothing" in S.night_line(tried)
+    assert "kept it" in S.night_line(dict(tried, state="kept"))
+    assert S.night_line({"state": "yielded", "summary": "the owner is playing"}).endswith("yielded (the owner is playing)")
+
+
+def test_the_week_measures_nights_failures_tries_kept_and_the_hard_set(tmp_path, fresh):
+    db = tmp_path / "of.db"
+    S.arm(db, now=NOW)
+    S.arm(db, mode="ship", now=NOW)
+    import sqlite_conn
+    with sqlite_conn.connect(db) as c:
+        c.execute("UPDATE self_improve_nights SET status='nothing_to_try', result_json=? WHERE mode='night'", (json.dumps(HARD_NIGHT),))
+    this = S.scoreboard(db, weeks=1, now=NOW)[0]
+    assert this["nights"] == {"nights": 1, "with_failures": 1, "tried": 0, "kept": 0, "hard": {"passed": 6, "total": 12}}
+    text = S.render_scoreboard([this])
+    assert "Nights: 1 ran, 1 had failures to work on, 0 tried a change, 0 kept (nothing improved on its own this week); the hard set 6/12." in text
+
+
+def test_a_night_that_kept_nothing_still_leaves_its_line_in_updates(tmp_path, fresh):
+    db = tmp_path / "of.db"
+    S.arm(db, now=NOW)
+    ports = Ports(db)
+    run(S.tick(db, ports, now=NOW))
+    ports.log_text = S.RESULT_MARK + json.dumps(HARD_NIGHT) + "\n"
+    assert run(S.tick(db, ports, now=NOW + timedelta(minutes=30)))["state"] == "nothing_to_try"
+    import ledger
+    items = [t for t in ledger.tray_items(str(db)) if t["title"].startswith("Last night's self-improvement")]
+    assert len(items) == 1 and items[0]["kind"] == "note" and "the hard set 6/12" in items[0]["detail"]
