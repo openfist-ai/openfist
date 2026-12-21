@@ -292,3 +292,14 @@ def pytest_collection_modifyitems(session: Any, config: Any, items: Any) -> None
         print(f"\n=== pre-push: {len(chosen)} tests in {len(scope)} files this change can reach "
               f"({len(dropped)} others left to the release sync's full run; OPENFIST_PREPUSH_SCOPE=full runs all) ===")
 
+
+
+@pytest.fixture(autouse=True)
+def _night_runs_hands_off(monkeypatch):
+    """10bk NT1: the night's set is decided once per process from this PC's desktop (scripts/selfimprove/loop.py's
+    night_selection). A test never reads the real desktop or bench history: it starts from the hands-off set, and a
+    test of the choice itself passes `now` (and fakes) explicitly."""
+    mod = sys.modules.get("loop")
+    if mod is not None and hasattr(mod, "NightSelection"):
+        monkeypatch.setattr(mod, "_SELECTION", mod.NightSelection(False, why="tests"))
+    yield

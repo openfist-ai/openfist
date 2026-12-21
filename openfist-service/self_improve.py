@@ -92,6 +92,40 @@ BENCH_SKIP_HANDS_OFF: Tuple[str, ...] = ("skills.open_app_steps", "skills.clipbo
 # the hands-off templates only, with a seed that changes each month (the set rotates; within a month it is fixed).
 HELDOUT_TEMPLATES: Tuple[str, ...] = ("file_create", "file_append", "read_back", "arithmetic", "python_script")
 HELDOUT_COUNT = 8
+# 11gi / 10bk NT1: the night also works on what OpenFist fails at -- the classes that drive apps and the browser. They
+# run only while the owner is away and the desktop session takes input; their held-out variants come from task_gen's
+# desktop templates, in a file of their own so the hands-off held-out set stays as it was.
+NIGHT_HARD: Tuple[str, ...] = ("desktop.*", "browser.*")
+HELDOUT_HARD_TEMPLATES: Tuple[str, ...] = ("editor_type", "open_close", "new_tab_safety")
+HELDOUT_HARD_COUNT = 4
+# 11gi.1: a task that passed its last RETIRE_RUNS night runs (the newest within RETIRE_FRESH_DAYS) teaches nothing and is
+# skipped, except on the week's first night, when everything runs and a retired task that broke comes back.
+RETIRE_RUNS = 7
+RETIRE_FRESH_DAYS = 8
+RETIRE_KEEP_AT_LEAST = 5
+
+
+def retired_tasks(history: Sequence[Tuple[datetime, Dict[str, Any]]], now: datetime, candidates: Iterable[str]) -> List[str]:
+    """The tasks the night skips (11gi.1): every one of a task's last RETIRE_RUNS appearances in the night's base bench
+    passed (each repeat), and the newest is fresh. `history` is (when, bench report) pairs; at least RETIRE_KEEP_AT_LEAST
+    of `candidates` always stay, so the night never runs an empty set."""
+    seen: Dict[str, List[Tuple[datetime, bool]]] = {}
+    for when, report in history:
+        per: Dict[str, bool] = {}
+        for r in (report or {}).get("results") or []:
+            tid = str(r.get("task") or "")
+            if tid:
+                per[tid] = per.get(tid, True) and bool(r.get("passed"))
+        for tid, ok in per.items():
+            seen.setdefault(tid, []).append((when, ok))
+    pool = list(dict.fromkeys(candidates))
+    out: List[str] = []
+    for tid in pool:
+        runs = sorted(seen.get(tid) or [], key=lambda x: x[0])[-RETIRE_RUNS:]
+        if len(runs) == RETIRE_RUNS and all(ok for _, ok in runs) and (now - runs[-1][0]).total_seconds() <= RETIRE_FRESH_DAYS * 86400:
+            out.append(tid)
+    room = max(0, len(pool) - RETIRE_KEEP_AT_LEAST)
+    return out[:room]
 
 
 def heldout_seed(year: int, month: int) -> int:
