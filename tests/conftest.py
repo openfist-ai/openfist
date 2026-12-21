@@ -303,3 +303,23 @@ def _night_runs_hands_off(monkeypatch):
     if mod is not None and hasattr(mod, "NightSelection"):
         monkeypatch.setattr(mod, "_SELECTION", mod.NightSelection(False, why="tests"))
     yield
+
+
+@pytest.fixture(autouse=True)
+def _bench_leftovers_on_fakes(monkeypatch, tmp_path_factory):
+    """10bk NT2: the bench's teardown and sweep (scripts/bench/leftovers.py) kill processes and delete Notepad's saved
+    tabs. No test reaches the real ones: every test gets an empty Notepad folder, its own ledger, no processes and a
+    kill that does nothing; a test of the sweep itself passes its own fake machine."""
+    if str(REPO / "scripts" / "bench") not in sys.path:
+        sys.path.insert(0, str(REPO / "scripts" / "bench"))
+    try:
+        import leftovers
+    except ImportError:         # a checkout without the bench (a test's own throwaway repo): nothing to fake
+        yield
+        return
+    root = tmp_path_factory.mktemp("leftovers")
+    monkeypatch.setattr(leftovers, "LEDGER", root / "bench-leftovers.json")
+    monkeypatch.setattr(leftovers, "notepad_state_dir", lambda: root / "notepad")
+    monkeypatch.setattr(leftovers, "_ps_processes", lambda: [])
+    monkeypatch.setattr(leftovers, "_kill", lambda pid: None)
+    yield

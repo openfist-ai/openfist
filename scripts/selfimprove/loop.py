@@ -565,6 +565,15 @@ def _read(path: Path) -> str:
         return ""
 
 
+def sweep_leftovers(log: Callable[[str], None]) -> List[str]:
+    """10bk NT2: OpenFist disposes what a test left (a window, a Notepad tab), by the bench's own marks, never his."""
+    import leftovers  # scripts/bench, a protected path: run, never edited
+    done = leftovers.sweep()
+    if done:
+        log(f"swept what an earlier test left: {', '.join(done)[:300]}")
+    return done
+
+
 def run_bench(label: str, repeats: int, tasks: Optional[Path], watch: Optional[PresenceWatch], log: Callable[[str], None],
               poll_s: float = 60.0) -> Dict[str, Any]:
     """One bench run on the host (the bench is a protected path: it is run, never edited). Returns the results report."""
@@ -592,6 +601,7 @@ def run_bench(label: str, repeats: int, tasks: Optional[Path], watch: Optional[P
                     proc.wait(timeout=20)
                 except Exception:  # noqa: BLE001
                     proc.kill()
+                sweep_leftovers(log)    # 10bk NT2: a cut-off task never reached its teardown; its windows go now
                 raise Yielded(watch.why)
     reader.join(timeout=10)
     text = "".join(lines)
@@ -808,6 +818,7 @@ def cmd_cycle(args: argparse.Namespace) -> int:
             state.update(state="rolled_back", cycle=line["cycle"], summary=f"rolled back cycle {line['undoes']}: {args.rollback_reason}"[:300])
             return _finish(state)
         watch = None if args.no_yield else PresenceWatch()
+        sweep_leftovers(log)                                     # 10bk NT2: the night starts on a clean desktop
         state["selection"] = night_selection().summary()        # 10bk NT1: what the night ran, and why
         held = heldout_file()
         state["phase"] = "baseline"

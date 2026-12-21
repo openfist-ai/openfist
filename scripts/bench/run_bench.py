@@ -43,6 +43,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import openclaw_agent  # noqa: E402  (10bg OC1: the head-to-head's one way to call OpenClaw)
+import leftovers  # noqa: E402  (10bk NT2: no test leaves a window or a tab behind)
 
 
 class _Resp:
@@ -719,6 +720,10 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
     stopped = ""
     quiet_at: Optional[float] = None    # 10bg CAP1: when the bench last stopped acting on the desktop
     gateway: Optional[openclaw_agent.Gateway] = None    # OC1 part 2: started at the first desktop task
+    ledger = leftovers.Ledger()     # 10bk NT2: each task's mark; what a run cut off left is swept first
+    swept = leftovers.sweep()
+    if swept:
+        print(f"Swept what an earlier run left: {', '.join(swept)[:300]}", flush=True)
     try:
         for task in tasks:
             if stopped:
@@ -745,6 +750,7 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                     run_pre(pre, bench_dir)
                 goal = sub(task["goal"], bench_dir)
                 print(f"[{task['id']} #{rep}] {goal[:80]}", flush=True)
+                mark = ledger.begin(task["id"], window_s=agent_timeout + leftovers.MARGIN_S)
                 procs_before = _tasklist()
                 windows_before: Set[int] = {int(w.get("window_handle") or 0) for w in window_rows()} if (task.get("teardown") or {}).get("close_windows") else set()
                 if agent == "openclaw":
@@ -805,11 +811,18 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                     row["killed_after"] = killed
                     if killed:
                         print(f"       cleaned up: {', '.join(killed)}", flush=True)
+                left = ledger.end(mark, close=not keep_processes)
+                if left and not keep_processes:     # 10bk NT2: a leak is a red test, never his cleanup
+                    row["passed"] = False
+                    row["left_behind"] = left
+                    row["checks"].append({"ok": False, "detail": "left behind after teardown: " + ", ".join(left)[:200]})
+                    print(f"       FAIL: left behind after teardown: {', '.join(left)[:160]}", flush=True)
                 results.append(row)
                 quiet_at = time.time()
     finally:
         if gateway is not None:     # it does not follow its parent: stopped here, every exit
             gateway.stop()
+        leftovers.sweep()           # 10bk NT2: tabs a running Notepad kept from being discarded go now, if they can
     report = {"label": label, "timestamp": datetime.now(timezone.utc).isoformat(), "openfist_url": OPENFIST_URL, "repeats": repeats,
               "agent": agent, "results": results}
     if agent == "openclaw":
