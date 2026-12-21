@@ -236,3 +236,103 @@ def test_measure_frees_nothing_when_it_refuses(tmp_path, monkeypatch):
     with pytest.raises(engines.EngineError, match="night"):
         engines.measure(manifest, name, home=tmp_path, card_free_first=True)
     assert freed == []
+
+
+# LU3 (d1): a fetched model into the service's own Ollama, and the same calls measured through it.
+
+def _split_ready(tmp_path):
+    m = _manifest({"a-00001.gguf": b"aa", "a-00002.gguf": b"bb"})
+    m["models"]["m"]["engine"] = "llama.cpp"
+    m["engines"] = {"llama.cpp": {"version": "b1", "server": "llama-server.exe", "files": []}}
+    (tmp_path / "models" / "m").mkdir(parents=True)
+    for p in ("a-00001.gguf", "a-00002.gguf"):
+        (tmp_path / "models" / "m" / p).write_bytes(p.encode())
+    return m
+
+
+class _Ollama:
+    def __init__(self, tags=(), create="success"):
+        self.calls, self.tags, self.create = [], list(tags), create
+
+    def __call__(self, path, body=None, timeout=15.0):
+        self.calls.append((path, body))
+        if path == "/api/tags":
+            return {"models": [{"name": t} for t in self.tags]}
+        if path == "/api/create":
+            return {"status": self.create}
+        return {}
+
+
+def test_a_split_model_is_merged_sent_once_created_and_the_merge_removed(tmp_path):
+    m = _split_ready(tmp_path)
+    ran, pushed = [], []
+
+    def run(cmd, **kw):
+        ran.append(cmd)
+        Path(cmd[-1]).write_bytes(b"merged")
+        return type("R", (), {"returncode": 0, "stdout": ""})()
+    ol = _Ollama()
+    out = engines.to_ollama(m, "m", home=tmp_path, log=lambda s: None, ollama=ol, run=run,
+                            blob_exists=lambda b, d: False, push_blob=lambda b, p, d: pushed.append((p.name, d)),
+                            base="http://127.0.0.1:1", disk_free=lambda: 10**12)
+    assert ran[0][1] == "--merge" and ran[0][2].endswith("a-00001.gguf")
+    assert pushed == [("m.gguf", _sha(b"merged"))]
+    create = [b for p, b in ol.calls if p == "/api/create"][0]
+    assert create["model"] == "lu3-m:latest" and create["files"] == {"m.gguf": "sha256:" + _sha(b"merged")}
+    assert out["ollama"] == "lu3-m:latest"
+    assert not (tmp_path / "ollama-import" / "m.gguf").exists()
+
+
+def test_a_model_already_in_ollama_is_left_alone_and_a_refused_create_fails(tmp_path):
+    m = _split_ready(tmp_path)
+    assert engines.to_ollama(m, "m", home=tmp_path, ollama=_Ollama(tags=["lu3-m:latest"]))["already"]
+
+    def run(cmd, **kw):
+        Path(cmd[-1]).write_bytes(b"merged")
+        return type("R", (), {"returncode": 0, "stdout": ""})()
+    with pytest.raises(engines.EngineError, match="did not create"):
+        engines.to_ollama(m, "m", home=tmp_path, log=lambda s: None, ollama=_Ollama(create="unknown architecture"),
+                          run=run, blob_exists=lambda b, d: True, base="http://127.0.0.1:1",
+                          disk_free=lambda: 10**12)
+    assert not (tmp_path / "ollama-import" / "m.gguf").exists()
+
+
+def test_measure_through_ollama_refuses_first_and_unloads_the_candidate_after(tmp_path, monkeypatch):
+    monkeypatch.setattr(engines, "in_night", lambda: True)
+    ol = _Ollama()
+    with pytest.raises(engines.EngineError, match="night"):
+        engines.measure_ollama("lu3-m:latest", card_free_first=True, home=tmp_path, ollama=ol)
+    assert ol.calls == []
+    monkeypatch.setattr(engines, "in_night", lambda: False)
+    monkeypatch.setattr(engines, "card_free", lambda: True)
+    monkeypatch.setattr(engines, "owner_here", lambda: "")
+    monkeypatch.setattr(engines, "gpu_used_mib", lambda: 0)
+
+    def ollama(path, body=None, timeout=15.0):
+        ol.calls.append((path, body))
+        if path == "/api/generate" and body.get("prompt"):
+            n = body["options"]["num_predict"]
+            return {"prompt_eval_count": 3000 if n > 1 else 300, "prompt_eval_duration": 1e9,
+                    "eval_count": n, "eval_duration": 1e9}
+        if path == "/api/chat":
+            return {"message": {"content": '{"tool": "app_launch", "args": {}, "why": "open it"}'}}
+        return {"models": []} if path == "/api/ps" else {}
+    rec = engines.measure_ollama("lu3-m:latest", home=tmp_path, log=lambda s: None, ollama=ollama)
+    assert rec["calls"]["median"]["prefill_tps"] == 3000.0 and rec["schema"]["valid"]
+    assert ol.calls[-1] == ("/api/generate", {"model": "lu3-m:latest", "keep_alive": 0})
+    assert list((tmp_path / "measure").glob("measure-ollama-lu3-m_latest-*.json"))
+
+
+def test_nothing_is_sent_when_the_runtimes_host_drive_cannot_hold_it(tmp_path):
+    """2026-12-20: the runtime's disk said 542 GB free inside; its host drive had 17 GB and the upload filled it."""
+    m = _split_ready(tmp_path)
+    ran = []
+    for free in (None, 17 * 10**9):
+        with pytest.raises(engines.EngineError, match="nothing sent"):
+            engines.to_ollama(m, "m", home=tmp_path, ollama=_Ollama(), run=lambda *a, **k: ran.append(a),
+                              disk_free=lambda: free)
+    assert ran == []
+    m["models"]["m"]["files"][0]["size"] = 35 * 10**9
+    with pytest.raises(engines.EngineError, match="margin"):
+        engines.check_runtime_room(35 * 10**9, 50 * 10**9)
+    engines.check_runtime_room(35 * 10**9, 60 * 10**9)

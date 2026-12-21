@@ -21,6 +21,10 @@ Commands (one result line, RESULT_MARK + JSON):
                                                    # LU3 (b): llama-server on loopback; cold load, first answer,
                                                    # prefill and decode at OpenFist's median and p90 call, a
                                                    # schema-constrained answer, how fast the card comes back
+    python scripts/engines.py ollama <model>       # LU3 (d1): into the service's own Ollama as lu3-<model>
+                                                   # (a split GGUF merged first; loopback only)
+    python scripts/engines.py measure --ollama <tag> [--card-free]
+                                                   # the same calls through that Ollama (gemma4 and a candidate)
 
 `measure` never runs in the night window (01:30-06:30 local), while his game has the card (`loop.py playing`) or while
 he is at the PC (the bench's away rule), each asked before it starts and between calls: the server stops at once. Its record goes to
@@ -40,6 +44,7 @@ import json
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -346,6 +351,205 @@ def give_back(loaded: List[Dict[str, Any]], log: Callable[[str], None] = say, ol
     return failed
 
 
+def may_start() -> None:
+    """The three rules every measure asks before it starts: not the night, not his card, not while he is here."""
+    if in_night():
+        raise EngineError("the night window (01:30-06:30) belongs to the self-improvement night")
+    if not card_free():
+        raise EngineError("the card is his (a game, or lent): nothing started")
+    why = owner_here()
+    if why:
+        raise EngineError(f"{why}: nothing started")
+
+
+def ollama_tag(name: str) -> str:
+    """The name a manifest model gets in the service's Ollama: OpenFist's own prefix, so it is never taken for a
+    model he pulled (and `model_trial`'s catalog never offers it unasked)."""
+    return f"lu3-{name}:latest"
+
+
+def _blob_exists(base: str, digest: str) -> bool:
+    req = urllib.request.Request(f"{base}/api/blobs/sha256:{digest}", method="HEAD")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status == 200
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return False
+        raise
+
+
+def _push_blob(base: str, path: Path, digest: str) -> None:
+    with open(path, "rb") as fh:
+        req = urllib.request.Request(f"{base}/api/blobs/sha256:{digest}", data=fh, method="POST",
+                                     headers={"Content-Length": str(path.stat().st_size),
+                                              "Content-Type": "application/octet-stream"})
+        with urllib.request.urlopen(req, timeout=7200) as r:
+            if r.status not in (200, 201):
+                raise EngineError(f"the blob upload answered {r.status}")
+
+
+def to_ollama(manifest: Dict[str, Any], name: str, home: Path = HOME, log: Callable[[str], None] = say,
+              ollama: Callable[..., Any] = None, run: Callable[..., Any] = None,
+              blob_exists: Callable[[str, str], bool] = None, push_blob: Callable[[str, Path, str], None] = None,
+              base: str = "", disk_free: Callable[[], Optional[int]] = None) -> Dict[str, Any]:
+    """LU3 (d1): a fetched model into the service's own Ollama (loopback; nothing leaves the PC), as `ollama_tag`.
+    A split GGUF is merged first (the engine's `llama-gguf-split --merge`, a temporary file removed after)."""
+    ollama, run = ollama or _ollama, run or quiet_run
+    if name not in manifest.get("models", {}):
+        raise EngineError(f"no model {name!r} in the manifest")
+    model = manifest["models"][name]
+    tag = ollama_tag(name)
+    if any(m.get("name") == tag for m in (ollama("/api/tags") or {}).get("models", [])):
+        return {"model": name, "ollama": tag, "already": True}
+    if not status(manifest, home)["models"].get(name):
+        raise EngineError(f"{name}: fetch the model first")
+    check_runtime_room(sum(int(f["size"]) for f in model["files"]), (disk_free or runtime_disk_free)())
+    folder = home / "models" / name
+    files = [inside(folder, f["path"]) for f in model["files"]]
+    merged = None
+    if len(files) > 1:
+        engine = manifest["engines"][model["engine"]]
+        tool = engine_dir(home, model["engine"], engine) / engine.get("split_tool", "llama-gguf-split.exe")
+        merged = inside(home / "ollama-import", f"{name}.gguf")
+        merged.parent.mkdir(parents=True, exist_ok=True)
+        merged.unlink(missing_ok=True)
+        log(f"merging {len(files)} files into {merged.name}")
+        out = run([str(tool), "--merge", str(files[0]), str(merged)], capture_output=True, text=True, timeout=7200)
+        if out.returncode != 0 or not merged.exists():
+            raise EngineError(f"the merge failed (exit {out.returncode}): {(out.stdout or '')[-300:]}")
+    gguf = merged or files[0]
+    try:
+        digest = sha256_of(gguf) if merged else model["files"][0]["sha256"]
+        base = base or _ollama_base()
+        if not (blob_exists or _blob_exists)(base, digest):
+            log(f"sending {gguf.stat().st_size / 1e9:.1f} GB to the service's Ollama")
+            (push_blob or _push_blob)(base, gguf, digest)
+        r = ollama("/api/create", {"model": tag, "files": {gguf.name: f"sha256:{digest}"}, "stream": False},
+                   timeout=7200)
+        if (r or {}).get("status") != "success":
+            raise EngineError(f"Ollama did not create {tag}: {str(r)[:300]}")
+    finally:
+        if merged:
+            merged.unlink(missing_ok=True)
+    log(f"created {tag}")
+    return {"model": name, "ollama": tag, "sha256": digest}
+
+
+RUNTIME_DISK_MARGIN = 20 * 10**9
+
+
+def runtime_disk_free() -> Optional[int]:
+    """Free bytes on the host drive behind the container runtime's data disk (the WSL distro whose name ends in
+    "-data": Rancher Desktop's or Docker Desktop's), or None when it cannot be told. 2026-12-20: the disk inside said
+    542 GB free while its host drive had 17 GB; a 35 GB upload filled that drive and the runtime's disk went read-only."""
+    if sys.platform != "win32":
+        return None
+    import shutil
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Lxss") as root:
+            frees = []
+            for i in range(winreg.QueryInfoKey(root)[0]):
+                try:
+                    with winreg.OpenKey(root, winreg.EnumKey(root, i)) as k:
+                        name = str(winreg.QueryValueEx(k, "DistributionName")[0])
+                        base = str(winreg.QueryValueEx(k, "BasePath")[0])
+                except OSError:
+                    continue   # a key that is not a distro
+                if name.endswith("-data"):
+                    frees.append(shutil.disk_usage(base.replace("\\\\?\\", "")).free)
+    except OSError:
+        return None
+    return min(frees) if frees else None
+
+
+def check_runtime_room(size: int, free: Optional[int]) -> None:
+    """Refuse a write into the runtime's disk that its host drive cannot hold with the margin left over."""
+    if free is None:
+        raise EngineError("cannot tell how much room the container runtime's disk has on its host drive: nothing sent")
+    if free < size + RUNTIME_DISK_MARGIN:
+        raise EngineError(f"the container runtime's disk lives on a drive with {free / 1e9:.1f} GB free; "
+                          f"{size / 1e9:.1f} GB plus a {RUNTIME_DISK_MARGIN // 10**9} GB margin does not fit: nothing sent")
+
+
+def _ollama_base() -> str:
+    sys.path.insert(0, str(REPO / "scripts" / "selfimprove"))
+    import loop  # noqa: E402
+    return loop._ollama_url()
+
+
+def _ollama_filler(tokens: int, per_filler: float) -> str:
+    return FILLER * max(1, round(tokens / max(per_filler, 1.0)))
+
+
+def measure_ollama(tag: str, card_free_first: bool = False, ctx: int = 8192, home: Path = HOME,
+                   log: Callable[[str], None] = say, ollama: Callable[..., Any] = None) -> Dict[str, Any]:
+    """LU3 (d1): the same calls as `measure`, through the service's own Ollama (its placement, its runtime), so the
+    main model and a candidate are compared where the service would really run them. The candidate is unloaded after;
+    with `card_free_first` every model Ollama kept loaded is taken off first and given back after."""
+    ollama = ollama or _ollama
+    may_start()
+    out_dir = home / "measure"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    loaded = free_card(log, ollama) if card_free_first else []
+    rec: Dict[str, Any] = {"model": tag, "engine": "ollama", "ctx": ctx, "card_freed": [m["model"] for m in loaded],
+                           "started": _now(), "gpu_before_mib": gpu_used_mib(), "calls": {}}
+    opts = {"num_ctx": ctx, "temperature": 0}
+    resident = any(m.get("name") == tag for m in (ollama("/api/ps") or {}).get("models", []))
+    try:
+        t = time.monotonic()
+        r = ollama("/api/generate", {"model": tag, "prompt": FILLER * 10, "raw": True, "stream": False,
+                                     "options": dict(opts, num_predict=1)}, timeout=1800)
+        rec["cold_load_s"] = round(time.monotonic() - t, 1)
+        rec["resident_before"] = resident
+        per_filler = max(1.0, (r.get("prompt_eval_count") or 300) / 10)
+        rec["gpu_loaded_mib"] = gpu_used_mib()
+        rec["placement"] = [{"size": m.get("size"), "size_vram": m.get("size_vram")}
+                            for m in (ollama("/api/ps") or {}).get("models", []) if m.get("name") == tag]
+        log(f"loaded in {rec['cold_load_s']} s; {rec['placement']}")
+        for i, (label, (p_tokens, a_tokens)) in enumerate(CALLS.items()):
+            why = "" if card_free() else "the card is his"
+            why = why or owner_here()
+            if why:
+                raise EngineError(f"{why}: stopped")
+            t = time.monotonic()
+            r = ollama("/api/generate", {"model": tag, "prompt": f"[{label} {stamp} {i}] " +
+                                         _ollama_filler(p_tokens, per_filler), "raw": True, "stream": False,
+                                         "options": dict(opts, num_predict=a_tokens)}, timeout=1800)
+            pe, pd = r.get("prompt_eval_count") or 0, (r.get("prompt_eval_duration") or 0) / 1e9
+            ae, ad = r.get("eval_count") or 0, (r.get("eval_duration") or 0) / 1e9
+            rec["calls"][label] = {"wall_s": round(time.monotonic() - t, 2), "prompt_n": pe,
+                                   "prefill_tps": round(pe / pd, 1) if pd else None, "answer_n": ae,
+                                   "decode_tps": round(ae / ad, 1) if ad else None}
+            log(f"{label}: {rec['calls'][label]}")
+        t = time.monotonic()
+        r = ollama("/api/chat", {"model": tag, "stream": False, "think": False, "format": PLANNER_SCHEMA,
+                                 "options": dict(opts, num_predict=200),
+                                 "messages": [{"role": "user", "content": "Plan the next step: open Notepad and type "
+                                               "a shopping list. Answer with the tool, its arguments and why."}]},
+                   timeout=600)
+        text = ((r or {}).get("message") or {}).get("content") or ""
+        rec["schema"] = {"wall_s": round(time.monotonic() - t, 2), "valid": check_schema_answer(text),
+                         "answer": text[:300]}
+    finally:
+        if not resident:
+            try:
+                ollama("/api/generate", {"model": tag, "keep_alive": 0}, timeout=120)
+            except Exception as exc:  # noqa: BLE001
+                log(f"could not unload {tag}: {str(exc)[:120]}")
+        if loaded:
+            rec["given_back_failed"] = give_back(loaded, log, ollama)
+        p90 = rec["calls"].get("p90", {}).get("wall_s")
+        rec["p90_call_s"] = p90
+        rec["p90_under_target"] = p90 is not None and p90 < P90_TARGET_S
+        rec["ended"] = _now()
+        safe = tag.replace(":", "_").replace("/", "_")
+        (out_dir / f"measure-ollama-{safe}-{stamp}.json").write_text(json.dumps(rec, indent=1), encoding="utf-8")
+    return rec
+
+
 def measure(manifest: Dict[str, Any], name: str, n_cpu_moe: Optional[int] = None, ctx: int = 8192,
             home: Path = HOME, log: Callable[[str], None] = say, card_free_first: bool = False,
             load_mode: Optional[str] = None, moe_cache_fit: bool = False) -> Dict[str, Any]:
@@ -357,13 +561,7 @@ def measure(manifest: Dict[str, Any], name: str, n_cpu_moe: Optional[int] = None
     first = inside(home / "models" / name, model["files"][0]["path"])
     if not server.exists() or not status(manifest, home)["models"].get(name):
         raise EngineError(f"{name}: install the engine and fetch the model first")
-    if in_night():
-        raise EngineError("the night window (01:30-06:30) belongs to the self-improvement night")
-    if not card_free():
-        raise EngineError("the card is his (a game, or lent): nothing started")
-    why = owner_here()
-    if why:
-        raise EngineError(f"{why}: nothing started")
+    may_start()
     base = f"http://127.0.0.1:{PORT}"
     out_dir = home / "measure"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -459,13 +657,14 @@ def measure(manifest: Dict[str, Any], name: str, n_cpu_moe: Optional[int] = None
 
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["status", "install", "fetch", "measure"])
+    ap.add_argument("command", choices=["status", "install", "fetch", "measure", "ollama"])
     ap.add_argument("name", nargs="?")
     ap.add_argument("--n-cpu-moe", type=int, default=None)
     ap.add_argument("--ctx", type=int, default=8192)
     ap.add_argument("--card-free", action="store_true", help="measure: Ollama's models off the card first, back after")
     ap.add_argument("--load-mode", choices=["auto", "none", "mmap", "mlock", "mmap+mlock"], default=None)
     ap.add_argument("--moe-cache-fit", action="store_true")
+    ap.add_argument("--ollama", action="store_true", help="measure: through the service's Ollama; name = an Ollama tag")
     args = ap.parse_args(argv)
     try:
         manifest = load_manifest()
@@ -473,6 +672,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             result = install(manifest, args.name or "")
         elif args.command == "fetch":
             result = fetch(manifest, args.name or "")
+        elif args.command == "ollama":
+            result = to_ollama(manifest, args.name or "")
+        elif args.command == "measure" and args.ollama:
+            result = {"measure": measure_ollama(args.name or "", card_free_first=args.card_free, ctx=args.ctx)}
         elif args.command == "measure":
             result = {"measure": measure(manifest, args.name or "", args.n_cpu_moe, args.ctx,
                                          card_free_first=args.card_free, load_mode=args.load_mode,
