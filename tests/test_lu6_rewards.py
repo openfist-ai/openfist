@@ -31,8 +31,8 @@ def _row(db, run_id, profile, completion, prompt):
                   (run_id, 0, profile, "gemma4:26b", json.dumps([{"role": "user", "content": prompt}]), completion))
 
 
-def _outcome(db, run_id, passed):
-    D.record_outcomes(db, [{"run_id": run_id, "passed": passed, "task": "t"}], "bench", note="test")
+def _outcome(db, run_id, passed, task=""):
+    D.record_outcomes(db, [{"run_id": run_id, "passed": passed, "task": task}], "bench", note="test")
 
 
 def _step(action):
@@ -71,7 +71,7 @@ def test_prompts_reward_only_what_code_proved(tmp_path):
     assert got["unrewarded"] == {"step": 1}
     labels = {r["run_id"]: r["reference"] for r in got["rows"] if r["kind"] == "label"}
     assert labels == {"good": "PASS", "bad": "FAIL"}
-    assert all(r["heldout"] == D.held_out(r["run_id"]) for r in got["rows"])
+    assert {r["run_id"]: r["live"] for r in got["rows"] if r["kind"] == "label"} == {"good": 1.0, "bad": 0.0}   # the main model's own answer
 
 
 def _many(db, n):
@@ -89,6 +89,15 @@ def test_export_refused_below_the_gate(tmp_path):
     assert not (tmp_path / "out" / "grpo").exists()
 
 
+def test_a_supply_of_one_test_trains_nothing(tmp_path):
+    db = tmp_path / "o.db"
+    for i in range(R.MIN_PROMPTS + 20):
+        _row(db, f"run{i}", "step", _step("file_create"), f"prompt {i}")
+        _outcome(db, f"run{i}", True, "files.one")
+    res = R.export(db, tmp_path / "out")
+    assert not res["ok"] and "left to train on" in res["gate"]["why"]
+
+
 def test_export_keeps_held_out_runs_out_of_training(tmp_path):
     db = tmp_path / "o.db"
     _many(db, R.MIN_PROMPTS + 20)
@@ -98,9 +107,27 @@ def test_export_keeps_held_out_runs_out_of_training(tmp_path):
     train = [json.loads(x) for x in (folder / "train.jsonl").read_text(encoding="utf-8").splitlines()]
     hold = [json.loads(x) for x in (folder / "holdout.jsonl").read_text(encoding="utf-8").splitlines()]
     assert train and hold
-    assert not any(D.held_out(r["run_id"]) for r in train)
-    assert all(D.held_out(r["run_id"]) for r in hold)
     assert {r["run_id"] for r in train}.isdisjoint({r["run_id"] for r in hold})
+
+
+def test_a_held_out_test_never_trains_and_five_nights_hold_out_all(tmp_path):
+    """Found 2026-12-21: split by run, 34 of 35 held-out prompts came from tests that also trained."""
+    db = tmp_path / "o.db"
+    for i in range(120):
+        rid, failed = f"run{i}", i % 12 in (0, 1, 2, 3, 4)
+        _row(db, rid, "verdict", "PASS", f"judge {i}")
+        D.record_outcomes(db, [{"run_id": rid, "passed": not failed, "task": f"desktop.t{i % 12}"}], "bench")
+    held = []
+    for fold in range(R.FOLDS):
+        assert R.export(db, tmp_path / str(fold), fold)["ok"]
+        side = {s: [json.loads(x) for x in (tmp_path / str(fold) / "grpo" / f"{s}.jsonl").read_text(encoding="utf-8").splitlines()]
+                for s in ("train", "holdout")}
+        assert {r["task"] for r in side["train"]}.isdisjoint({r["task"] for r in side["holdout"]})
+        assert any(r["reference"] == "FAIL" for r in side["holdout"])      # the scarce answer is in every fifth
+        held += [r["key"] for r in side["holdout"]]
+    assert len(held) == len(set(held)) == 120
+    assert not {D.group_of(r) for r in D.pairs(db, "verdict") if D.held_out(D.group_of(r))} & {
+        D.group_of(r) for r in D.pairs(db, "verdict") if not D.held_out(D.group_of(r))}
 
 
 def test_mean_reward_shows_an_always_pass_model_up():

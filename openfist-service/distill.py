@@ -9,8 +9,8 @@ own answers -- but ONLY answers whose outcome was proven by code, never by a mod
   the pairs       llm_transcripts rows of those runs (captured by default, REQUIREMENTS 11fr.1; a transcript holds
                   whatever was on the screen and in his files and stays on this machine; =false turns it off)
   the gate        per specialist, at least OPENFIST_DISTILL_MIN_PAIRS (300) verified pairs, with a held-out fifth (by
-                  run: one run's pairs are never on both sides) and at least 3 held-out runs. Below it, nothing trains --
-                  the gate says how many it has and how many it needs.
+                  test: every run of one bench test is on one side, `group_of`) and at least 3 held-out runs.
+                  Below it, nothing trains -- the gate says how many it has and how many it needs.
   promotion       a trained student is used only when it chooses the same action as the verified answer on the held-out
                   pairs at least OPENFIST_DISTILL_MIN_AGREEMENT (0.9) of the time (scripts/train/distill.py evaluate).
 
@@ -168,6 +168,18 @@ def outcomes(db: Any) -> Dict[str, bool]:
     return out
 
 
+def groups(db: Any) -> Dict[str, str]:
+    """run id -> the bench test it ran. The night runs the same tests again and again, so two runs of one test hold
+    nearly the same prompts: split by run, 34 of 35 held-out prompts had a twin that trained (2026-12-21, 10bh LU6 (c))."""
+    with _conn(db) as c:
+        return {str(rid): str(task) for rid, task in c.execute("SELECT run_id, task FROM distill_outcomes") if task}
+
+
+def group_of(row: Dict[str, Any]) -> str:
+    """What a pair is held out by: its test, or its run when it was no test (a project task)."""
+    return str(row.get("task") or row["run_id"])
+
+
 def keep_days() -> int:
     """How long a transcript from a run nobody verified is kept (10at row G, 11fr.1): capture is on by default now."""
     try:
@@ -216,7 +228,8 @@ def pairs(db: Any, specialist: str = "") -> List[Dict[str, Any]]:
         if not runs or not _has(c, "llm_transcripts"):
             return []
         rows = _rows_for_runs(c, list(runs), specialist)
-    return [{"id": r[0], "run_id": str(r[1]), "step": r[2], "specialist": str(r[3] or ""), "model": r[4], "messages": r[5],
+    tests = groups(db)
+    return [{"id": r[0], "run_id": str(r[1]), "task": tests.get(str(r[1]), ""), "step": r[2], "specialist": str(r[3] or ""), "model": r[4], "messages": r[5],
              "completion": r[6], "verified_by": runs.get(str(r[1]), "")} for r in rows]
 
 
@@ -237,24 +250,24 @@ def verdict_pairs(db: Any) -> List[Dict[str, Any]]:
     last: Dict[str, Any] = {}
     for r in rows:
         last[str(r[1])] = r
-    out = []
+    out, tests = [], groups(db)
     for rid, r in sorted(last.items(), key=lambda kv: kv[1][0]):
         label = "PASS" if known[rid] else "FAIL"
-        out.append({"id": r[0], "run_id": rid, "step": r[2], "specialist": "verdict", "model": r[4], "messages": r[5],
+        out.append({"id": r[0], "run_id": rid, "task": tests.get(rid, ""), "step": r[2], "specialist": "verdict", "model": r[4], "messages": r[5],
                     "completion": label, "teacher_said": label_of(r[6]) or "(other)",
                     "verified_by": "code checks " + ("passed" if known[rid] else "failed")})
     return out
 
 
-def held_out(run_id: str) -> bool:
-    """A fifth of the RUNS, by a stable hash: a run's pairs are all on one side."""
-    return int(hashlib.sha256(str(run_id).encode("utf-8")).hexdigest()[:8], 16) % 5 == 0
+def held_out(group: str) -> bool:
+    """A fifth of the groups (`group_of`), by a stable hash: a test's runs are all on one side."""
+    return int(hashlib.sha256(str(group).encode("utf-8")).hexdigest()[:8], 16) % 5 == 0
 
 
 def gate(rows: List[Dict[str, Any]], specialist: str = "") -> Dict[str, Any]:
     need = min_pairs()
-    hold_runs = sorted({r["run_id"] for r in rows if held_out(r["run_id"])})
-    hold = [r for r in rows if held_out(r["run_id"])]
+    hold = [r for r in rows if held_out(group_of(r))]
+    hold_runs = sorted({r["run_id"] for r in hold})
     need_hold = max(1, math.ceil(need * 0.2))
     ok = len(rows) >= need and len(hold) >= need_hold and len(hold_runs) >= 3
     why = "" if ok else (f"has {len(rows)} verified pair(s), needs {need}" if len(rows) < need else
@@ -291,7 +304,7 @@ def export(db: Any, out_dir: Path, specialist: str) -> Dict[str, Any]:
         return {"ok": False, "gate": g}
     out_dir = Path(out_dir) / specialist
     out_dir.mkdir(parents=True, exist_ok=True)
-    sides = {"train": [r for r in rows if not held_out(r["run_id"])], "holdout": [r for r in rows if held_out(r["run_id"])]}
+    sides = {"train": [r for r in rows if not held_out(group_of(r))], "holdout": [r for r in rows if held_out(group_of(r))]}
     digest = hashlib.sha256()
     for side, items in sides.items():
         with open(out_dir / f"{side}.jsonl", "w", encoding="utf-8") as f:

@@ -9,8 +9,9 @@ reward here is never a model's opinion; it comes from what the code checked (the
                    no known right action: counted (`unrewarded`, the supply LU6 (d)'s online practice needs), never used.
   label prompts    each code-decided run's LAST verdict call (what the code then checked): the code's PASS/FAIL is 1.0.
 
-The held-out side is distill's (a fifth of the RUNS): it never trains; it is what the trained adapter must beat the base
-model on (`mean_reward`) before the night's bench gate sees it. A held-out bench report never reaches the outcomes.
+The held-out side is a fifth of the TESTS (`folds`; --fold 0-4 says which fifth, another each night): no run of a
+held-out test trains. grpo_gate.py pools what the nights measure on them and judges it, against the live model too
+(`live`: a label prompt's score for the answer the main model gave). A held-out bench report never reaches the outcomes.
 
 Run where the service's database is (inside its container, or pass --db):
 
@@ -28,6 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 sys.path.append(str(Path(__file__).resolve().parent))   # service_db.py, beside this file
+import grpo_gate  # noqa: E402
 import service_db  # noqa: E402
 service_db.add_service_path()
 import distill  # noqa: E402
@@ -37,6 +39,7 @@ LABEL_PROFILE = "verdict"
 FORMAT_REWARD = 0.1
 MIN_PROMPTS = 100          # below it an export is refused: too few to move a model and to measure it
 MIN_HOLDOUT_RUNS = 3
+FOLDS = grpo_gate.FOLDS
 
 
 def reward(completion: Any, row: Dict[str, Any]) -> float:
@@ -61,14 +64,27 @@ def _prompt(messages: Any) -> Optional[List[Dict[str, Any]]]:
     return data if isinstance(data, list) and data else None
 
 
-def prompts(db: Any) -> Dict[str, Any]:
+def folds(rows: List[Dict[str, Any]]) -> Dict[str, int]:
+    """test -> its fifth. The tests with failures are dealt out first, so each fifth has some of the scarce FAILs."""
+    size: Counter = Counter(distill.group_of(r) for r in rows)
+    fails: Counter = Counter(distill.group_of(r) for r in rows if r["reference"] == "FAIL")
+    held, bad, out = [0] * FOLDS, [0] * FOLDS, {}
+    for g in sorted(size, key=lambda g: (-fails[g], -size[g], g)):
+        k = min(range(FOLDS), key=lambda i: (bad[i] if fails[g] else 0, held[i], i))
+        out[g] = k
+        held[k] += size[g]
+        bad[k] += fails[g]
+    return out
+
+
+def prompts(db: Any, fold: int = 0) -> Dict[str, Any]:
     """{"rows": the rewarded prompts (one per distinct prompt), "unrewarded": failing runs' action prompts per profile}."""
-    known = distill.outcomes(db)
+    known, tests = distill.outcomes(db), distill.groups(db)
     rows: List[Dict[str, Any]] = []
     unrewarded: Counter = Counter()
     seen = set()
 
-    def add(profile: str, kind: str, run_id: str, rid: Any, messages: Any, reference: str) -> None:
+    def add(profile: str, kind: str, run_id: str, rid: Any, messages: Any, reference: str, **more: Any) -> None:
         prompt = _prompt(messages)
         if prompt is None or not reference:
             return
@@ -76,8 +92,8 @@ def prompts(db: Any) -> Dict[str, Any]:
         if k in seen:
             return
         seen.add(k)
-        rows.append({"id": rid, "run_id": run_id, "profile": profile, "kind": kind, "prompt": prompt,
-                     "reference": reference, "heldout": distill.held_out(run_id)})
+        rows.append({"id": rid, "key": k[:16], "run_id": run_id, "task": tests.get(run_id, ""), "profile": profile,
+                     "kind": kind, "prompt": prompt, "reference": reference, **more})
 
     if known:
         with distill._conn(db) as c:
@@ -91,16 +107,25 @@ def prompts(db: Any) -> Dict[str, Any]:
                 continue
             add(profile, "action", run_id, r[0], r[5], distill.action_of(r[6]))
     for v in distill.verdict_pairs(db):
-        add(LABEL_PROFILE, "label", v["run_id"], v["id"], v["messages"], v["completion"])
+        add(LABEL_PROFILE, "label", v["run_id"], v["id"], v["messages"], v["completion"],
+            live=1.0 if v["teacher_said"] == v["completion"] else 0.0)
+    side = folds(rows)
+    for r in rows:
+        r["heldout"] = side[distill.group_of(r)] == fold
     return {"rows": rows, "unrewarded": dict(unrewarded)}
 
 
 def gate(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     hold = [r for r in rows if r["heldout"]]
     hold_runs = {r["run_id"] for r in hold}
-    ok = len(rows) >= MIN_PROMPTS and len(hold_runs) >= MIN_HOLDOUT_RUNS
-    why = "" if ok else (f"has {len(rows)} rewarded prompt(s), needs {MIN_PROMPTS}" if len(rows) < MIN_PROMPTS else
-                         f"has {len(hold_runs)} held-out run(s), needs {MIN_HOLDOUT_RUNS}")
+    why = ""
+    if len(rows) < MIN_PROMPTS:
+        why = f"has {len(rows)} rewarded prompt(s), needs {MIN_PROMPTS}"
+    elif len(hold_runs) < MIN_HOLDOUT_RUNS:
+        why = f"has {len(hold_runs)} held-out run(s), needs {MIN_HOLDOUT_RUNS}"
+    elif len(rows) - len(hold) < MIN_PROMPTS // 2:     # too few tests: holding one out leaves nothing to learn from
+        why = f"has {len(rows) - len(hold)} prompt(s) left to train on, needs {MIN_PROMPTS // 2}"
+    ok = not why
     return {"ok": ok, "prompts": len(rows), "holdout": len(hold), "holdout_runs": len(hold_runs), "need": MIN_PROMPTS, "why": why}
 
 
@@ -132,9 +157,9 @@ def render(st: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def export(db: Any, out_dir: Path) -> Dict[str, Any]:
+def export(db: Any, out_dir: Path, fold: int = 0) -> Dict[str, Any]:
     """grpo/train.jsonl, grpo/holdout.jsonl, grpo/manifest.json -- only when the gate is open."""
-    rows = prompts(db)["rows"]
+    rows = prompts(db, fold)["rows"]
     g = gate(rows)
     if not g["ok"]:
         return {"ok": False, "gate": g}
@@ -146,22 +171,26 @@ def export(db: Any, out_dir: Path) -> Dict[str, Any]:
         with open(out / f"{side}.jsonl", "w", encoding="utf-8") as f:
             for r in items:
                 line = json.dumps({"prompt": r["prompt"], "reference": r["reference"], "kind": r["kind"],
-                                   "profile": r["profile"], "run_id": r["run_id"]}, ensure_ascii=False)
+                                   "profile": r["profile"], "run_id": r["run_id"], "task": r["task"], "key": r["key"],
+                                   "live": r.get("live")}, ensure_ascii=False)
                 digest.update(line.encode("utf-8"))
                 f.write(line + "\n")
-    manifest = {"gate": g, "train": len(sides["train"]), "holdout": len(sides["holdout"]), "sha256": digest.hexdigest(),
+    manifest = {"gate": g, "fold": fold, "train": len(sides["train"]), "holdout": len(sides["holdout"]), "sha256": digest.hexdigest(),
                 "format_reward": FORMAT_REWARD, "reward": "scripts/train/rewards.py reward(): code checks only"}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     return {"ok": True, "dir": str(out), **manifest}
 
 
-def mean_reward(rows: List[Dict[str, Any]], predict: Callable[[List[Dict[str, Any]]], str]) -> Dict[str, Any]:
-    """A model's mean reward on held-out rows, overall and per profile: the trained adapter must beat the base model's."""
+def mean_reward(rows: List[Dict[str, Any]], predict: Callable[[List[Dict[str, Any]]], str],
+                each: Optional[List[float]] = None) -> Dict[str, Any]:
+    """A model's mean reward on held-out rows, overall and per profile; `each` collects every row's own score, in order."""
     per: Dict[str, List[float]] = {}
     answers: Dict[str, List[float]] = {}    # label prompts per code answer: one that always says PASS scores 0 on FAIL
     for r in rows:
         got = reward(predict(r["prompt"]), r)
         per.setdefault(r["profile"], []).append(got)
+        if each is not None:
+            each.append(got)
         if r.get("kind") == "label":
             answers.setdefault(str(r["reference"]), []).append(got)
     every = [x for xs in per.values() for x in xs]
@@ -175,6 +204,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("command", choices=["status", "export"])
     ap.add_argument("--db", default="")
     ap.add_argument("--out", default=str(service_db.REPO / "training"))
+    ap.add_argument("--fold", type=int, default=0, choices=range(FOLDS), help="which fifth of the tests is held out")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     db = service_db.find_db(a.db)
@@ -185,7 +215,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         st = status(db)
         print(json.dumps(st, indent=1) if a.json else render(st))
         return 0
-    res = export(db, Path(a.out))
+    res = export(db, Path(a.out), a.fold)
     print(json.dumps(res, indent=1))
     return 0 if res["ok"] else 3
 

@@ -12,8 +12,10 @@ for it. It starts only when every one of these holds, and says which one did not
 
 It takes the model runtime's models off the card, trains, and loads them back. His return or his game stops it at once
 (the worker ends when its stdin closes; then it is killed), and a game keeps the card: nothing is loaded back into it.
-The result is an adapter in training/grpo/runs/<stamp>/ with its held-out score beside the base model's. NOTHING USES
-IT: LU6 (c)'s gate decides that. The prompts are his own records and stay in the git-ignored training/ folder.
+The result is an adapter in training/grpo/runs/<stamp>/ with its held-out score beside the base model's. Each night holds
+out another fifth of the tests, and LU6 (c)'s gate (scripts/train/grpo_gate.py) judges what the nights measured together
+(evaluation/self-improve/grpo-gate.json). NOTHING USES an adapter, whatever the gate says: serving one is the next step. The
+prompts are his own records and stay in the git-ignored training/ folder.
 """
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ KEY = "OPENFIST_GRPO_NIGHT"
 MODEL = "qwen3-1.7b"             # its name in locks/engines.json
 HOME = ROOT / "training" / "grpo"
 STATE = "grpo.json"              # beside night.json: the last run, and the supply it learned from
+EVIDENCE = "grpo-gate.json"     # every night's held-out verdicts, and which fifth of the tests was held out when
 WORKER_MARK = "=== openfist grpo: "
 RUN_MINUTES = 60.0
 MIN_MINUTES = 25.0               # less than this before the window ends is not a run
@@ -59,15 +62,16 @@ def minutes_left(now: datetime.datetime, window: Tuple[datetime.time, datetime.t
     return max(0.0, min(RUN_MINUTES, (end - now).total_seconds() / 60.0 - END_SPARE_MINUTES))
 
 
-def export_supply(dest: Path, run: Callable[..., Any]) -> Dict[str, Any]:
-    """rewards.py's export into `dest`: where the database is (this disk, or inside the service's container)."""
+def export_supply(dest: Path, run: Callable[..., Any], fold: int = 0) -> Dict[str, Any]:
+    """rewards.py's export into `dest`, that fifth of the tests held out: where the database is (this disk, or inside the
+    service's container)."""
     import service_db
     shutil.rmtree(str(dest), ignore_errors=True)
     dest.mkdir(parents=True, exist_ok=True)
     db = service_db.find_db("")
     if db is not None:
         res = run([sys.executable, "-B", str(ROOT / "scripts" / "train" / "rewards.py"), "export", "--db", str(db),
-                   "--out", str(dest.parent / "export")], capture_output=True, text=True, timeout=300)
+                   "--out", str(dest.parent / "export"), "--fold", str(fold)], capture_output=True, text=True, timeout=300)
         made = dest.parent / "export" / "grpo"
         if res.returncode == 0:
             for f in made.iterdir():
@@ -75,7 +79,7 @@ def export_supply(dest: Path, run: Callable[..., Any]) -> Dict[str, Any]:
             shutil.rmtree(str(dest.parent / "export"), ignore_errors=True)
     else:
         inside = "/tmp/openfist-grpo"
-        res = run(["docker", "exec", CONTAINER, "python", "scripts/train/rewards.py", "export", "--out", inside],
+        res = run(["docker", "exec", CONTAINER, "python", "scripts/train/rewards.py", "export", "--out", inside, "--fold", str(fold)],
                   capture_output=True, text=True, timeout=300)
         if res.returncode == 0:
             res = run(["docker", "cp", f"{CONTAINER}:{inside}/grpo/.", str(dest)], capture_output=True, text=True, timeout=300)
@@ -151,10 +155,10 @@ def prune_runs(runs: Path, keep: int = KEEP_RUNS) -> List[str]:
 
 def describe(res: Dict[str, Any]) -> str:
     base, new = res.get("base") or {}, res.get("adapter") or {}
-    text = (f"practised on {res.get('train_prompts')} code-checked prompts for {round(float(res.get('train_seconds') or 0) / 60)} min; "
-            f"on {new.get('n')} it never saw, the score went {base.get('mean')} -> {new.get('mean')}")
+    text = (f"practised on {res.get('train_prompts')} prompts for {round(float(res.get('train_seconds') or 0) / 60)} min; "
+            f"on {new.get('n')} from tests it never saw: {base.get('mean')} -> {new.get('mean')}")
     each = [f"{a} {(base.get('answers') or {}).get(a)} -> {v}" for a, v in (new.get("answers") or {}).items()]
-    return text + (f" ({', '.join(each)})" if each else "") + "; nothing uses it yet"
+    return text + (f" ({', '.join(each)})" if each else "")
 
 
 def night_step(loop: Any, log: Callable[[str], None], dry_run: bool = False, yield_to_owner: bool = True,
@@ -164,6 +168,7 @@ def night_step(loop: Any, log: Callable[[str], None], dry_run: bool = False, yie
         return {"command": "training", "state": state, "summary": summary[:400], **more}
 
     import engines
+    import grpo_gate
     import trainer
     if not enabled(loop._dotenv_value(KEY) or os.getenv(KEY)):
         return out("skipped", f"training is off ({KEY}=false)")
@@ -174,13 +179,16 @@ def night_step(loop: Any, log: Callable[[str], None], dry_run: bool = False, yie
     minutes = minutes_left(now or datetime.datetime.now(), engines.NIGHT)
     if minutes < MIN_MINUTES and not dry_run:
         return out("skipped", f"{minutes:.0f} minute(s) left of the night window; a run needs {MIN_MINUTES:.0f}")
-    supply = export_supply(HOME / "data", loop.quiet_run)
+    evidence = loop._read_json(str(loop.STATE_DIR / EVIDENCE)) if (loop.STATE_DIR / EVIDENCE).is_file() else {}
+    for fold in grpo_gate.fold_order(evidence):     # a fifth too small to hold out never blocks the others
+        supply = export_supply(HOME / "data", loop.quiet_run, fold)
+        if not supply.get("closed"):
+            break
     if not supply.get("ok"):
         return out("skipped" if supply.get("closed") else "failed", ("the supply " if supply.get("closed") else "could not read the supply: ")
                    + str(supply.get("why")))
-    last = loop._read_json(str(loop.STATE_DIR / STATE)) if (loop.STATE_DIR / STATE).is_file() else {}
-    if last.get("supply") == supply["sha256"]:
-        return out("skipped", "nothing new decided by the code since the last run")
+    if ((evidence.get("folds") or {}).get(str(fold)) or {}).get("supply") == supply["sha256"]:   # the oldest fifth: so all five
+        return out("skipped", "nothing new decided by the code since these tests were last held out")
     if dry_run:
         return out("dry_run", f"would train on {supply['train']} prompts and measure on {supply['holdout']}")
 
@@ -232,5 +240,8 @@ def night_step(loop: Any, log: Callable[[str], None], dry_run: bool = False, yie
         return out("failed" if "time limit" in res["why"] else "yielded", f"stopped: {res['why']}; nothing kept", run=stamp)
     if res.get("state") != "trained":
         return out("failed", str(res.get("why") or "no result"), run=stamp)
+    evidence = grpo_gate.record(evidence, str(res.get("recipe") or ""), fold, supply["sha256"], stamp, res.pop("rows", None) or [])
+    loop._write_state(evidence, EVIDENCE)
+    res["gate"] = grpo_gate.judge(evidence)
     loop._write_state({"supply": supply["sha256"], "run": stamp, "at": loop._now(), "result": res}, STATE)
-    return out("trained", describe(res), run=stamp, result=res)
+    return out("trained", describe(res) + "; " + grpo_gate.render(res["gate"]) + "; nothing uses it yet", run=stamp, result=res)

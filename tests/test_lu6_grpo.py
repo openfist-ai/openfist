@@ -52,12 +52,13 @@ def ready(tmp_path, monkeypatch):
     """Everything in place for a run; each test takes one thing away."""
     Watch.level = ""
     monkeypatch.delenv(T.KEY, raising=False)
-    calls = {"cmds": [], "freed": 0, "back": 0, "answers": [{"state": "trained", "base": {"mean": 0.2, "n": 35, "answers": {}},
+    calls = {"cmds": [], "folds": [], "freed": 0, "back": 0, "answers": [{"state": "trained", "base": {"mean": 0.2, "n": 35, "answers": {}},
                                                                "adapter": {"mean": 0.4, "n": 35, "answers": {}}, "train_prompts": 109}]}
     monkeypatch.setattr(T, "HOME", tmp_path / "grpo")
     monkeypatch.setattr(trainer, "ready", lambda *a: {"state": "installed"})
     monkeypatch.setattr(engines, "status", lambda m, h=None: {"models": {T.MODEL: True}})
-    monkeypatch.setattr(T, "export_supply", lambda dest, run: {"ok": True, "sha256": "s1", "train": 109, "holdout": 35})
+    monkeypatch.setattr(T, "export_supply", lambda dest, run, fold: calls["folds"].append(fold) or {
+        "ok": True, "sha256": f"s1-{fold}", "train": 109, "holdout": 35})
 
     def free(log):
         calls["freed"] += 1
@@ -78,13 +79,49 @@ def step(loop, **kw):
     return T.night_step(loop, lambda m: None, now=kw.pop("now", NIGHT), **kw)
 
 
-def test_a_night_trains_once_on_one_supply(tmp_path, ready):
+def test_a_night_trains_once_on_each_fifth_of_one_supply(tmp_path, ready):
+    ready["answers"] = [json.loads(json.dumps({**ready["answers"][0], "recipe": "r"})) for _ in range(5)]
     loop = fake_loop(tmp_path)
     got = step(loop)
     assert got["state"] == "trained" and "0.2 -> 0.4" in got["summary"] and "nothing uses it" in got["summary"]
     assert ready["freed"] == ready["back"] == 1
+    for _ in range(4):
+        assert step(loop)["state"] == "trained"
     again = step(loop)
-    assert again["state"] == "skipped" and "nothing new" in again["summary"] and len(ready["cmds"]) == 1
+    assert again["state"] == "skipped" and "nothing new" in again["summary"] and len(ready["cmds"]) == 5
+    assert ready["folds"] == [0, 1, 2, 3, 4, 0]
+
+
+def test_the_nights_scores_reach_the_gate_and_its_words_reach_the_note(tmp_path, ready):
+    row = {"key": "k", "task": "desktop.a", "kind": "label", "profile": "verdict", "reference": "PASS", "live": 1.0, "base": 0.0, "adapter": 1.0}
+    ready["answers"][0].update(recipe="r", rows=[row, {**row, "key": "s", "kind": "action", "live": None}])
+    ready["answers"][0]["adapter"]["answers"] = ready["answers"][0]["base"]["answers"] = {"FAIL": 0.1234, "PASS": 0.1234}
+    loop = fake_loop(tmp_path)
+    got = step(loop)
+    kept = json.loads((tmp_path / "state" / T.EVIDENCE).read_text(encoding="utf-8"))
+    assert list(kept["rows"]) == ["k"] and kept["folds"]["0"]["supply"] == "s1-0"
+    assert got["result"]["gate"]["state"] == "collecting" and "rows" not in got["result"]
+    assert "the gate: not judged yet" in got["summary"] and got["summary"].endswith("nothing uses it yet")   # never cut
+
+
+def test_a_fifth_too_small_to_hold_out_never_blocks_the_others(tmp_path, ready, monkeypatch):
+    monkeypatch.setattr(T, "export_supply", lambda dest, run, fold: {"ok": False, "closed": True, "why": "has 1 held-out run"}
+                        if fold == 0 else {"ok": True, "sha256": "s", "train": 100, "holdout": 30})
+    loop = fake_loop(tmp_path)
+    assert step(loop)["state"] == "trained"
+    assert list(json.loads((tmp_path / "state" / T.EVIDENCE).read_text(encoding="utf-8"))["folds"]) == ["1"]
+
+
+def test_the_fifth_reaches_the_export(tmp_path, monkeypatch):
+    import service_db
+    monkeypatch.setattr(service_db, "find_db", lambda arg="": None)
+    seen = []
+
+    def run(cmd, **kw):
+        seen.append(cmd)
+        return types.SimpleNamespace(returncode=1, stdout="", stderr="no container")
+    assert not T.export_supply(tmp_path / "d", run, 3)["ok"]
+    assert seen[0][-2:] == ["--fold", "3"]
 
 
 @pytest.mark.parametrize("take, words", [
@@ -97,7 +134,7 @@ def test_each_guard_alone_skips_and_leaves_the_card(tmp_path, ready, monkeypatch
     if take == "model":
         monkeypatch.setattr(engines, "status", lambda m, h=None: {"models": {T.MODEL: False}})
     if take == "supply":
-        monkeypatch.setattr(T, "export_supply", lambda d, r: {"ok": False, "closed": True, "why": "has 3 prompts"})
+        monkeypatch.setattr(T, "export_supply", lambda d, r, f: {"ok": False, "closed": True, "why": "has 3 prompts"})
     got = step(fake_loop(tmp_path, setting="false" if take == "switch" else ""), now=now)
     assert got["state"] == "skipped" and words in got["summary"]
     assert ready["freed"] == 0 and not ready["cmds"]
@@ -223,6 +260,12 @@ def test_the_reward_reaches_the_trainer_as_code_wrote_it():
 def test_the_trend_reads_the_first_and_last_quarter():
     assert G.trend([{"reward": x} for x in (0, 0, 1, 1)] + [{"frac_reward_zero_std": 0.5}]) == {"steps": 4, "flat": 0.5, "first": 0.0, "last": 1.0}
     assert G.trend([]) == {"steps": 0}
+
+
+def test_a_recipe_is_what_the_nights_share():
+    assert G.recipe("m", 0.1) == G.recipe("m", 0.1) != G.recipe("other", 0.1)
+    rows = G.held_out_rows([{"key": "k", "task": "t", "prompt": ["his words"], "reference": "PASS", "live": 1.0}], [0.0], [1.0])
+    assert rows[0]["base"] == 0.0 and rows[0]["adapter"] == 1.0 and "prompt" not in rows[0]
 
 
 # ---------------------------------------------------------------- its place in the night

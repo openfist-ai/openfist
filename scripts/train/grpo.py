@@ -18,6 +18,7 @@ The last line of the output is RESULT_MARK + one JSON object.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -77,6 +78,18 @@ def reward_function(score: Callable[[Any, Dict[str, Any]], float]) -> Callable[.
     def code_checked(completions: Sequence[Any], reference: Sequence[str], kind: Sequence[str], **_: Any) -> List[float]:
         return [float(score(text_of(c), {"reference": r, "kind": k})) for c, r, k in zip(completions, reference, kind)]
     return code_checked
+
+
+def recipe(model: str, format_reward: float) -> str:
+    """What the nights must share for their scores to be pooled (grpo_gate.py). How many answers fit on the card is not in it."""
+    parts = [model, format_reward, LORA, LEARNING_RATE, MAX_STEPS, PROMPTS_PER_STEP, MAX_PROMPT_TOKENS, MAX_ANSWER_TOKENS]
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def held_out_rows(hold: Sequence[Dict[str, Any]], base: Sequence[float], adapter: Sequence[float]) -> List[Dict[str, Any]]:
+    """Each held-out prompt's score before and after, without its text: what the gate pools."""
+    return [{**{k: r.get(k) for k in ("key", "task", "kind", "profile", "reference", "live")}, "base": b, "adapter": a}
+            for r, b, a in zip(hold, base, adapter)]
 
 
 def trend(history: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
@@ -191,7 +204,7 @@ def run(a: argparse.Namespace) -> Dict[str, Any]:
     if not train or not hold:
         return {"state": "failed", "why": f"{len(train)} training and {len(hold)} held-out prompt(s) fit the model"}
 
-    def measure(m: Any) -> Dict[str, Any]:
+    def measure(m: Any, each: List[float]) -> Dict[str, Any]:
         m.eval()
 
         def predict(prompt: List[Dict[str, Any]]) -> str:
@@ -200,10 +213,12 @@ def run(a: argparse.Namespace) -> Dict[str, Any]:
                 out = m.generate(**enc, max_new_tokens=answer_tokens, do_sample=False, temperature=None, top_p=None, top_k=None,
                                  use_cache=True, pad_token_id=tok.pad_token_id)
             return tok.decode(out[0, enc["input_ids"].shape[1]:], skip_special_tokens=True)
-        return rewards.mean_reward(hold, predict)
+        return rewards.mean_reward(hold, predict, each)
 
     t1 = time.time()
-    base = measure(model)
+    each_base: List[float] = []
+    each_after: List[float] = []
+    base = measure(model, each_base)
     judged = time.time() - t1
     _say(f"the base model on {len(hold)} held-out prompt(s): {json.dumps(base)} in {judged:.0f} s")
 
@@ -235,12 +250,13 @@ def run(a: argparse.Namespace) -> Dict[str, Any]:
     t2 = time.time()
     trainer.train()
     trained = time.time() - t2
-    after = measure(trainer.model)
+    after = measure(trainer.model, each_after)
     _say(f"the adapter on the same prompts: {json.dumps(after)}")
     trainer.save_model(str(out / "adapter"))
     (out / "history.json").write_text(json.dumps(trainer.state.log_history, indent=1), encoding="utf-8")
     res = {"state": "trained", "smoke": bool(a.smoke), "base": base, "adapter": after, "training": trend(trainer.state.log_history),
            "steps": int(trainer.state.global_step), "generations": a.generations, "train_prompts": len(train), "left_out": left_out,
+           "recipe": recipe(Path(a.model).name, rewards.FORMAT_REWARD), "rows": held_out_rows(hold, each_base, each_after),
            "train_seconds": round(trained), "seconds": round(time.time() - t0)}
     if cuda:
         res["peak_gb"] = round(torch.cuda.max_memory_reserved() / 1e9, 1)
