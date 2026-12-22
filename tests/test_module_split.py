@@ -77,6 +77,7 @@ import activity  # noqa: E402
 import confirm_gate  # noqa: E402
 import permissions  # noqa: E402
 import everyday  # noqa: E402
+import office_docs  # noqa: E402
 import kill_switch  # noqa: E402
 import corrections  # noqa: E402
 import own_machine  # noqa: E402
@@ -155,6 +156,7 @@ EXTRACTED = {
     "confirm_gate": [],
     "permissions": [],
     "everyday": [],
+    "office_docs": [],
     "kill_switch": [],
     "corrections": [],
     "own_machine": [],

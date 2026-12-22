@@ -3823,8 +3823,16 @@ def _mkdir_or_409(folder: Path, what: str) -> None:
         raise HTTPException(status_code=409, detail=f"{what}: a file already exists where a folder is needed ({folder})") from exc
 
 
+def _no_plain_text_as_office(target_path: Path, tool: str) -> None:
+    try:
+        office_files.refuse_plain_text(target_path, tool)
+    except office_files.ToolError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 def handle_file_create(args: Dict[str, Any]) -> Dict[str, Any]:
     target_path = resolve_host_file_path(str(args.get("path", "")))
+    _no_plain_text_as_office(target_path, "file_create")
     _mkdir_or_409(target_path.parent, "file_create")
     content = str(args.get("content", ""))
     encoding = str(args.get("encoding", "utf-8")).strip() or "utf-8"
@@ -3839,6 +3847,9 @@ def handle_file_read(args: Dict[str, Any]) -> Dict[str, Any]:
     target_path = resolve_host_file_path(str(args.get("path", "")))
     if not target_path.exists() or not target_path.is_file():
         raise HTTPException(status_code=404, detail="file_read target does not exist")
+    text = office_files.text_of(target_path)
+    if text is not None:                                             # 10bh LU5: an Office file's text, never a zip read as text
+        return {"ok": True, "path": str(target_path), "content": text, "bytes": target_path.stat().st_size, "office": True}
     encoding = str(args.get("encoding", "utf-8")).strip() or "utf-8"
     content = target_path.read_text(encoding=encoding)
     return {"ok": True, "path": str(target_path), "content": content, "bytes": target_path.stat().st_size}
@@ -3848,6 +3859,7 @@ def handle_file_update(args: Dict[str, Any]) -> Dict[str, Any]:
     target_path = resolve_host_file_path(str(args.get("path", "")))
     if not target_path.exists() or not target_path.is_file():
         raise HTTPException(status_code=404, detail="file_update target does not exist")
+    _no_plain_text_as_office(target_path, "file_update")
     content = str(args.get("content", ""))
     encoding = str(args.get("encoding", "utf-8")).strip() or "utf-8"
     mode = str(args.get("mode", "replace")).strip().lower() or "replace"

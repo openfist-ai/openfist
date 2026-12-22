@@ -261,6 +261,7 @@ class Ports:
     search_docs: Optional[Callable[[str], List[Dict[str, Any]]]] = None
     # 11bw: a grounded draft for an essay question (the LLM), and the egress log for a board fetch.
     chat: Optional[Callable[[List[Dict[str, str]]], Awaitable[Dict[str, Any]]]] = None
+    chat_json: Optional[Callable[[List[Dict[str, str]], Dict[str, Any]], Awaitable[Dict[str, Any]]]] = None   # 10bh LU5: decoded under a schema
     record_egress: Optional[Callable[..., None]] = None
     # 11by: what the outcomes taught about the resumes (basename -> bonus) for job_apply.choose_resume.
     resume_priors: Optional[Callable[[], Dict[str, float]]] = None

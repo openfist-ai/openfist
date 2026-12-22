@@ -31,6 +31,7 @@ import platform
 import re
 from typing import Any, Dict, List, Optional
 
+import office_docs
 from workflow_context import extract_quoted_text
 
 _TEXT_QUALIFIER_RE = re.compile(  # 11dm.3: a colon ends the qualifiers -- "type exactly: this must land" keeps "this"
@@ -349,6 +350,8 @@ def parse_host_file_crud_goal(goal: str) -> Optional[Dict[str, Any]]:
     give (`writes_only_his_words`)."""
     goal = str(goal or "")
     flow = parse_script_request(goal) or parse_append_request(goal) or parse_read_request(goal) or _parse_crud(goal)
+    if flow is not None and office_docs.is_office_path(flow.get("path")) and any(s["tool"] not in ("file_read", "file_delete") for s in flow["steps"]):
+        return None      # 10bh LU5: plain text under an Office name is a file Word will not open
     if flow is not None and not writes_only_his_words(flow, goal):
         return None
     return flow

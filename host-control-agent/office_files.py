@@ -3,12 +3,15 @@
 The owner, 2026-11-29: "anything the user can do, openfist does it". Office files are the commonest thing a person
 reads and makes on a PC, and the host had only `xlsx_text` for reading. Two tools, no dependency required:
 
-- `office_read {path, max_chars}` -- the text of a .docx (paragraphs, headings marked, tables as rows), an .xlsx
+- `office_read {path, sheet, max_chars}` -- the text of a .docx (paragraphs, headings marked, tables as rows), an .xlsx
   (every sheet, rows as tab-separated cells, shared strings and inline strings resolved, numbers as written) or a
-  .pptx (each slide's text in order, notes included). Read straight from the OOXML zip.
+  .pptx (each slide's text in order, notes included). Read straight from the OOXML zip. An .xlsx also gives `columns`:
+  every number column's sum, average, lowest and highest, worked out here (10bh LU5: a model that added three amounts
+  said 500.75 and 500.0 for 499.75), a total row left out of the sum.
 - `office_write {path, title, paragraphs | sheets | slides, overwrite}` -- a new .docx ("# " / "## " lines become
   headings, "- " lines bullets), .xlsx (one or more sheets of rows; numbers stay numbers) or .pptx (title + bullets
-  per slide). Written as minimal, valid OOXML (Word, Excel, PowerPoint and LibreOffice open them), atomically
+  per slide). "=SUM(B2:B9)" (also AVERAGE, MIN, MAX, COUNT over one range) is a real formula with its value beside it;
+  any other text that starts with "=" stays text. Written as minimal, valid OOXML (Word, Excel, PowerPoint and LibreOffice open them), atomically
   (temp file + rename), refusing to overwrite unless asked.
 
 Paths go through the agent's file plane (`file_tools.ctx()`): outside the folders OpenFist uses, the owner's words
@@ -21,8 +24,9 @@ import os
 import re
 import tempfile
 import zipfile
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from xml.sax.saxutils import escape
 
 from pydantic import Field, model_validator
@@ -87,20 +91,21 @@ def _col_index(ref: str) -> int:
     return n - 1
 
 
-def read_xlsx(z: zipfile.ZipFile) -> str:
+def xlsx_rows(z: zipfile.ZipFile) -> List[Tuple[str, List[Dict[int, Tuple[str, bool]]]]]:
+    """[(sheet name, its rows)]; a row is {column index: (text, is it a number)}."""
     shared = [_texts(si, "t") for si in re.findall(r"<si>.*?</si>", _xml(z, "xl/sharedStrings.xml"), re.S)]
     book = _xml(z, "xl/workbook.xml")
     rels = dict(re.findall(r'<Relationship[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"', _xml(z, "xl/_rels/workbook.xml.rels")))
     rels.update({k: v for v, k in re.findall(r'<Relationship[^>]*Target="([^"]+)"[^>]*Id="([^"]+)"', _xml(z, "xl/_rels/workbook.xml.rels"))})
     sheets = re.findall(r'<sheet [^>]*name="([^"]+)"[^>]*r:id="([^"]+)"', book) or re.findall(r'<sheet [^>]*name="([^"]+)"[^>]*\bid="([^"]+)"', book)
-    out: List[str] = []
+    out: List[Tuple[str, List[Dict[int, Tuple[str, bool]]]]] = []
     for name, rid in sheets:
         target = rels.get(rid, "")
         part = "xl/" + target.lstrip("/").replace("xl/", "", 1) if target else ""
         xml = _xml(z, part)
-        out.append(f"## {_unescape(name)}")
+        rows: List[Dict[int, Tuple[str, bool]]] = []
         for row in re.findall(r"<row[ >].*?</row>|<row[^>]*/>", xml, re.S):
-            cells: Dict[int, str] = {}
+            cells: Dict[int, Tuple[str, bool]] = {}
             for c in re.finditer(r"<c ([^>]*?)(?:/>|>(.*?)</c>)", row, re.S):
                 attrs, inner = c.group(1), c.group(2) or ""
                 ref = re.search(r'r="([A-Z]+)\d*"', attrs)
@@ -113,11 +118,92 @@ def read_xlsx(z: zipfile.ZipFile) -> str:
                     text = _texts(inner, "t")
                 else:
                     text = _unescape(value.group(1)) if value else ""
-                cells[_col_index(ref.group(1)) if ref else len(cells)] = text
+                number = bool(value) and (kind is None or kind.group(1) == "n") and _decimal(text) is not None
+                cells[_col_index(ref.group(1)) if ref else len(cells)] = (text, number)
             if cells:
-                width = max(cells) + 1
-                out.append("\t".join(cells.get(i, "") for i in range(width)).rstrip("\t"))
+                rows.append(cells)
+        out.append((_unescape(name), rows))
+    return out
+
+
+def _decimal(text: str) -> Optional[Decimal]:
+    try:
+        d = Decimal(str(text).strip())
+        return d if d.is_finite() else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _plain(d: Decimal) -> Any:
+    """The number as a person writes it: the file's binary noise (79.249999999999996) rounded away, 420 not 420.0."""
+    f = round(float(d), 10)
+    return int(f) if f == int(f) and abs(f) < 1e15 else f
+
+
+def sheet_text(sheets: List[Tuple[str, List[Dict[int, Tuple[str, bool]]]]]) -> str:
+    out: List[str] = []
+    for name, rows in sheets:
+        out.append(f"## {name}")
+        for cells in rows:
+            out.append("\t".join(cells.get(i, ("", False))[0] for i in range(max(cells) + 1)).rstrip("\t"))
     return "\n".join(out).strip()
+
+
+def read_xlsx(z: zipfile.ZipFile) -> str:
+    return sheet_text(xlsx_rows(z))
+
+
+_TOTAL_ROW_RE = re.compile(r"^(?:(?:grand|sub)[\s-]?)?(?:totals?|sum)\s*:?$", re.I)
+MAX_COLUMNS = 60
+
+
+def number_columns(sheets: List[Tuple[str, List[Dict[int, Tuple[str, bool]]]]]) -> List[Dict[str, Any]]:
+    """Each number column's figures, by code. The header is the widest all-text row above the first number; a row that
+    calls itself a total is left out and its own figure given as `total_row`."""
+    out: List[Dict[str, Any]] = []
+    for name, rows in sheets:
+        first = next((i for i, r in enumerate(rows) if any(n for _, n in r.values())), None)
+        if first is None:
+            continue
+        above = [(i, sum(1 for t, _ in r.values() if t.strip())) for i, r in enumerate(rows[:first])]
+        head = max(above, key=lambda p: (p[1], -p[0]))[0] if any(w for _, w in above) else -1
+        header = rows[head] if head >= 0 else {}
+        body = rows[head + 1:]
+        for col in sorted({c for r in body for c, (_, n) in r.items() if n}):
+            values: List[Decimal] = []
+            skipped, total_row = 0, None
+            for r in body:
+                text, number = r.get(col, ("", False))
+                if any(_TOTAL_ROW_RE.match(t.strip()) for t, n in r.values() if not n):
+                    total_row = _plain(_decimal(text)) if number else total_row
+                elif number:
+                    values.append(_decimal(text))
+                elif text.strip():
+                    skipped += 1
+            if not values:
+                continue
+            total = sum(values, Decimal(0))
+            entry = {"sheet": name, "column": header.get(col, ("", False))[0].strip() or _col(col), "letter": _col(col),
+                     "numbers": len(values), "sum": _plain(total), "average": _plain(total / len(values)),
+                     "min": _plain(min(values)), "max": _plain(max(values))}
+            if skipped:
+                entry["not_numbers"] = skipped
+            if total_row is not None:
+                entry["total_row"] = total_row
+            out.append(entry)
+            if len(out) >= MAX_COLUMNS:
+                return out
+    return out
+
+
+def pick_sheet(sheets: List[Tuple[str, Any]], sheet: str) -> List[Tuple[str, Any]]:
+    wanted = str(sheet or "").strip()
+    if not wanted:
+        return sheets
+    found = [s for s in sheets if s[0].strip().lower() == wanted.lower()]
+    if not found:
+        raise ToolError(404, f"no sheet named {wanted}; the sheets are: " + ", ".join(s[0] for s in sheets)[:300])
+    return found
 
 
 def read_pptx(z: zipfile.ZipFile) -> str:
@@ -135,16 +221,38 @@ def read_pptx(z: zipfile.ZipFile) -> str:
     return "\n".join(out).strip()
 
 
-def read_office(path: Path, max_chars: int = MAX_READ) -> Dict[str, Any]:
+def is_office_path(path: Any) -> bool:
+    return Path(str(path)).suffix.lower() in KINDS
+
+
+def text_of(path: Path) -> Optional[str]:
+    """An Office file's text for `file_read`; None for any other file (one only named .docx is read as what it is)."""
+    if not (is_office_path(path) and zipfile.is_zipfile(path)):
+        return None
+    got = read_office(path)
+    figures = [f"{c['sheet']}, {c['column']}: {c['numbers']} numbers, sum {c['sum']}, average {c['average']}, lowest {c['min']}, highest {c['max']}"
+               for c in got.get("columns") or []]
+    return got["text"] + ("\n\n(Number columns, worked out from the cells)\n" + "\n".join(figures) if figures else "")
+
+
+def refuse_plain_text(path: Any, tool: str) -> None:
+    """Plain text under an Office name is a file Word or Excel will not open, and over a real one it destroys it."""
+    if is_office_path(path):
+        raise ToolError(400, f"{tool} writes plain text, and {Path(str(path)).name} is an Office file: make it with office_write")
+
+
+def read_office(path: Path, max_chars: int = MAX_READ, sheet: str = "") -> Dict[str, Any]:
     suffix = path.suffix.lower()
     if suffix not in KINDS:
         raise ToolError(400, f"{path.name}: office_read reads .docx, .xlsx and .pptx (a .doc/.xls/.ppt needs converting first)")
     try:
         with zipfile.ZipFile(path) as z:
-            text = {".docx": read_docx, ".xlsx": read_xlsx, ".pptx": read_pptx}[suffix](z)
+            sheets = pick_sheet(xlsx_rows(z), sheet) if suffix == ".xlsx" else []
+            text = sheet_text(sheets) if suffix == ".xlsx" else {".docx": read_docx, ".pptx": read_pptx}[suffix](z)
     except zipfile.BadZipFile:
         raise ToolError(400, f"{path.name} is not a valid {suffix} file (not an OOXML zip)")
-    return {"ok": True, "path": str(path), "kind": suffix[1:], "chars": len(text), "truncated": len(text) > max_chars, "text": text[:max_chars]}
+    figures = {"columns": number_columns(sheets)} if suffix == ".xlsx" else {}      # before the text: a long sheet is cut, these are not
+    return {"ok": True, "path": str(path), "kind": suffix[1:], "chars": len(text), "truncated": len(text) > max_chars, **figures, "text": text[:max_chars]}
 
 
 # =================================================================================================== writing
@@ -167,8 +275,8 @@ def docx_bytes(paragraphs: List[str], title: str = "") -> bytes:
         m = re.match(r"^(#{1,3})\s+(.*)$", line)
         if m:
             body.append(f'<w:p><w:pPr><w:pStyle w:val="Heading{len(m.group(1))}"/></w:pPr>{_run(m.group(2))}</w:p>')
-        elif re.match(r"^[-*]\s+", line):
-            bullet = _run("• " + re.sub(r"^[-*]\s+", "", line))
+        elif re.match(r"^[-*•]\s+", line):
+            bullet = _run("• " + re.sub(r"^[-*•]\s+", "", line))
             body.append(f'<w:p><w:pPr><w:pStyle w:val="ListBullet"/></w:pPr>{bullet}</w:p>')
         else:
             parts = re.split(r"(\*\*[^*]+\*\*)", line)
@@ -208,10 +316,46 @@ def _col(n: int) -> str:
 _NUMBER_RE = re.compile(r"^-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$")
 
 
-def _cell(ref: str, value: Any) -> str:
+_FORMULA_RE = re.compile(r"^=\s*(SUM|AVERAGE|MIN|MAX|COUNT)\(\s*([A-Z]{1,3})(\d{1,7})\s*:\s*([A-Z]{1,3})(\d{1,7})\s*\)$", re.I)
+
+
+def _formula(value: Any, rows: List[Any], here: Tuple[int, int]) -> Optional[Tuple[str, Any]]:
+    """("SUM(B2:B4)", its value) for a plain range formula over cells already in the sheet, else None (it stays text:
+    a formula that reaches outside the sheet, or anything this cannot work out, is never written as one)."""
+    m = _FORMULA_RE.match(value.strip()) if isinstance(value, str) else None
+    if not m:
+        return None
+    name, c1, r1, c2, r2 = m.group(1).upper(), _col_index(m.group(2).upper()), int(m.group(3)), _col_index(m.group(4).upper()), int(m.group(5))
+    if (r1 <= here[0] <= r2 and c1 <= here[1] <= c2) or r2 < r1 or c2 < c1 or r1 < 1 or r2 > len(rows):
+        return None                                       # its own cell in the range is a circular reference
+    values: List[Decimal] = []
+    for row in rows[r1 - 1:r2]:
+        for v in (row if isinstance(row, (list, tuple)) else [row])[c1:c2 + 1]:
+            if isinstance(v, str) and v.strip().startswith("="):
+                return None                               # a formula of formulas is not worked out here
+            if _is_number(v):
+                values.append(_decimal(str(v)))
+    if not values and name != "COUNT":
+        return None
+    total = sum(values, Decimal(0))
+    result = {"SUM": lambda: total, "AVERAGE": lambda: total / len(values), "MIN": lambda: min(values), "MAX": lambda: max(values),
+              "COUNT": lambda: Decimal(len(values))}[name]()
+    return f"{name}({_col(c1)}{r1}:{_col(c2)}{r2})", _plain(result)
+
+
+def _is_number(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, (int, float)) or (isinstance(value, str) and bool(_NUMBER_RE.match(value.strip()))
+                                               and len(value.strip()) < 16 and not re.match(r"^0\d", value.strip()))
+
+
+def _cell(ref: str, value: Any, formula: Optional[Tuple[str, Any]] = None) -> str:
+    if formula:
+        return f'<c r="{ref}"><f>{formula[0]}</f><v>{formula[1]}</v></c>'
     if isinstance(value, bool):
         return f'<c r="{ref}" t="b"><v>{1 if value else 0}</v></c>'
-    if isinstance(value, (int, float)) or (isinstance(value, str) and _NUMBER_RE.match(value.strip()) and len(value.strip()) < 16 and not re.match(r"^0\d", value.strip())):
+    if _is_number(value):
         return f'<c r="{ref}"><v>{str(value).strip()}</v></c>'
     if value is None or value == "":
         return ""
@@ -225,8 +369,9 @@ def xlsx_bytes(sheets: List[Dict[str, Any]]) -> bytes:
     for i, sheet in enumerate(sheets, 1):
         name = re.sub(r"[\[\]:*?/\\]", " ", str(sheet.get("name") or f"Sheet{i}"))[:31] or f"Sheet{i}"
         rows_xml = []
-        for r, row in enumerate(sheet.get("rows") or [], 1):
-            cells = "".join(_cell(f"{_col(c)}{r}", v) for c, v in enumerate(row if isinstance(row, (list, tuple)) else [row]))
+        rows = sheet.get("rows") or []
+        for r, row in enumerate(rows, 1):
+            cells = "".join(_cell(f"{_col(c)}{r}", v, _formula(v, rows, (r, c))) for c, v in enumerate(row if isinstance(row, (list, tuple)) else [row]))
             rows_xml.append(f'<row r="{r}">{cells}</row>')
         files[f"xl/worksheets/sheet{i}.xml"] = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{S_NS}" xmlns:r="{R_NS}">'
                                                 f'<sheetData>{"".join(rows_xml)}</sheetData></worksheet>')
@@ -345,18 +490,34 @@ def write_atomic(path: Path, data: bytes, overwrite: bool) -> None:
 
 
 # =================================================================================================== the tools
+def _rename(raw: Any, names: Dict[str, str]) -> Dict[str, Any]:
+    """The names models give these arguments (`file_path`, `content`), read as the ones the tool has. A name that is
+    already there wins; anything else unknown is still refused."""
+    data = dict(raw) if isinstance(raw, dict) else {}
+    for old, new in names.items():
+        if old in data and data.get(new) is None:
+            data[new] = data.pop(old)
+    return data
+
+
 class OfficeReadArgs(tool_specs.ToolArgs):
     path: str
+    sheet: str = Field("", description="one sheet of an .xlsx by name; empty: every sheet")
     max_chars: int = Field(MAX_READ, ge=1000, le=2_000_000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _shapes(cls, raw: Any) -> Any:
+        return _rename(raw, {"file_path": "path"}) if isinstance(raw, dict) else raw
 
 
 @tool_specs.register("office_read", OfficeReadArgs, "The text of a Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) file: headings, "
-                     "paragraphs, tables, every sheet's rows, every slide with its notes.", group="office", read_only=True)
+                     "paragraphs, tables, every sheet's rows and every number column's sum and average, every slide with its notes.", group="office", read_only=True)
 def office_read(a: OfficeReadArgs) -> Dict[str, Any]:
     path = FT.ctx().resolve_read(a.path)
     if not path.is_file():
         raise ToolError(404, f"no file {path}")
-    return read_office(path, a.max_chars)
+    return read_office(path, a.max_chars, a.sheet)
 
 
 class Slide(tool_specs.ToolArgs):
@@ -376,6 +537,27 @@ class OfficeWriteArgs(tool_specs.ToolArgs):
     sheets: Optional[List[Sheet]] = Field(None, description="for an .xlsx: one or more sheets of rows; numbers stay numbers")
     slides: Optional[List[Slide]] = Field(None, description="for a .pptx: a title and bullets per slide")
     overwrite: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _shapes(cls, raw: Any) -> Any:
+        """What models send (runs 1583-1612: `content`, `format`, a document as one string), read as what it means."""
+        if not isinstance(raw, dict):
+            return raw
+        data = _rename(raw, {"file_path": "path"})
+        suffix = Path(str(data.get("path") or "")).suffix.lower()
+        if str(data.get("format") or "").strip().lower().lstrip(".") == suffix[1:]:
+            data.pop("format", None)                      # it repeats the path's own ending
+        if suffix == ".docx":
+            data = _rename(data, {"content": "paragraphs", "text": "paragraphs"})
+            if isinstance(data.get("paragraphs"), str):
+                data["paragraphs"] = [ln.rstrip() for ln in data["paragraphs"].strip().splitlines()]
+            lines, title = data.get("paragraphs"), str(data.get("title") or "").strip().lower()
+            if title and isinstance(lines, list) and lines and re.sub(r"^#{1,3}\s+", "", str(lines[0])).strip().lower() == title:
+                data["paragraphs"] = lines[1:]            # the title is not written twice
+        elif suffix == ".xlsx" and isinstance(data.get("rows"), list) and data.get("sheets") is None:
+            data["sheets"] = [{"rows": data.pop("rows")}]
+        return data
 
     @model_validator(mode="after")
     def _fits(self) -> "OfficeWriteArgs":

@@ -32,8 +32,8 @@ EVERYDAY_TOOL_GUIDE = (
     "search|list|show|install|uninstall|upgrade|upgrade_all|outdated, name, version}; container {action: ps|images|logs|start|stop|"
     "restart|rm|run|pull|inspect|stats|compose_ps|compose_up|compose_down|compose_logs|compose_restart, name, image, args, command, "
     "project_dir, tail}; media {preset: info|cut|encode|shrink|extract_audio|frames|gif|thumbnail|concat|resize|mute|speed|rotate, "
-    "input, inputs, output, start, end, duration, fps, width}; office_read {path}; office_write {path (.docx|.xlsx|.pptx), title, "
-    "paragraphs | sheets: [{name, rows}] | slides: [{title, bullets}]}; ssh_run {host (a name from the owner's ~/.ssh/config or "
+    "input, inputs, output, start, end, duration, fps, width}; office_read {path, sheet} (an .xlsx also gives each number column's sum, average, min and max: use those, never add up yourself); office_write {path (.docx|.xlsx|.pptx), title, "
+    "paragraphs | sheets: [{name, rows}], a total as '=SUM(B2:B9)' | slides: [{title, bullets}]}; ssh_run {host (a name from the owner's ~/.ssh/config or "
     "user@host), command, timeout, identity: '{{secret:NAME}}' or empty}; wake_on_lan {mac, broadcast}; job_connections {id}; "
     "vault_list {} (secret names only: a script uses one as {{secret:NAME}}, never its value); screen_text {find} (the screen's text "
     "by this PC's OCR, each line with its centre: where ui_tree is empty, find the words and mouse_click the centre).\n")
