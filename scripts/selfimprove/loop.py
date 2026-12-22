@@ -577,6 +577,9 @@ def sweep_leftovers(log: Callable[[str], None]) -> List[str]:
     return done
 
 
+_QUIET: Dict[str, Optional[float]] = {"since": None}    # when this process's last hard bench stopped acting on the desktop
+
+
 def run_bench(label: str, repeats: int, tasks: Optional[Path], watch: Optional[PresenceWatch], log: Callable[[str], None],
               poll_s: float = 60.0) -> Dict[str, Any]:
     """One bench run on the host (the bench is a protected path: it is run, never edited). Returns the results report."""
@@ -589,6 +592,8 @@ def run_bench(label: str, repeats: int, tasks: Optional[Path], watch: Optional[P
         cmd += ["--tasks", str(tasks)]
     if sel.hard:
         cmd += ["--away-only"]          # 10bk NT1: the hard classes drive his desktop, so never while he is at it
+        if _QUIET["since"]:             # the bench before this one typed and clicked: that input is not him
+            cmd += ["--quiet-since", f"{_QUIET['since']:.1f}"]
     proc = quiet_popen(cmd, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     lines: List[str] = []
     reader = threading.Thread(target=lambda: lines.extend(proc.stdout), daemon=True)
@@ -617,6 +622,8 @@ def run_bench(label: str, repeats: int, tasks: Optional[Path], watch: Optional[P
         raise RuntimeError(f"the bench ({label}) wrote no results: " + " | ".join(tail)[:300])
     log(f"bench {label}: saved {m.group(1).strip()}")
     report = json.loads(Path(m.group(1).strip()).read_text(encoding="utf-8"))
+    if sel.hard and report.get("quiet_at"):
+        _QUIET["since"] = float(report["quiet_at"])
     report["_saved"] = m.group(1).strip()      # 11fr SI4: the ship gate reuses the same night's baseline from this file
     return report
 

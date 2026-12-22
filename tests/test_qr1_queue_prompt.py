@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import shutil
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -55,7 +56,8 @@ def test_its_own_job_is_not_another_sessions(tmp_path):
     spec = {}
     Q.bind(root=tmp_path, jobs_dir=tmp_path / "jobs", start_job=lambda s: spec.update(s) or {"job": "j"},
            job_state=lambda j: {}, running_jobs=lambda: [], open_sessions=lambda r: [], read_key=lambda n: "k",
-           find_claude=lambda: "claude", game_check=lambda: "", setting=lambda n, d="": d)
+           find_claude=lambda: "claude", game_check=lambda: "", setting=lambda n, d="": d,
+           now=lambda: datetime(2026, 12, 15, 12, 0).timestamp())     # noon: in the quiet hours a start waits, and this ran at night too
     (tmp_path / "scripts" / "queue").mkdir(parents=True)
     (tmp_path / Q.PROMPT).write_text(PROMPT, encoding="utf-8")
     assert Q.start()["started"]

@@ -199,3 +199,25 @@ def test_the_nights_summary_counts_the_hard_set_by_task_id():
             {"task": "gen.open_close.002", "class": "desktop_control", "passed": True},
             {"task": "artifact.c", "class": "artifact_generation", "passed": True}]
     assert L.bench_summary({"results": rows})["hard"] == [2, 3]
+
+
+def test_the_next_bench_is_told_when_the_last_one_acted(monkeypatch, tmp_path):
+    """12-22: the held-out bench read the base bench's last click as the owner, and the night ended with 11 failures."""
+    out = tmp_path / "r.json"
+    out.write_text(json.dumps({**report({"a": True}), "quiet_at": 1234.5}))
+    seen = bench_with(monkeypatch, L.NightSelection(True), f"Saved {out}\n")
+    L.run_bench("si-base", 1, None, None, lambda m: None)
+    assert "--quiet-since" not in seen["cmd"], "the night's first bench has nothing of its own to excuse"
+    L.run_bench("si-heldout", 1, None, None, lambda m: None)
+    assert seen["cmd"][seen["cmd"].index("--quiet-since") + 1] == "1234.5"
+
+
+def test_only_input_newer_than_the_last_bench_is_him():
+    import run_bench as RB
+    present, now = (lambda idle: {"level": "present", "idle_seconds": idle}), 1000.0
+    assert RB.owner_here(present(3.0), None, now) == "the owner is at the PC"
+    assert RB.owner_here(present(3.0), now - 2.0, now) == "", "the input is the last bench's own"
+    assert "since the last task" in RB.owner_here(present(3.0), now - 60.0, now)
+    assert RB.owner_here({"level": "away", "idle_seconds": 700.0}, now - 900.0, now) == ""
+    assert RB.owner_here({"level": "playing", "idle_seconds": 700.0}, now - 1.0, now) == "the owner is playing"
+    assert RB.owner_here({}, now - 1.0, now), "a presence that cannot be read is a no"

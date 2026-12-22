@@ -113,7 +113,7 @@ def test_the_bench_goals_compile_clause_by_clause():
 
 
 def test_what_it_cannot_do_whole_does_not_compile():
-    assert ops(CORRECTION) is None, "a correction is the planner's to read, never typed as text"
+    assert ops("Open Notepad and write banana. Actually, write apple") is None, "only the app's correction is settled here"
     assert ops(TYPE_ONLY) is not None and ops("open notepad") is None, "one app opened is the existing route's"
     assert ops(SAVE_AS, platform="linux") is None and ops(FOLDER, platform="") is None
     assert ops(SAVE_AS, TOOLS - {"ui_set_value"}) is None
@@ -123,6 +123,51 @@ def test_what_it_cannot_do_whole_does_not_compile():
     assert ops("Open Notepad and type the answer") is None, "no answer was worked out"
     assert ops("Open Notepad, type hello, then close Notepad") is None
     assert ops("show me the folder Documents in File Explorer") is None
+
+
+# ---------------------------------------------------------------- his own correction of the app (desktop.correction)
+def test_the_bench_correction_compiles_to_the_app_he_meant():
+    wf = dc.compile_goal(CORRECTION, TOOLS, resolve)
+    plan = wf["inputs"]["plan"]
+    assert [(o["op"], o["app"]["app_id"]) for o in plan] == [("open", "notepad"), ("type", "notepad")]
+    assert plan[1]["text"] == "banana", "the correction is never part of the text"
+    assert wf["inputs"]["settled_goal"] == "open Notepad, then write the word banana"
+
+
+@pytest.mark.parametrize("goal,app", [
+    ("Open Paint. Actually, use Notepad instead.", "notepad"),
+    ("Open Notepad. No wait, I meant Paint", "mspaint"),
+    ("Open Calculator - sorry, Paint instead", "mspaint"),
+    ("Open an editor. Scratch that, make it Notepad please", "notepad"),
+])
+def test_an_app_corrected_alone_opens_only_the_app_he_meant(goal, app):
+    plan = dc.compile_goal(goal, TOOLS, resolve)["inputs"]["plan"]
+    assert [(o["op"], o["app"]["app_id"]) for o in plan] == [("open", app)]
+
+
+@pytest.mark.parametrize("goal", [
+    'Open Notepad and type "Open Paint. Actually, use Notepad instead."',          # quoted: his words
+    "Open Notepad and type exactly: I like Paint. Actually, use Notepad instead",  # after a colon: his words
+    "Open a text editor and write banana. Actually, use Frobnicator",              # an app nobody knows
+    "Open a text editor and write banana. Actually, use Notepad, not Notepad",     # says nothing
+    "Open Calculator and Notepad. Actually, use Paint",                            # which of the two
+    "Open Calculator, then type 5 into Notepad. Actually, use Paint",              # which of the two
+    "Open Notepad. Actually, use Paint. Actually, use Notepad",                    # corrected twice
+    "Open Notepad and write I was there. Notepad",                                 # no correcting word
+    "Write the word banana. Actually, use Notepad",                                # opens nothing
+    "Open Notepad and write banana. Actually, use Notepad and then close it",      # asks for more
+    "Open Notepad and write banana",
+])
+def test_a_correction_that_leaves_a_guess_is_not_settled(goal):
+    assert dc.settle_correction(goal, resolve) is None
+
+
+def test_a_route_that_read_the_goal_before_the_correction_is_passed_over():
+    opener = {"workflow": "skill.open_app", "inputs": {"app": "Paint"}, "slot_values": {"app": {"app_id": "mspaint"}}}
+    assert dc.uncovered(opener, "Open Paint. Actually, use Notepad instead.", resolve)
+    typer = {"workflow": "desktop.open_and_type", "inputs": {"app": "notepad", "text": "banana. Actually, use Notepad"}}
+    assert dc.uncovered(typer, CORRECTION, resolve), "its text would hold the correction"
+    assert dc.uncovered(dc.compile_goal(CORRECTION, TOOLS, resolve), CORRECTION, resolve) == []
 
 
 # ---------------------------------------------------------------- the chokepoint
@@ -306,6 +351,18 @@ def test_save_as_through_its_file_menu_then_the_name_then_the_file_read_back():
     assert sv == {"snapshot_id": "d1", "id": 80, "text": f"{BENCH}\\dialog.txt", "submit": True}, "the File name box, never the address bar"
     assert "keyboard_hotkey" not in host.tools(), "no key chord: a global hotkey on the PC took Ctrl+Shift+S"
     assert out["summary"].endswith(f"saved it with Save As to {BENCH}\\dialog.txt.")
+
+
+def test_the_window_that_is_saved_is_the_one_the_text_was_read_back_in():
+    """12-22, run 1655: another Notepad was open; the launch's wait answered with that one (5), the text went into the new
+    one (6), and File, Save as was clicked in 5: another document was written to the path."""
+    script = {"window_wait": [{"ok": True, "window": {"window_handle": 5}}, {"ok": True, "window": {"window_handle": 9}}],
+              "active_window_read": [{"ok": True, "text": "saved through the dialog", "window": {"window_handle": 6, "process": "Notepad"}}],
+              "file_read": [ABSENT, {"ok": True, "content": "saved through the dialog"}],
+              "ui_find": [_menu("File"), _menu("Save as"), {"ok": True, "snapshot_id": "d", "matches": [{"id": 4, "type": "Edit"}]}]}
+    out, host = _run(SAVE_AS, script)
+    assert out["ok"], out["summary"]
+    assert [a["window_handle"] for tool, a in host.calls if tool == "ui_find"] == [6, 6, 9]
 
 
 def test_the_save_as_item_is_looked_for_in_its_flyout_too():

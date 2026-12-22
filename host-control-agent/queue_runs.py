@@ -447,6 +447,7 @@ def result(run_id: str) -> Dict[str, Any]:
 
 # --------------------------------------------------------------------------- QR2: each run says what it built
 REPORT_CHARS = 2000      # the run's final report, kept in the runs file (PROMPT.md section 4 asks for under 2,000)
+NO_REPORT = "the run left no report"
 HEADLINE_CHARS = 120     # its first line: the tray note's title and the chat answer's line
 
 
@@ -462,13 +463,15 @@ def _mask(text: str) -> str:
 
 def report_fields(report: str) -> Dict[str, str]:
     """10bf QR2 (REQUIREMENTS 11gf.1): the run's report (masked, at most REPORT_CHARS) and its headline (the first
-    non-empty line, markdown stripped, at most HEADLINE_CHARS). A run that left none says so."""
+    line that says something, markdown stripped, at most HEADLINE_CHARS). A code fence or a rule says nothing: the run
+    of 2026-12-21 opened its report with one and was noted as having left no report. A run that left none says so."""
     text = _mask(str(report or "").strip())[:REPORT_CHARS]
-    first = next((ln for ln in text.splitlines() if ln.strip()), "")
-    first = re.sub(r"^[#>*\-\s]+|\*\*|`", "", first).strip()
+    lines = (re.sub(r"^[#>*\-\s]+|\*\*|`", "", ln).strip() for ln in text.splitlines()
+             if not re.match(r"\s*(?:```|~~~)", ln))
+    first = next((ln for ln in lines if re.search(r"\w", ln)), "")
     if len(first) > HEADLINE_CHARS:
         first = first[:HEADLINE_CHARS - 3].rstrip() + "..."
-    return {"report": text, "headline": first or "the run left no report"}
+    return {"report": text, "headline": first or NO_REPORT}
 
 
 def backfill_reports(runs: List[Dict[str, Any]]) -> int:
@@ -477,7 +480,14 @@ def backfill_reports(runs: List[Dict[str, Any]]) -> int:
     added = 0
     for run in runs:
         rid = str(run.get("id") or "")
-        if not run.get("ended") or "report" in run or not _ID_RE.match(rid):
+        if not run.get("ended") or not _ID_RE.match(rid):
+            continue
+        if "report" in run:   # a headline an older reading got wrong is read again from the report it kept
+            fresh = report_fields(run["report"])["headline"]
+            if run.get("headline") == NO_REPORT and fresh != NO_REPORT:
+                _append({"id": rid, "headline": fresh})
+                run["headline"] = fresh
+                added += 1
             continue
         try:   # only a stream actually read is written: an agent whose jobs folder is another's (staging) adds nothing
             raw = _out_path(rid).read_text(encoding="utf-8-sig", errors="replace")

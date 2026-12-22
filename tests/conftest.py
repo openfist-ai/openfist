@@ -302,6 +302,19 @@ def _night_runs_hands_off(monkeypatch):
     mod = sys.modules.get("loop")
     if mod is not None and hasattr(mod, "NightSelection"):
         monkeypatch.setattr(mod, "_SELECTION", mod.NightSelection(False, why="tests"))
+        monkeypatch.setattr(mod, "_QUIET", {"since": None})
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _night_never_trains(monkeypatch):
+    """10bh LU6: the night's Python step ends with a real training run. Found 12-22: the suite the night runs on a new
+    package set called that step with everything faked but this, inside the night window, so the tests emptied the card
+    and trained on it. No test reaches it through loop.py; the pass's own tests call train_night with their fakes."""
+    mod = sys.modules.get("loop")
+    if mod is not None and hasattr(mod, "training_step"):
+        monkeypatch.setattr(mod, "training_step", lambda log, dry_run, yield_to_owner=True: {
+            "command": "training", "state": "skipped", "summary": "tests never train"})
     yield
 
 
@@ -321,5 +334,6 @@ def _bench_leftovers_on_fakes(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(leftovers, "LEDGER", root / "bench-leftovers.json")
     monkeypatch.setattr(leftovers, "notepad_state_dir", lambda: root / "notepad")
     monkeypatch.setattr(leftovers, "_ps_processes", lambda: [])
-    monkeypatch.setattr(leftovers, "_kill", lambda pid: None)
+    monkeypatch.setattr(leftovers, "_kill", lambda pid: True)
+    monkeypatch.setattr(leftovers, "_host_kill", lambda pid: False)
     yield

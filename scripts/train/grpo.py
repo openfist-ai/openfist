@@ -6,6 +6,7 @@ prompts and the reward are LU6 (a)'s (`rewards.py`): nothing here scores an answ
 
     grpo.py --data <dir with train.jsonl, holdout.jsonl> --model <dir> --out <dir> [--minutes 60] [--generations 8]
     grpo.py ... --smoke       # the whole path on the CPU: a tiny random model with the real tokenizer, two steps
+    grpo.py ... --smoke --card    # the same on the card (a few hundred MB, under a minute)
 
 One run: the base model's greedy answers on the held-out prompts are scored, then GRPO on the training prompts until its
 steps or its time are used up, then the adapter's answers on the same held-out prompts. The adapter is saved with both
@@ -168,7 +169,7 @@ def run(a: argparse.Namespace) -> Dict[str, Any]:
     from datasets import Dataset
     rewards = _reward_module()
 
-    cuda = not a.smoke
+    cuda = not a.smoke or a.card
     if cuda and not torch.cuda.is_available():
         return {"state": "failed", "why": "PyTorch does not see the card"}
     if cuda:
@@ -180,9 +181,12 @@ def run(a: argparse.Namespace) -> Dict[str, Any]:
         cfg = transformers.AutoConfig.from_pretrained(a.model, local_files_only=True)
         cfg.update({"hidden_size": 32, "intermediate_size": 64, "num_hidden_layers": 2, "num_attention_heads": 2,
                     "num_key_value_heads": 1, "head_dim": 16, "max_window_layers": 2, "layer_types": ["full_attention"] * 2})
-        model = transformers.AutoModelForCausalLM.from_config(cfg)
+        source = str(Path(a.out) / "tiny")      # saved, then loaded as the real one is: what loading switches on is checked too
+        transformers.AutoModelForCausalLM.from_config(cfg).save_pretrained(source)
     else:
-        model = transformers.AutoModelForCausalLM.from_pretrained(a.model, local_files_only=True, dtype=torch.bfloat16).to("cuda")
+        source = a.model
+    model = transformers.AutoModelForCausalLM.from_pretrained(source, local_files_only=True,
+                                                              dtype=torch.bfloat16 if cuda else torch.float32).to("cuda" if cuda else "cpu")
     answer_tokens = 8 if a.smoke else MAX_ANSWER_TOKENS
     template = {"enable_thinking": False}   # the calls it learns are answered directly, as the main model answers them
 
@@ -274,10 +278,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--generations", type=int, default=8)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--card", action="store_true", help="with --smoke: the tiny model on the card, as the night runs")
     a = ap.parse_args(list(argv) if argv is not None else None)
     os.environ.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
-                       "TOKENIZERS_PARALLELISM": "false", "PYTHONUTF8": "1"})
-    if a.smoke:
+                       "TOKENIZERS_PARALLELISM": "false", "PYTHONUTF8": "1",
+                       # transformers swaps layers for code fetched from the hub ('kernels') once a model trains on a card:
+                       # offline that ended the first night's runs (12-22), and online it would run code nobody pinned
+                       "USE_HUB_KERNELS": "NO"})
+    if a.smoke and not a.card:
         os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
     _die_with_parent()
     Path(a.out).mkdir(parents=True, exist_ok=True)

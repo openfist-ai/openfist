@@ -230,8 +230,8 @@ def kill_new_processes(before: Dict[int, str], only: "tuple[str, ...]" = BENCH_A
     for pid, name in _tasklist().items():
         if pid in before or name not in only:
             continue
-        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, text=True, timeout=10)
-        killed.append(f"{name}:{pid}")
+        if leftovers._kill(pid):        # 10bk NT2: one door, and only what really ended is called killed
+            killed.append(f"{name}:{pid}")
     return killed
 
 
@@ -442,6 +442,15 @@ def owner_back(presence: Dict[str, Any], quiet_for_s: Optional[float]) -> str:
     return ""
 
 
+def owner_here(presence: Dict[str, Any], quiet_since: Optional[float], now: float) -> str:
+    """The one --away-only question: why the bench may not act now ('' = go on). Away is always a yes; anything else
+    is judged against the bench's own last act (`quiet_since`), which the night's next bench is handed by the one
+    before it (--quiet-since). Found 12-22: the held-out bench started two seconds after the base bench's last click,
+    read that click as him, and a night with 11 failures to work on ended there."""
+    why = owner_back(presence, None)
+    return owner_back(presence, now - quiet_since) if why and quiet_since is not None else why
+
+
 REPO_ROOT = HERE.parents[1]
 
 
@@ -473,7 +482,7 @@ def run_check(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) 
     if t == "trace_contains_tool":
         # "the editor tests must open a NEW tab" — assert it in the trace, not by hoping
         wanted = str(check["tool"])
-        tools = [str(x.get("tool") or "") for x in (response.get("trace") or []) if isinstance(x, dict)]
+        tools = trace_tools(response.get("trace") or [])
         ok = wanted in tools
         return ok, f"trace contains {wanted}={ok} (tools: {', '.join(tools[:12]) or 'none'})"
     if t == "document_untouched":
@@ -688,6 +697,22 @@ def fetch_usage(run_id: Any) -> Dict[str, Any]:
     return {}
 
 
+def trace_tools(trace: List[Any]) -> List[str]:
+    """The tools a run called. A delegated step (`__clauses__`) makes its host calls itself and lists them in its own
+    result: one the host answered ok counts, one that failed or was refused does not (runs 1637, 1638 made the new
+    document and were marked as never having done it)."""
+    tools: List[str] = []
+    for entry in trace:
+        if not isinstance(entry, dict):
+            continue
+        tools.append(str(entry.get("tool") or ""))
+        result = entry.get("tool_result")
+        inner = result.get("steps") if entry.get("action") == "run_tool" and isinstance(result, dict) else None
+        tools += [str(s.get("tool") or "") for s in (inner if isinstance(inner, list) else [])
+                  if isinstance(s, dict) and s.get("ok") is True]
+    return tools
+
+
 def count_tool_calls(trace: List[Dict[str, Any]]) -> int:
     return sum(1 for t in trace if isinstance(t, dict) and t.get("action") in {"run_tool", "run_command", "run_tools_parallel", "operator", "host_fast_path"})
 
@@ -712,13 +737,14 @@ def _trim_trace(trace: List[Dict[str, Any]], limit: int = 60) -> List[Dict[str, 
 
 
 def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, label: str, keep_processes: bool = False,
-              away_only: bool = False, agent: str = "openfist", openclaw_model: str = "") -> Dict[str, Any]:
+              away_only: bool = False, agent: str = "openfist", openclaw_model: str = "",
+              quiet_since: Optional[float] = None) -> Dict[str, Any]:
     """agent="openclaw" (10bg OC1): the same tasks, checks and teardown, each goal run by OpenClaw from its own
     folder on a local model (scripts/bench/openclaw_agent.py) instead of OpenFist's agent endpoint."""
     results: List[Dict[str, Any]] = []
     suite_before = _tasklist()      # 11ce.2: whatever was running when the suite began is the owner's, never the bench's
     stopped = ""
-    quiet_at: Optional[float] = None    # 10bg CAP1: when the bench last stopped acting on the desktop
+    quiet_at: Optional[float] = quiet_since     # 10bg CAP1: when a bench last stopped acting on the desktop
     gateway: Optional[openclaw_agent.Gateway] = None    # OC1 part 2: started at the first desktop task
     ledger = leftovers.Ledger()     # 10bk NT2: each task's mark; what a run cut off left is swept first
     swept = leftovers.sweep()
@@ -730,7 +756,7 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                 break
             for rep in range(1, repeats + 1):
                 if away_only:
-                    stopped = owner_back(owner_presence(), None if quiet_at is None else time.time() - quiet_at)
+                    stopped = owner_here(owner_presence(), quiet_at, time.time())
                     if stopped:
                         print(f"Stopped before {task['id']} #{rep}: {stopped}. The results so far are kept.", flush=True)
                         break
@@ -824,7 +850,7 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
             gateway.stop()
         leftovers.sweep()           # 10bk NT2: tabs a running Notepad kept from being discarded go now, if they can
     report = {"label": label, "timestamp": datetime.now(timezone.utc).isoformat(), "openfist_url": OPENFIST_URL, "repeats": repeats,
-              "agent": agent, "results": results}
+              "agent": agent, "results": results, "quiet_at": quiet_at}
     if agent == "openclaw":
         report["openclaw_model"] = openclaw_model or openclaw_agent.DEFAULT_MODEL
     if stopped:
@@ -888,6 +914,7 @@ def main() -> None:
     ap.add_argument("--agent", choices=("openfist", "openclaw"), default="openfist",
                     help="10bg OC1: run the tasks through OpenClaw (its own folder, a local model) for a head-to-head")
     ap.add_argument("--openclaw-model", default="", help="OC1: an ollama/<model> for OpenClaw (default: openclaw_agent.DEFAULT_MODEL)")
+    ap.add_argument("--quiet-since", type=float, default=None, help="10bk NT1: when the bench before this one last acted (epoch seconds): that input is not the owner's")
     ap.add_argument("--away-only", action="store_true", help="10bg CAP1: run only while the owner is away; stop before the next task when he is back or playing")
     args = ap.parse_args()
 
@@ -953,7 +980,7 @@ def main() -> None:
               "and re-run; the terminal itself does not need to be visible.")
 
     if args.away_only:
-        why = owner_back(owner_presence(), None)
+        why = owner_here(owner_presence(), args.quiet_since, time.time())
         if why:
             print(f"Not started: {why} (--away-only).")
             sys.exit(5)
@@ -970,7 +997,8 @@ def main() -> None:
                 print(f"   {row}")
             sys.exit(7)
     report = run_suite(tasks, args.repeats, args.agent_timeout, args.label, keep_processes=args.keep_processes,
-                       away_only=args.away_only, agent=args.agent, openclaw_model=args.openclaw_model)
+                       away_only=args.away_only, agent=args.agent, openclaw_model=args.openclaw_model,
+                       quiet_since=args.quiet_since)
     out_dir = HERE / "results"; out_dir.mkdir(exist_ok=True)
     stem = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{args.label}"
     (out_dir / f"{stem}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

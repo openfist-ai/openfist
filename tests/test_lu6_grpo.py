@@ -281,3 +281,11 @@ def test_the_worker_is_offline_and_the_model_is_pinned():
     src = (REPO / "scripts" / "train" / "grpo.py").read_text(encoding="utf-8")
     assert '"HF_HUB_OFFLINE": "1"' in src and src.count("from_pretrained(") == src.count("local_files_only=True")
     assert T.MODEL in engines.load_manifest()["models"]
+    assert src.index('"USE_HUB_KERNELS": "NO"') < src.index("res = run(a)"), "no layer is swapped for code from the hub (12-22)"
+    assert "from_config(cfg).save_pretrained(source)" in src, "the smoke run loads its model the way the night does"
+
+
+def test_the_suite_never_trains():
+    """12-22: the night's own test run trained on the card twice (the Python step's tests faked all but this)."""
+    import loop
+    assert loop.training_step(lambda m: None, False) == {"command": "training", "state": "skipped", "summary": "tests never train"}

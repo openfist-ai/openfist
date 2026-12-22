@@ -202,7 +202,7 @@ def test_the_harness_takes_the_flag_and_refuses_to_start_without_him_away():
     src = (REPO / "scripts" / "bench" / "run_bench.py").read_text(encoding="utf-8")
     assert 'ap.add_argument("--away-only"' in src
     main = src[src.index("def main()"):]
-    assert main.index("owner_back(owner_presence(), None)") < main.index("report = run_suite(")
+    assert main.index("owner_here(owner_presence(), args.quiet_since") < main.index("report = run_suite(")
 
 
 # ----------------------------------------------------------------------------- the stdlib shim takes what its callers pass
@@ -233,3 +233,15 @@ def test_the_typing_guard_is_read_with_the_key(monkeypatch):
     monkeypatch.setattr(RB._http, "_do", staticmethod(fake_do))
     monkeypatch.setattr(RB, "HOST_KEY", "k")
     assert RB.typing_guard_active() is True and got["headers"] == {"X-Openfist-Api-Key": "k"}
+
+
+def test_a_delegated_steps_own_host_calls_count_only_when_the_host_did_them():
+    """Runs 1637 and 1638 made the new document inside `__clauses__` and were marked as never having done it."""
+    def scored(inner, action="run_tool"):
+        trace = [{"action": action, "tool": "clauses", "tool_result": {"ok": True, "steps": inner}}]
+        return RB.run_check({"type": "trace_contains_tool", "tool": "editor_new_document"}, Path("."), {"trace": trace})[0]
+    assert scored([{"tool": "app_launch", "ok": True}, {"tool": "editor_new_document", "ok": True}])
+    assert not scored([{"tool": "editor_new_document", "ok": False, "error": "HTTP 409"}]), "refused is not done"
+    assert not scored([{"tool": "editor_new_document"}]) and not scored(None) and not scored(["editor_new_document"])
+    assert not scored([{"tool": "editor_new_document", "ok": True}], action="host_fast_path"), "a plan is not a call"
+    assert RB.trace_tools([{"tool": "app_launch", "action": "run_tool"}, "x", {"action": "verify"}]) == ["app_launch", ""]

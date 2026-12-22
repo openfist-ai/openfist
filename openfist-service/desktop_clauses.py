@@ -74,6 +74,14 @@ _ANSWER_WORDS = re.compile(r"^(?:the\s+)?(?:answer|result|total|number|value|it)
 _TEXT_LEAD = re.compile(r"^(?:exactly\s*:?\s*|the\s+(?:line|text|words?|sentence|phrase)\s*:?\s*)", re.I)
 _ABS_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\|/)")
 _CORRECTION = re.compile(r"\b(?:actually|instead|rather than|scratch that|no wait|i mean)\b", re.I)
+# "<the goal>. Actually, use Notepad specifically, not WordPad": a last sentence that only changes the app
+_APP_CORRECTION = re.compile(
+    r"^(?P<base>.+?)(?:[.;!?]|\s[-–—])\s*(?:(?:no|oh|wait|sorry|hmm)\b[,.\s]*)*"
+    r"(?P<lead>(?:actually|scratch\s+that|i\s+mean|i\s+meant)\b[,:.\s]*)?"
+    r"(?:please\s+)?(?:use|make\s+it|make\s+that|do\s+(?:it|that)\s+in|in|with)?\s*(?P<app>[\w+][\w .+]*?)"
+    r"(?P<tail>\s+(?:specifically|instead))?(?:,?\s+(?:please|thanks))?"
+    r"(?:,?\s+(?:and\s+)?(?:not|rather\s+than|instead\s+of)\s+(?P<other>[\w .+]+?))?[.!]?$", re.I | re.S)
+_ANY_EDITOR = re.compile(r"^(?:(?:a|an|the|any|some|my)\s+)?(?:(?:simple|plain|basic)\s+)?(?:text\s+editor|editor|notes?\s+app)$", re.I)
 _ABSENT = re.compile(r"\b404\b|not found|no such|does not exist|no file", re.I)
 SAVE_AS_MENU = {"notepad": ("File", "Save as")}     # apps whose Save As this module drives: its menu, as read on the PC
 READY_POLLS, POLL_SECONDS = 12, 0.3       # a window's content after its frame: about 3.6 s at most     # apps whose Save As this module drives (read on the PC, 10bg C2)
@@ -198,6 +206,46 @@ def _workflow_apps(workflow: Dict[str, Any], resolve_app: Callable[[str], Option
     return sorted(n.lower() for n in names if n)
 
 
+def settle_correction(goal: str, resolve_app: Callable[[str], Optional[Dict[str, str]]]) -> Optional[str]:
+    """The goal with his own correction of the app applied, or None when there is none this can settle for certain.
+
+    `desktop.correction` failed 0 of 10 and more (runs 1623, 1624): "write the word banana. Actually, use Notepad
+    specifically, not WordPad" was read as text to write, and the planner then typed the app's name into the document.
+    Settled only when nothing is left to guess: the last sentence names one known app and nothing else, and the goal
+    before it opens exactly one thing, an app or "a text editor". Quoted text and text after a colon are his words to
+    type, never a correction; a correction of anything but the app stays the planner's."""
+    goal = str(goal or "").strip()
+    masked = _mask_quoted(goal)
+    m = _APP_CORRECTION.match(masked)
+    if not m or not (m.group("lead") or m.group("tail")) or ":" in m.group("base"):
+        return None
+    base = goal[:m.end("base")]
+    if _CORRECTION.search(_mask_quoted(base)):
+        return None                       # corrected twice: which one stands is not this module's to say
+    name = goal[m.start("app"):m.end("app")].strip()
+    new = resolve_app(name)
+    if not new:
+        return None
+    other = resolve_app(m.group("other")) if m.group("other") else None
+    if other and _app_key(other) == _app_key(new):
+        return None
+    clauses = split_clauses(base)
+    opens = [(i, o) for i, o in ((i, _OPEN.match(c)) for i, c in enumerate(clauses)) if o]
+    if len(opens) != 1:
+        return None
+    at, opened = opens[0]
+    named = opened.group("apps").strip()
+    old = None if _ANY_EDITOR.match(named) else _apps(named, resolve_app)
+    if not _ANY_EDITOR.match(named) and (not old or len(old) != 1):
+        return None
+    for i, clause in enumerate(clauses):
+        parsed = parse_clause(clause, resolve_app) if i != at else None
+        if parsed and parsed.get("apps"):
+            return None                   # another clause names an app too: which one he corrected is a guess
+    clauses[at] = f"open {name}"
+    return ", then ".join(clauses)
+
+
 def uncovered(workflow: Optional[Dict[str, Any]], goal: str, resolve_app: Callable[[str], Optional[Dict[str, str]]]) -> List[str]:
     """The clauses of *goal* the route *workflow* leaves undone ([] = it does the whole goal, or it is not a desktop
     route this module judges). A clause that is none of this module's kinds is not counted ("leaving the answer on its
@@ -205,6 +253,8 @@ def uncovered(workflow: Optional[Dict[str, Any]], goal: str, resolve_app: Callab
     name = str((workflow or {}).get("workflow") or "")
     if name not in COVERS or name == WORKFLOW:
         return []
+    if settle_correction(goal, resolve_app):
+        return ["his correction of the app"]      # the route read the goal as it stood before he corrected it
     does = set(COVERS[name])
     drives = set(_workflow_apps(workflow or {}, resolve_app)) if name in _ONE_APP else set()
     left = []
@@ -239,8 +289,11 @@ def compile_goal(goal: str, tools: set, resolve_app: Callable[[str], Optional[Di
     display, Notepad's Save As and Explorer are read on a Windows PC (10bg C2's probe); elsewhere the planner's."""
     if not str(platform or "").lower().startswith("win"):
         return None
-    if _CORRECTION.search(str(goal or "")):
-        return None      # "..., actually use Notepad": a correction is the planner's to read, never typed as text
+    settled = settle_correction(goal, resolve_app)
+    if settled:
+        goal = settled
+    elif _CORRECTION.search(str(goal or "")):
+        return None      # a correction this cannot settle is the planner's to read, never typed as text
     clauses = split_clauses(goal)
     if not clauses:
         return None
@@ -299,14 +352,14 @@ def compile_goal(goal: str, tools: set, resolve_app: Callable[[str], Optional[Di
                 return None
             plan.append({"op": "save", "app": last_editor, "path": path})
             need |= {"keyboard_hotkey", "window_wait", "window_focus", "ui_find", "ui_click", "ui_set_value", "file_read"}
-    if len(plan) == 1 and plan[0]["op"] != "folder":
+    if len(plan) == 1 and plan[0]["op"] != "folder" and not settled:
         return None
     if not need <= set(tools or ()):
         return None
     return {
         "workflow": WORKFLOW,
         "evidence": "captured",       # every clause is checked by a read on the machine: no model verdict rewrites it
-        "inputs": {"clauses": [c for c in clauses], "plan": plan},
+        "inputs": {"clauses": [c for c in clauses], "plan": plan, **({"settled_goal": settled} if settled else {})},
         "steps": [{"tool": STEP, "args": {"plan": plan}}],
     }
 
@@ -495,6 +548,11 @@ async def _do(run: _Run, op: Dict[str, Any], ctx: Dict[str, Any]) -> Tuple[bool,
         read = str(payload.get("text") or "") if ok else ""
         if text not in read:
             return False, f"typed into {label}, but it does not read back: {read[:120]!r}"
+        # The window the text was read back in is the app's window from here on, never the one the launch found first:
+        # with two Notepads open, a save went to the other one and wrote its document to the path (12-22, run 1655).
+        seen = payload.get("window") if isinstance(payload.get("window"), dict) else {}
+        if seen.get("window_handle"):
+            run.windows[_app_key(app)] = int(seen["window_handle"])
         ctx["typed"] = text
         return True, f"typed {text!r} into {label}"
     if kind == "save":

@@ -134,3 +134,27 @@ def test_every_bench_and_the_night_sweep_first_and_after_a_yield():
     assert cycle.index("sweep_leftovers(log)") < cycle.index('run_bench("si-base"')
     yielded = loop[loop.index("def run_bench("):loop.index("def _health(")]
     assert yielded.index("proc.terminate()") < yielded.index("sweep_leftovers(log)") < yielded.index("raise Yielded(watch.why)")
+
+
+def test_where_windows_refuses_the_kill_the_host_agent_closes_it(monkeypatch):
+    """12-22: the night runs as a standard user, the agent's Notepad does not; every taskkill was refused, unseen."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("leftovers_real", str(REPO / "scripts" / "bench" / "leftovers.py"))
+    real = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(real)
+    monkeypatch.setattr(real.os, "name", "nt")
+    asked = []
+    for refused, host_ok, ended, host_asked in ((False, True, True, []), (True, True, True, [77]), (True, False, False, [77])):
+        asked.clear()
+        monkeypatch.setattr(real, "_taskkill", lambda pid, r=refused: not r)
+        monkeypatch.setattr(real, "_host_kill", lambda pid, ok=host_ok: asked.append(pid) or ok)
+        assert real._kill(77) is ended and asked == host_asked
+
+
+def test_only_what_ended_is_called_killed(monkeypatch):
+    monkeypatch.setattr(RB.os, "name", "nt")
+    monkeypatch.setattr(RB, "_tasklist", lambda: {1: "notepad", 2: "notepad", 3: "explorer"})
+    monkeypatch.setattr(leftovers, "_kill", lambda pid: pid == 2)
+    assert RB.kill_new_processes({}) == ["notepad:2"]
+    bench = (REPO / "scripts" / "bench" / "run_bench.py").read_text(encoding="utf-8")
+    assert '["taskkill"' not in bench, "one door ends a process: leftovers._kill"

@@ -14,6 +14,10 @@ One rule, the bench's own marks, never his:
 Only things that appeared after a mark opened and within its task's time (start + the agent's timeout + a margin) are
 the bench's; anything older or later is his. Tab files are deleted only while no Notepad runs (a running Notepad keeps
 its own copy and would write it back); until then they stay on the ledger for the next sweep.
+
+The first hard night with this in place (12-22) left every test Notepad on his desktop: the night runs as a standard
+user, the agent starts apps with its own rights, and Windows refused each taskkill without the bench noticing. So a
+process is closed through one door (`_kill`): taskkill, and where Windows refuses, the host agent that started it.
 """
 from __future__ import annotations
 
@@ -21,6 +25,7 @@ import json
 import os
 import subprocess
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
@@ -60,16 +65,51 @@ def _ps_processes() -> List[Dict[str, Any]]:
     return rows
 
 
-def _kill(pid: int) -> None:
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(int(pid)), "/F"], capture_output=True, text=True, timeout=10)
+def _host_key() -> str:
+    key = os.getenv("OPENFIST_HOST_CONTROL_API_KEY", "")
+    if key:
+        return key
+    try:
+        for line in (ROOT / ".env").read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("OPENFIST_HOST_CONTROL_API_KEY="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+def _host_kill(pid: int) -> bool:
+    """The host agent closes it: it started the app, with rights this process may not have. False when it could not."""
+    url = os.getenv("OPENFIST_HOST_CONTROL_URL", "http://127.0.0.1:8091").rstrip("/").replace("host.docker.internal", "127.0.0.1")
+    body = json.dumps({"tool": "process_kill", "args": {"pid": int(pid)}}).encode("utf-8")
+    try:
+        req = urllib.request.Request(url + "/control", data=body,
+                                     headers={"Content-Type": "application/json", "X-Openfist-Api-Key": _host_key()})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return bool(json.loads(r.read().decode("utf-8", "replace")).get("ok"))
+    except Exception:  # noqa: BLE001 -- it stays on the list of what was left behind, which fails the task
+        return False
+
+
+def _taskkill(pid: int) -> bool:
+    try:
+        return subprocess.run(["taskkill", "/PID", str(int(pid)), "/F"], capture_output=True, text=True, timeout=10).returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _kill(pid: int) -> bool:
+    """The bench's one way to end a process it started: True only when something says it ended."""
+    if os.name != "nt":
+        return False
+    return _taskkill(pid) or _host_kill(pid)
 
 
 class Machine:
     """What the sweep reads and changes. Tests pass a fake."""
 
     def __init__(self, state_dir: Optional[Path] = None, processes: Optional[Callable[[], List[Dict[str, Any]]]] = None,
-                 kill: Optional[Callable[[int], None]] = None, now: Callable[[], float] = time.time):
+                 kill: Optional[Callable[[int], Any]] = None, now: Callable[[], float] = time.time):
         # the module's functions are looked up here, at call time, so the suite's conftest fakes them for every test
         self.state_dir = state_dir or notepad_state_dir()
         self.processes = processes or _ps_processes

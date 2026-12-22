@@ -81,6 +81,22 @@ def test_a_run_without_a_report_says_so(host):
     assert Q.result(out["id"])["headline"] == "the run left no report"
 
 
+@pytest.mark.parametrize("opening", ["```\n", "```text\n", "~~~\n", "---\n\n", "\n***\n"])
+def test_a_fence_or_a_rule_is_not_the_headline(opening):
+    assert Q.report_fields(opening + "Word saves: 0/6 -> 2/2\nShipped: abc\n```")["headline"] == "Word saves: 0/6 -> 2/2"
+    assert Q.report_fields(opening)["headline"] == Q.NO_REPORT
+
+
+def test_a_headline_kept_wrong_is_read_again_once(host):
+    out = Q.start()
+    Q._append({"id": out["id"], "ended": NOW, "done": True, "green": True, "cost_usd": 4.1,
+               "report": "```\nWord saves: 0/6 -> 2/2\n```", "headline": Q.NO_REPORT})
+    assert Q.status()["runs"][0]["headline"] == "Word saves: 0/6 -> 2/2"
+    n = len(Q.read_runs())
+    Q.status()
+    assert len(Q.read_runs()) == n
+
+
 def test_runs_ended_before_qr2_are_filled_in_once(host):
     out = Q.start()
     Q._append({"id": out["id"], "ended": NOW, "done": True, "green": True, "cost_usd": 1.6})   # an old-style outcome line
