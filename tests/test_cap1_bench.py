@@ -25,7 +25,7 @@ import task_gen  # noqa: E402
 
 TASKS = json.loads((REPO / "scripts" / "bench" / "tasks.json").read_text(encoding="utf-8"))["tasks"]
 CAP1 = {"desktop.save_as_dialog", "desktop.calculator_compute", "desktop.two_apps_handoff", "desktop.explorer_open_folder",
-        "desktop.word_document", "desktop.excel_total", "browser.click_link"}
+        "desktop.word_document", "desktop.excel_total", "desktop.open_sheet_total", "desktop.open_sheet_add_row", "browser.click_link"}
 
 
 # ----------------------------------------------------------------------------- the tasks

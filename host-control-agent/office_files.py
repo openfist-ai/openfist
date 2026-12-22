@@ -19,6 +19,7 @@ or his yes at the permission door decide (11cg, 11fa).
 """
 from __future__ import annotations
 
+import datetime
 import io
 import os
 import re
@@ -91,6 +92,37 @@ def _col_index(ref: str) -> int:
     return n - 1
 
 
+_DATE_FORMATS = set(range(14, 23)) | {45, 47}                 # the built-in ones; 46 is hours that add up
+
+
+def date_styles(z: zipfile.ZipFile) -> List[bool]:
+    """For each cell style of the workbook: is it a date or a time of day. An .xlsx keeps a date as a day count, and only its style
+    says so: without this a column of dates had a sum. Elapsed time ([h]:mm) is an amount and stays a number."""
+    xml = _xml(z, "xl/styles.xml")
+    custom: Dict[int, bool] = {}
+    for tag in re.findall(r"<numFmt [^>]*>", xml):
+        fid, code = re.search(r'numFmtId="(\d+)"', tag), re.search(r'formatCode="([^"]*)"', tag)
+        if fid and code:
+            shown = _unescape(code.group(1)).split(";")[0]
+            elapsed = re.search(r"\[(?:h+|m+|s+)\]", shown, re.I)
+            bare = re.sub(r"\"[^\"]*\"|\\.|\[[^\]]*\]|_.|General", "", shown)
+            custom[int(fid.group(1))] = bool(re.search(r"[ymdhs]", bare, re.I)) and not elapsed
+    block = re.search(r"<cellXfs[ >].*?</cellXfs>", xml, re.S)
+    ids = [int(m) for m in re.findall(r'<xf [^>]*?numFmtId="(\d+)"', block.group(0))] if block else []
+    return [custom.get(i, i in _DATE_FORMATS) for i in ids]
+
+
+def date_text(text: str, since_1904: bool) -> Optional[str]:
+    days = _decimal(text)
+    if days is None or not 0 <= days < 2958466:                # 9999-12-31: past it Excel shows no date either
+        return None
+    when = datetime.datetime(1904, 1, 1) if since_1904 else datetime.datetime(1899, 12, 30)
+    when += datetime.timedelta(seconds=round(float(days) * 86400))
+    if days < 1 and not since_1904:
+        return when.strftime("%H:%M:%S")
+    return when.strftime("%Y-%m-%d") if when.time() == datetime.time() else when.strftime("%Y-%m-%d %H:%M:%S")
+
+
 def xlsx_rows(z: zipfile.ZipFile) -> List[Tuple[str, List[Dict[int, Tuple[str, bool]]]]]:
     """[(sheet name, its rows)]; a row is {column index: (text, is it a number)}."""
     shared = [_texts(si, "t") for si in re.findall(r"<si>.*?</si>", _xml(z, "xl/sharedStrings.xml"), re.S)]
@@ -98,6 +130,7 @@ def xlsx_rows(z: zipfile.ZipFile) -> List[Tuple[str, List[Dict[int, Tuple[str, b
     rels = dict(re.findall(r'<Relationship[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"', _xml(z, "xl/_rels/workbook.xml.rels")))
     rels.update({k: v for v, k in re.findall(r'<Relationship[^>]*Target="([^"]+)"[^>]*Id="([^"]+)"', _xml(z, "xl/_rels/workbook.xml.rels"))})
     sheets = re.findall(r'<sheet [^>]*name="([^"]+)"[^>]*r:id="([^"]+)"', book) or re.findall(r'<sheet [^>]*name="([^"]+)"[^>]*\bid="([^"]+)"', book)
+    dates, since_1904 = date_styles(z), bool(re.search(r'<workbookPr[^>]*date1904="(?:1|true)"', book))
     out: List[Tuple[str, List[Dict[int, Tuple[str, bool]]]]] = []
     for name, rid in sheets:
         target = rels.get(rid, "")
@@ -119,6 +152,10 @@ def xlsx_rows(z: zipfile.ZipFile) -> List[Tuple[str, List[Dict[int, Tuple[str, b
                 else:
                     text = _unescape(value.group(1)) if value else ""
                 number = bool(value) and (kind is None or kind.group(1) == "n") and _decimal(text) is not None
+                style = re.search(r'\bs="(\d+)"', attrs)
+                if number and style and int(style.group(1)) < len(dates) and dates[int(style.group(1))]:
+                    shown = date_text(text, since_1904)
+                    text, number = (shown, False) if shown else (text, number)
                 cells[_col_index(ref.group(1)) if ref else len(cells)] = (text, number)
             if cells:
                 rows.append(cells)

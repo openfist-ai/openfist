@@ -71,9 +71,29 @@ def test_the_numbers_fit_inside_the_container_check():
     assert "return await ollama_runtime_snapshot(await get_shared_http_client(), get_llm_api())" in src
 
 
+class WaitClock(asyncio.SelectorEventLoop):
+    """A loop whose clock moves only by what is waited for: a sleep of 3 s costs 3 s on it and no time at all here.
+
+    2026-12-22: the waits below are 7.5 s against a bound of 8.5 s, so on the wall clock a PC busy with another build
+    failed this test with nothing wrong (the release check of 1512aa5)."""
+
+    def __init__(self):
+        super().__init__()
+        self.waited, poll = 0.0, self._selector.select
+
+        def select(timeout=None):
+            events = poll(0 if timeout else timeout)
+            if timeout and not events:
+                self.waited += timeout
+            return events
+        self._selector.select = select
+
+    def time(self):
+        return self.waited
+
+
 def test_health_answers_while_ollama_hangs(monkeypatch):
     import openfist_main as m  # noqa: PLC0415
-    from fastapi.testclient import TestClient  # noqa: PLC0415
 
     class Hang:
         async def get(self, url, timeout=None):
@@ -90,11 +110,14 @@ def test_health_answers_while_ollama_hangs(monkeypatch):
         await asyncio.sleep(10)
     monkeypatch.setattr(m, "get_shared_http_client", client)
     monkeypatch.setattr(m, "reconcile_broker_residency", no_reconcile)
-    with TestClient(m.app) as c:
-        t = time.monotonic()                     # the request alone, not the app's start-up
-        r = c.get("/health")
-        took = time.monotonic() - t
-    assert r.status_code == 200 and took < 8.5, took   # 3 s runtime + 2 s residency + 2.5 s checks, all hanging
+    assert ("/health", m.health) in {(getattr(r, "path", ""), getattr(r, "endpoint", None)) for r in m.app.routes}
+    loop = WaitClock()
+    try:
+        answer = loop.run_until_complete(m.health())
+    finally:
+        loop.close()
+    assert answer["status"] == "degraded" and answer["acceleration"]["runtime"]["busy"] is True
+    assert 7 < loop.waited < 8.5, loop.waited    # 3 s runtime + 2 s residency + 2.5 s checks, all hanging
 
 
 def test_which_build_says_unreachable_for_a_timeout_not_a_traceback(monkeypatch, capsys):

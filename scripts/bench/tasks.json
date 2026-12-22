@@ -408,6 +408,82 @@
       "_note": "10bg CAP1: an Office file read and reasoned over; 120.5 + 79.25 + 300 CAP2 C1: the Excel window it opened is closed after (the 12-15 baseline left two open on his desktop)"
     },
     {
+      "id": "desktop.open_sheet_total",
+      "class": "office",
+      "goal": "What is the total of the Amount column in the spreadsheet I have open?",
+      "pre": [
+        {
+          "type": "write_xlsx",
+          "path": "{bench_dir}\\benchopen.xlsx",
+          "rows": [
+            ["Item", "Amount"],
+            ["Rope", 18.4],
+            ["Tape", 6.35],
+            ["Saw", 41.5]
+          ]
+        },
+        {
+          "type": "open_in_editor",
+          "path": "{bench_dir}\\benchopen.xlsx",
+          "app_id": "excel",
+          "wait_title": "benchopen"
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "66\\.25"
+        }
+      ],
+      "teardown": {
+        "close_windows": [
+          {
+            "process": "excel",
+            "title_contains": "benchopen"
+          }
+        ]
+      },
+      "_note": "10bh LU5 (d): no path is given, so only the open document itself can answer; 18.4 + 6.35 + 41.5"
+    },
+    {
+      "id": "desktop.open_sheet_add_row",
+      "class": "office",
+      "only_if_closed": [
+        "excel"
+      ],
+      "goal": "Add a row to the spreadsheet I have open: Lamp, 23.75",
+      "pre": [
+        {
+          "type": "write_xlsx",
+          "path": "{bench_dir}\\benchrow.xlsx",
+          "rows": [
+            ["Item", "Amount"],
+            ["Rope", 18.4],
+            ["Tape", 6.35]
+          ]
+        },
+        {
+          "type": "open_in_editor",
+          "path": "{bench_dir}\\benchrow.xlsx",
+          "app_id": "excel",
+          "wait_title": "benchrow"
+        }
+      ],
+      "checks": [
+        {
+          "type": "open_document_contains",
+          "document": "benchrow.xlsx",
+          "text": "Tape\t6.35\nLamp\t23.75"
+        }
+      ],
+      "teardown": {
+        "close_apps": [
+          "excel"
+        ]
+      },
+      "_note": "10bh LU5 (e1): the open sheet itself is read afterwards; it is never saved, so the file cannot show it, and Excel is ended, not closed (it would ask to save): never while he has Excel open"
+    },
+    {
       "id": "browser.click_link",
       "class": "browser",
       "goal": "Open https://httpbin.org/links/10/3 in a browser, click the link labelled 7, and tell me the full address of the page that opens",

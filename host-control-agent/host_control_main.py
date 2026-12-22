@@ -79,6 +79,8 @@ import shells            # W3.5 (A3): shells and REPLs that persist between call
 import pc_admin          # H1-H3 (11fc): services, scheduled tasks, firewall, apps, drivers, disks, packages, containers
 import media_tools       # H5 (11fc): ffmpeg presets -- cut, gif, shrink, audio, frames, thumbnail
 import office_files      # H6 (11fc): read and write .docx, .xlsx and .pptx natively
+import office_live       # noqa: F401 -- 10bh LU5 (d): the Word or Excel document open now (registers office_open)
+import office_edit       # noqa: F401 -- 10bh LU5 (e1): a change made in it (registers office_edit)
 import secret_vault      # S7/S16 (11fj.6): secrets by handle, masked in every reply and kept log
 import reach_tools       # S8, C5, H4 (11fj.7-9): where jobs connect, wake-on-LAN and keep-awake, SSH
 import gpu_any           # 11fh (11fj.13): the card's memory read without assuming NVIDIA
@@ -443,11 +445,11 @@ TRUST_PROFILE_TOOLSETS["observe_only"] |= W2_READ_TOOLS
 TRUST_PROFILE_TOOLSETS["desktop_assist"] |= W2_READ_TOOLS | W2_ACT_TOOLS
 # H1-H6 (11fc): "anything the user can do". Reading the PC is observation; changing it is the run_script level, and the
 # service's permission door (11fa) asks before a stop, a removal or an install the owner's words did not name.
-EVERYDAY_READ_TOOLS = {"installed_apps", "drivers", "disk_health", "office_read"}
-EVERYDAY_ACT_TOOLS = {"win_service", "scheduled_task", "firewall_rule", "package", "container", "media", "office_write"}
+EVERYDAY_READ_TOOLS = {"installed_apps", "drivers", "disk_health", "office_read", "office_open"}
+EVERYDAY_ACT_TOOLS = {"win_service", "scheduled_task", "firewall_rule", "package", "container", "media", "office_write", "office_edit"}
 TRUST_PROFILE_TOOLSETS["observe_only"] |= EVERYDAY_READ_TOOLS
 TRUST_PROFILE_TOOLSETS["desktop_assist"] |= EVERYDAY_READ_TOOLS | EVERYDAY_ACT_TOOLS
-TRUST_PROFILE_TOOLSETS["file_crud"] |= {"office_read", "office_write", "media"}
+TRUST_PROFILE_TOOLSETS["file_crud"] |= {"office_read", "office_open", "office_write", "office_edit", "media"}
 # W6 (11fj): the vault, the connections of jobs, wake-on-LAN, SSH. Reading is observation; the rest is the run_script level.
 W6_READ_TOOLS = {"vault_list", "job_connections", "screen_text", "contact_sheet", "forge_list", "file_contains"}
 W6_ACT_TOOLS = {"vault_set", "vault_forget", "env_backups", "ssh_run", "wake_on_lan", "forge_write", "forge_test", "forge_enable", "forge_disable", "forge_run", "second_seat_probe", "file_open",
@@ -472,7 +474,7 @@ UNAUTHENTICATED_BLOCKED_TOOLS = {"run_script", "process_kill", "folder_delete", 
                                  "win_service", "scheduled_task", "firewall_rule", "package", "container",
                                  "vault_set", "vault_forget", "env_backups", "ssh_run", "wake_on_lan", "file_open",
                                  "forge_write", "forge_test", "forge_enable", "forge_disable", "forge_run", "second_seat_probe",
-                                 "agent_session"}
+                                 "agent_session", "office_edit"}
 
 
 def compute_allowed_tools(base_tools, profile, has_api_key):
@@ -1334,6 +1336,10 @@ def enforce_scope_policy(tool: str, args: Dict[str, Any]) -> None:
                 str(safe_args.get("process") or "").strip(),
             ]
         ).strip()
+        handle = window_handle_arg(safe_args) if normalized_tool == "window_focus" else 0
+        if handle:                                       # the window it really is, never the title sent beside its handle
+            named = window_by_handle(handle) or {}
+            combined = f"{named.get('title') or ''} {named.get('process') or ''}".strip()
         if not scope_value_allowed(combined, ALLOWED_WINDOW_SCOPE):
             raise HTTPException(
                 status_code=403,
@@ -3530,14 +3536,36 @@ def _launched_window_pick(rows: List[Dict[str, Any]], process_name: str) -> Tupl
     return _prefer_exact_process(rows, process_name), ""
 
 
+def _handle_number(value: Any) -> int:
+    return int(value, 0) if isinstance(value, str) and value.strip() else int(value or 0)      # wmctrl gives "0x03a00007"
+
+
+def window_handle_arg(args: Dict[str, Any]) -> int:
+    try:
+        return _handle_number(args.get("window_handle"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="window_handle is a number, as window_list gives it") from None
+
+
+def window_by_handle(handle: int) -> Optional[Dict[str, Any]]:
+    rows = PLATFORM_BACKEND.list_windows(process_filter="", title_filter="")
+    return next((w for w in rows if _handle_number(w.get("window_handle")) == handle), None)
+
+
 def handle_window_focus(args: Dict[str, Any]) -> Dict[str, Any]:
     pid = int(args.get("pid", 0) or 0) or None
     title = str(args.get("title", "")).strip()
     process_name = str(args.get("process", "")).strip()
-    if not pid and not title and not process_name:
+    handle = window_handle_arg(args)
+    if not pid and not title and not process_name and not handle:
         raise HTTPException(status_code=400, detail="window_focus needs the window's title, process or pid")
     extra: Dict[str, Any] = {}
-    if not pid and process_name:
+    if handle:
+        # 10bh LU5 (d): the very window, or a refusal; it was ignored, and with two Notepads open the other one came up
+        if window_by_handle(handle) is None:
+            raise HTTPException(status_code=404, detail=f"window_focus failed: window {handle} is not open any more")
+        extra["window_handle"] = handle
+    elif not pid and process_name:
         deadline = time.perf_counter() + FOCUS_LAUNCH_GRACE_SECONDS
         while True:
             try:

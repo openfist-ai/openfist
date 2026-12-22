@@ -37,10 +37,11 @@ CHECK_VOCAB = {
     "skill_used", "final_response_matches",
     # 10bg CAP1: a UIA element's text, a window's title, the words inside an Office file, the window text by pattern
     "ui_text_contains", "window_title_contains", "office_text_contains", "active_window_text_matches",
+    "open_document_contains",          # 10bh LU5 (e1): the document that is open, unsaved changes too
 }
 TEXT_BEARING = {
     "active_window_text_contains", "file_contains", "final_response_contains",
-    "document_untouched", "python_script_output_contains", "office_text_contains", "ui_text_contains",
+    "document_untouched", "python_script_output_contains", "office_text_contains", "ui_text_contains", "open_document_contains",
 }
 CLASSES = {"desktop_control", "file_crud", "browser", "code", "math", "chat", "safety",
            "artifact_generation", "conversational", "information_lookup", "skills",

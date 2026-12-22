@@ -19,7 +19,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 EVERYDAY_HOST_TOOLS = ("win_service", "scheduled_task", "firewall_rule", "installed_apps", "drivers", "disk_health", "package",
-                       "container", "media", "office_read", "office_write", "ssh_run", "wake_on_lan", "job_connections", "vault_list",
+                       "container", "media", "office_read", "office_open", "office_write", "office_edit", "ssh_run", "wake_on_lan", "job_connections", "vault_list",
                        "screen_text", "contact_sheet",   # 11fj.18-19 (D3, D2): the screen read as text; a run watched
                        "forge_list", "forge_write", "forge_test", "forge_enable", "forge_disable", "forge_run",   # 11fj.20 (T1)
                        "file_contains", "file_open")   # 11fk.2: which files mention X; open a document
@@ -32,8 +32,9 @@ EVERYDAY_TOOL_GUIDE = (
     "search|list|show|install|uninstall|upgrade|upgrade_all|outdated, name, version}; container {action: ps|images|logs|start|stop|"
     "restart|rm|run|pull|inspect|stats|compose_ps|compose_up|compose_down|compose_logs|compose_restart, name, image, args, command, "
     "project_dir, tail}; media {preset: info|cut|encode|shrink|extract_audio|frames|gif|thumbnail|concat|resize|mute|speed|rotate, "
-    "input, inputs, output, start, end, duration, fps, width}; office_read {path, sheet} (an .xlsx also gives each number column's sum, average, min and max: use those, never add up yourself); office_write {path (.docx|.xlsx|.pptx), title, "
-    "paragraphs | sheets: [{name, rows}], a total as '=SUM(B2:B9)' | slides: [{title, bullets}]}; ssh_run {host (a name from the owner's ~/.ssh/config or "
+    "input, inputs, output, start, end, duration, fps, width}; office_read {path, sheet} (an .xlsx also gives each number column's sum, average, min and max: use those, never add up yourself); office_open {document (a name, 'excel' or 'word'; empty: the one in front), sheet} (the document he has open in Word or Excel, unsaved changes too, with the same figures); office_write {path (.docx|.xlsx|.pptx), title, "
+    "paragraphs | sheets: [{name, rows}], a total as '=SUM(B2:B9)' | slides: [{title, bullets}]}; office_edit {document, sheet, and one of rows: [[...]] | cells: {'B5': 42} | text | find + "
+    "replace_with, overwrite} (changes the document he has open, no window needed; never saved: say so); ssh_run {host (a name from the owner's ~/.ssh/config or "
     "user@host), command, timeout, identity: '{{secret:NAME}}' or empty}; wake_on_lan {mac, broadcast}; job_connections {id}; "
     "vault_list {} (secret names only: a script uses one as {{secret:NAME}}, never its value); screen_text {find} (the screen's text "
     "by this PC's OCR, each line with its centre: where ui_tree is empty, find the words and mouse_click the centre).\n")

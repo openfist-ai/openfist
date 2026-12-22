@@ -36,10 +36,10 @@ EFFECTFUL_TOOLS = {
     "ui_click", "ui_set_value", "editor_new_document", "notification_send", "desktop_workflow", "window_arrange",
     "secret_store", "secret_forget", "cloud_complete",     # 11cx: a key stored or removed; every cloud call, with what left
     "discord_connect", "discord_disconnect", "discord_create_channel",   # 11fm: the community bot connected or removed (answers and posts are filed by community_discord)
-    "win_service", "scheduled_task", "firewall_rule", "package", "container", "media", "office_write",   # 11fc (H1-H6; S11: every install)
+    "win_service", "scheduled_task", "firewall_rule", "package", "container", "media", "office_write", "office_edit",   # 11fc (H1-H6; S11: every install)
 }
 # Typed text is a fact about the owner, not about the act: the ledger keeps its length only.
-_TYPED_TEXT_TOOLS = {"keyboard_type", "text_insert", "browser_type", "ui_set_value", "clipboard_write", "browser_owner_input"}
+_TYPED_TEXT_TOOLS = {"keyboard_type", "text_insert", "browser_type", "ui_set_value", "clipboard_write", "browser_owner_input", "office_edit"}
 _TARGET_KEYS = ("url", "path", "server", "title", "selector", "name", "app", "command", "action", "script")
 TRAY_KINDS = ("sign_in", "confirm", "permission", "remote_restart", "job_questions", "needs_you", "schedule_failed", "check_failed", "note", "fleet_join")
 TRAY_EXPIRE_HOURS = 72
@@ -209,7 +209,7 @@ def record_tool(db_path: Any, tool: str, args: Dict[str, Any], result: Any, run_
     safe_args = credential_gate.scrub(dict(args or {}))
     safe_args.pop("_owner_request", None)      # 11cg: the goal text rides on every call; the run record already has it
     for k in list(safe_args):
-        if k in ("text", "value") and name in _TYPED_TEXT_TOOLS:
+        if k in ("text", "value", "rows", "cells", "find", "replace_with") and name in _TYPED_TEXT_TOOLS:
             safe_args[k] = f"<{len(str(safe_args[k]))} chars>"
     if name == "cloud_complete":   # 11cx: the ledger says how much left and came back, never the prompt itself
         msgs = args.get("messages") if isinstance(args, dict) and isinstance(args.get("messages"), list) else []

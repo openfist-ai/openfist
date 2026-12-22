@@ -30,6 +30,7 @@ from typing import Any, Dict, Iterable, List, Optional
 # must keep working without the owner spelling the path.
 READ_TOOLS = frozenset({"file_read", "file_fetch", "browser_extract", "browser_accessibility", "browser_find_element", "active_window_read",
                         "ocr_read", "clipboard_read", "focused_document",
+                        "office_read", "office_open",          # 10bh LU5 (d): a document is as much from outside as a page
                         # 11ev (wishlist S9): the W2/W3 host readers -- what a file, a log, a build, a test run or a shell printed
                         "file_get", "read_range", "grep", "job_wait", "job_tail", "job_result", "service_logs", "look_wait",
                         "shell_read", "build_parse", "test_parse"})
@@ -89,7 +90,7 @@ def text_of(tool: str, reply: Any) -> str:
 # code, its logs; never its downloads, attachments, skill packs or bench projects) `provenance: "openfist"`; it is trusted
 # only on these tools. A file whose full path or file name his request names is his too. Pages, mail, the clipboard, a
 # window, a script's output and any other file stay data (11cj unchanged for them).
-OWN_FILE_TOOLS = frozenset({"file_read", "file_get", "read_range", "grep"})
+OWN_FILE_TOOLS = frozenset({"file_read", "file_get", "read_range", "grep", "office_read"})
 OWN_CAP_CHARS = 60_000
 
 

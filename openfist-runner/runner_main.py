@@ -207,7 +207,7 @@ PROJECT_HOST_TOOLS = {"file_get", "file_put", "tree", "grep", "read_range", "rep
 # 11fc (H1-H6): the PC's own administration, packages, containers, media and office files -- forwarded whatever an older
 # opt-in list says (11bs); the host's trust profile and the service's permission door (11fa) are their gates.
 EVERYDAY_HOST_TOOLS = {"win_service", "scheduled_task", "firewall_rule", "installed_apps", "drivers", "disk_health", "package", "container",
-                       "media", "office_read", "office_write", "ssh_run", "wake_on_lan", "job_connections", "vault_list",
+                       "media", "office_read", "office_open", "office_write", "office_edit", "ssh_run", "wake_on_lan", "job_connections", "vault_list",
                        "screen_text", "contact_sheet", "forge_list", "forge_write", "forge_test", "forge_enable", "forge_disable",
                        "forge_run", "file_contains", "file_open"}   # 11fj.18-20, 11fk.2
 # 11fr / 11fz: the self-improvement night's own checks -- is he away, what else is running -- observation, forwarded

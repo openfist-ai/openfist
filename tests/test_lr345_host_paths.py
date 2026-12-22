@@ -278,7 +278,7 @@ def test_no_other_module_talks_to_com_without_an_initialiser():
             elif isinstance(node, ast.ImportFrom) and node.module:
                 names.add(node.module.split(".")[0])
         if names & set(_COM_IMPORTS):
-            assert "UIAutomationInitializerInThread" in src or "ensure_com" in src, (
+            assert "UIAutomationInitializerInThread" in src or "ensure_com" in src or "CoInitializeEx(" in src, (
                 f"{path.name} imports {sorted(names & set(_COM_IMPORTS))} with no COM initialiser on its thread (10aw LR5)")
 
 

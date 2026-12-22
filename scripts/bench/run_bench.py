@@ -560,6 +560,11 @@ def run_check(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) 
             return False, f"{p} missing"
         ok = " ".join(str(check["text"]).split()).lower() in office_text(p).lower()
         return ok, f"{p.name} text contains {check['text']!r}={ok}"
+    if t == "open_document_contains":
+        # 10bh LU5 (e1): the open document itself, unsaved changes too, read by the host; lines and cells as `office_open` gives them
+        got = host_tool("office_open", {"document": sub(check["document"], bench_dir)}, timeout=40).get("result") or {}
+        ok = str(check["text"]) in str(got.get("text") or "")
+        return ok, f"{got.get('name') or 'no open document'} contains {check['text']!r}={ok}"
     if t == "active_window_text_matches":
         if check.get("process"):
             try:
@@ -608,6 +613,9 @@ def run_pre(step: Dict[str, Any], bench_dir: Path) -> None:
         try:
             host_tool("app_launch", {"app_id": step.get("app_id", "notepad"), "args": [target]})
             time.sleep(2.0)
+            title, until = str(step.get("wait_title") or "").lower(), time.time() + 25
+            while title and time.time() < until and not any(title in str(w.get("title") or "").lower() for w in window_rows()):
+                time.sleep(0.5)                # Excel takes longer than Notepad, and a file that is not up yet is not open
         except Exception as exc:  # noqa: BLE001
             print(f"    (pre: could not open {target} in {step.get('app_id')}: {exc})", flush=True)
 
@@ -766,19 +774,24 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                         stopped = "OpenClaw's desktop tasks need a desktop with no chat, remote or unsaved-document window open: " + "; ".join(hazards)[:300]
                         print(f"Stopped before {task['id']}: {stopped}. The results so far are kept.", flush=True)
                         break
+                his = sorted(set(task.get("only_if_closed") or []) & set(_tasklist().values()))
+                if his:     # 10bh LU5 (e1): a document left unsaved in a program he has open would ask him about it
+                    print(f"[{task['id']} #{rep}] skipped: {', '.join(his)} is already open", flush=True)
+                    continue
                 bench_dir = BENCH_DIR / task["id"].replace(".", "_") / f"r{rep}"
                 if bench_dir.exists() and _bench_owned(bench_dir, bench_dir):     # 11ce.4: every task starts from an empty folder of its own
                     shutil.rmtree(bench_dir, ignore_errors=True)
                 bench_dir.mkdir(parents=True, exist_ok=True)
                 for app in (task.get("setup") or {}).get("close_apps", []):
                     close_app(app, suite_before)
+                # before the task's own setup: what its `pre` opens is the bench's to close too (10bh LU5 (d))
+                mark = ledger.begin(task["id"], window_s=agent_timeout + leftovers.MARGIN_S)
+                procs_before = _tasklist()
+                windows_before: Set[int] = {int(w.get("window_handle") or 0) for w in window_rows()} if (task.get("teardown") or {}).get("close_windows") else set()
                 for pre in task.get("pre", []):
                     run_pre(pre, bench_dir)
                 goal = sub(task["goal"], bench_dir)
                 print(f"[{task['id']} #{rep}] {goal[:80]}", flush=True)
-                mark = ledger.begin(task["id"], window_s=agent_timeout + leftovers.MARGIN_S)
-                procs_before = _tasklist()
-                windows_before: Set[int] = {int(w.get("window_handle") or 0) for w in window_rows()} if (task.get("teardown") or {}).get("close_windows") else set()
                 if agent == "openclaw":
                     gw = None
                     if openclaw_agent.needs_gateway(task):     # OC1 part 2: the computer tool lives in a gateway turn
