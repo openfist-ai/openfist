@@ -84,6 +84,9 @@ _PKG_NOTES = {"updated": ("note", "OpenFist moved its Python packages to newer v
               "red_head": ("check_failed", "OpenFist's own tests failed on the packages it runs now; newer ones wait for a fix"),
               "push_refused": ("check_failed", "A proven package update was not pushed: the pre-push suite refused it"),
               "failed": ("check_failed", "OpenFist's package update could not run")}
+# 10bh LU6 (b): the training pass the step ends with (result["training"])
+_TRAIN_NOTES = {"trained": ("note", "OpenFist practised on its own results last night"),
+                "failed": ("check_failed", "OpenFist's training pass could not run")}
 
 
 def enabled() -> bool:
@@ -634,6 +637,9 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
         pk = result.get("packages") if isinstance(result.get("packages"), dict) else {}
         if pk:                            # 10bc PU3 part 2: the package update the same step ran
             python_note(db, str(pk.get("state") or ""), str(pk.get("summary") or "")[:400], _PKG_NOTES)
+        tr = result.get("training") if isinstance(result.get("training"), dict) else {}
+        if tr:                            # 10bh LU6 (b): the training pass the same step ended with
+            python_note(db, str(tr.get("state") or ""), str(tr.get("summary") or "")[:400], _TRAIN_NOTES)
     elif state == "kept":
         ledger.tray_open(db, "note", "I switched my main model after a bench night" if switched else "I tuned myself last night and kept the change",
                          detail=summary, say="how are you improving", source="self")

@@ -395,6 +395,15 @@ def test_run_from_the_command_line_passes_every_argument_and_the_exit_code():
 # what the suite imports that comes with another requirement, or by another name
 SUITE_PROVIDED_BY = dict(PROVIDED_BY, docx="python-docx", starlette="fastapi", multipart="python-multipart", _pytest="pytest")
 SUITE_TREES = ("tests", "openfist-service", "openfist-runner", "scripts")
+# 10bh LU6 (b): run by the trainer's own Python (.venv-trainer), never OpenFist's: held to what trainer.py installs there
+TRAINER_FILES = ("scripts/train/grpo.py",)
+
+
+def _trainer_packages():
+    import re
+    sys.path.append(str(REPO / "scripts" / "train"))
+    import trainer
+    return {"torch"} | {re.split(r"[<>=]", lib)[0] for lib in trainer.LIBRARIES}
 
 
 def test_every_package_the_suite_and_the_nights_scripts_import_is_in_a_requirement():
@@ -426,6 +435,8 @@ def test_every_package_the_suite_and_the_nights_scripts_import_is_in_a_requireme
                     continue
                 for name in names:
                     if name in local or _is_stdlib(name):
+                        continue
+                    if path.relative_to(REPO).as_posix() in TRAINER_FILES and name in _trainer_packages():
                         continue
                     dist = SUITE_PROVIDED_BY.get(name, name.lower())
                     if dist is None and name in SUITE_PROVIDED_BY:

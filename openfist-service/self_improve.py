@@ -68,6 +68,8 @@ PROTECTED_PATHS: Tuple[str, ...] = (
     "scripts/pybase.py",
     # 11ga PU5 part 3: what moves the launcher's native venvs onto OpenFist's own Python
     "scripts/pyvenvs.py",
+    # 10bh LU6: the rewards, the held-out measure and the training pass: what is trained never writes its own exam
+    "scripts/train/",
     "locks/",
     "openfist-service/requirements.lock.txt",
     "openfist-runner/requirements.lock.txt",

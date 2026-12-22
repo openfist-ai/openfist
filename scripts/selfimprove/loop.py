@@ -43,6 +43,9 @@ part 2c; when they moved, the images are rebuilt from them and benched first, ke
 fails) and pushed (the pre-push suite), the candidate activated, a `packages` ledger entry ("undo the last self change"
 reverts the commit, puts the environment before it back and rebuilds the images it moved);
 OPENFIST_PACKAGE_UPDATE=false keeps the packages where they are.
+
+10bh LU6 (b): the same step ends with the training pass (train_night.py): GRPO on the prompts the code has scored, in
+the night window with the card free; OPENFIST_GRPO_NIGHT=false turns it off.
 """
 from __future__ import annotations
 
@@ -1368,7 +1371,20 @@ def cmd_python(args: argparse.Namespace) -> int:
     native = native_step(log, bool(args.dry_run))   # PU5 part 3: the launcher's native venvs follow OpenFist's Python
     egress += native.pop("egress", None) or []
     state["native"] = native
+    state["training"] = training_step(log, bool(args.dry_run), yield_to_owner=not args.no_yield)   # 10bh LU6 (b), last: nothing waits for it
     return _finish(state, PY_STATE)
+
+
+def training_step(log: Callable[[str], None], dry_run: bool, yield_to_owner: bool = True) -> Dict[str, Any]:
+    """10bh LU6 (b): one GRPO run on what the code has decided (train_night.py holds its guards). The adapter it leaves
+    is used by nothing until LU6 (c)'s gate."""
+    try:
+        import train_night  # beside this file, a protected path
+        out = train_night.night_step(sys.modules[__name__], log, dry_run=dry_run, yield_to_owner=yield_to_owner)
+    except Exception as exc:  # noqa: BLE001 -- the steps before it stand
+        out = {"command": "training", "state": "failed", "summary": f"{type(exc).__name__}: {exc}"[:400]}
+    log("training: " + str(out.get("summary") or out.get("state")))
+    return out
 
 
 # --------------------------------------------------------------------------- 10bc PU5 part 3: the launcher's native venvs
