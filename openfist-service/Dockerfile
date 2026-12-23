@@ -100,6 +100,8 @@ COPY permissions.py /app/permissions.py
 COPY everyday.py /app/everyday.py
 COPY office_docs.py /app/office_docs.py
 COPY own_files.py /app/own_files.py
+COPY own_docs.py /app/own_docs.py
+COPY date_sums.py /app/date_sums.py
 COPY table_ask.py /app/table_ask.py
 COPY kill_switch.py /app/kill_switch.py
 COPY corrections.py /app/corrections.py

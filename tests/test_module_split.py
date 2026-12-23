@@ -79,6 +79,8 @@ import permissions  # noqa: E402
 import everyday  # noqa: E402
 import office_docs  # noqa: E402
 import own_files  # noqa: E402
+import own_docs  # noqa: E402
+import date_sums  # noqa: E402
 import table_ask  # noqa: E402
 import kill_switch  # noqa: E402
 import corrections  # noqa: E402
@@ -160,6 +162,8 @@ EXTRACTED = {
     "everyday": [],
     "office_docs": [],
     "own_files": [],
+    "own_docs": [],
+    "date_sums": [],
     "table_ask": [],
     "kill_switch": [],
     "corrections": [],

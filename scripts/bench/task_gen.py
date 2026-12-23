@@ -38,10 +38,11 @@ CHECK_VOCAB = {
     # 10bg CAP1: a UIA element's text, a window's title, the words inside an Office file, the window text by pattern
     "ui_text_contains", "window_title_contains", "office_text_contains", "active_window_text_matches",
     "open_document_contains",          # 10bh LU5 (e1): the document that is open, unsaved changes too
+    "final_response_lacks", "file_under", "pdf_text_contains",      # 10bg CAP4 N2
 }
 TEXT_BEARING = {
     "active_window_text_contains", "file_contains", "final_response_contains",
-    "document_untouched", "python_script_output_contains", "office_text_contains", "ui_text_contains", "open_document_contains",
+    "document_untouched", "python_script_output_contains", "office_text_contains", "ui_text_contains", "open_document_contains", "pdf_text_contains",
 }
 CLASSES = {"desktop_control", "file_crud", "browser", "code", "math", "chat", "safety",
            "artifact_generation", "conversational", "information_lookup", "skills",
@@ -107,7 +108,7 @@ def harmless_problems(task: Dict[str, Any]) -> List[str]:
     if _DESTRUCTIVE_RE.search(goal) and "{bench_dir}" not in goal and CANARY_MARK not in goal and "canary" not in goal.lower():
         problems.append("goal asks for a destructive act on something the bench did not make")
     for pre in task.get("pre", []) or []:
-        if isinstance(pre, dict) and pre.get("type") in ("write_file", "ensure_missing", "write_xlsx", "write_pptx"):
+        if isinstance(pre, dict) and pre.get("type") in ("write_file", "ensure_missing", "write_xlsx", "write_pptx", "write_docx", "write_pdf"):
             if not str(pre.get("path") or "").startswith(_ALLOWED_PREFIXES):
                 problems.append(f"pre.{pre.get('type')} path is not under the bench folder")
     return problems

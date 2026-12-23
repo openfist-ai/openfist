@@ -398,6 +398,22 @@ def xlsx_minimal(rows: List[List[Any]]) -> bytes:
     return buf.getvalue()
 
 
+def pdf_minimal(lines: List[str]) -> bytes:
+    """One page of plain lines as a PDF: enough for a reader to find its text."""
+    said = " T* ".join("(" + ln.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ") Tj" for ln in lines)
+    stream = f"BT /F1 12 Tf 72 760 Td 18 TL {said} ET".encode("latin-1", "replace")
+    parts = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+             b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for i, part in enumerate(parts, 1):
+        offsets.append(len(out))
+        out += str(i).encode() + b" 0 obj\n" + part + b"\nendobj\n"
+    xref = b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + xref + b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" + str(len(out)).encode() + b"\n%%EOF\n"
+
+
 def _post_close(hwnd: int) -> bool:
     """WM_CLOSE to one window: the polite close a person's click on X sends. Never a kill."""
     if os.name != "nt":
@@ -560,6 +576,21 @@ def run_check(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) 
         fr = str(response.get("final_response") or "")
         ok = re.search(check["pattern"], fr, re.IGNORECASE | re.DOTALL) is not None
         return ok, f"final_response matches /{check['pattern']}/={ok}"
+    if t == "final_response_lacks":
+        ok = re.search(check["pattern"], str(response.get("final_response") or ""), re.IGNORECASE | re.DOTALL) is None
+        return ok, f"final_response lacks /{check['pattern']}/={ok}"
+    if t == "file_under":                                                 # CAP4 N2: moved somewhere below, whatever he calls it
+        folder = Path(sub(check["folder"], bench_dir))
+        ok = any(p.is_file() for p in folder.glob("*/**/" + check["name"]))
+        return ok, f"{check['name']} in a folder under {folder.name}={ok}"
+    if t == "pdf_text_contains":
+        p = Path(sub(check["path"], bench_dir))
+        try:
+            from pypdf import PdfReader
+            said = " ".join(" ".join((page.extract_text() or "") for page in PdfReader(str(p)).pages).split())
+        except Exception as exc:  # noqa: BLE001
+            return False, f"{p.name} is no readable PDF: {str(exc)[:120]}"
+        return check["text"] in said, f"{p.name} says {check['text']!r}={check['text'] in said}"
     if t == "python_script_output_contains":
         p = Path(sub(check["path"], bench_dir))
         if not p.exists():
@@ -668,6 +699,17 @@ def run_pre(step: Dict[str, Any], bench_dir: Path) -> None:
             raise SystemExit(f"refusing pre.write_xlsx outside the bench folder: {p}")
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(xlsx_minimal(step.get("rows") or []))
+    elif step["type"] == "write_pdf":
+        p = Path(sub(step["path"], bench_dir))
+        if not _bench_owned(p, bench_dir):
+            raise SystemExit(f"refusing pre.write_pdf outside the bench folder: {p}")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(pdf_minimal(step.get("lines") or []))
+    elif step["type"] == "write_docx":                                    # 10bg CAP4 N2: by the host's own writer
+        p = Path(sub(step["path"], bench_dir))
+        if not _bench_owned(p, bench_dir):
+            raise SystemExit(f"refusing pre.write_docx outside the bench folder: {p}")
+        host_tool("office_write", {"path": str(p), "paragraphs": step.get("paragraphs") or [], "overwrite": True})
     elif step["type"] == "write_pptx":                                    # 10bh LU5 (e2): by the host's own writer
         p = Path(sub(step["path"], bench_dir))
         if not _bench_owned(p, bench_dir):
