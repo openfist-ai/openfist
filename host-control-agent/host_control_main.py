@@ -79,7 +79,7 @@ import shells            # W3.5 (A3): shells and REPLs that persist between call
 import pc_admin          # H1-H3 (11fc): services, scheduled tasks, firewall, apps, drivers, disks, packages, containers
 import media_tools       # H5 (11fc): ffmpeg presets -- cut, gif, shrink, audio, frames, thumbnail
 import office_files      # H6 (11fc): read and write .docx, .xlsx and .pptx natively
-import office_live       # noqa: F401 -- 10bh LU5 (d): the Word or Excel document open now (registers office_open)
+import office_live       # noqa: F401 -- 10bh LU5 (d): the Word, Excel or PowerPoint document open now (registers office_open)
 import office_edit       # noqa: F401 -- 10bh LU5 (e1): a change made in it (registers office_edit)
 import secret_vault      # S7/S16 (11fj.6): secrets by handle, masked in every reply and kept log
 import reach_tools       # S8, C5, H4 (11fj.7-9): where jobs connect, wake-on-LAN and keep-awake, SSH

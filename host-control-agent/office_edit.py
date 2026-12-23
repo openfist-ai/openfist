@@ -1,4 +1,4 @@
-"""office_edit.py -- 10bh LU5 (e1) (REQUIREMENTS 11gf): a change made in the Word or Excel document that is open now.
+"""office_edit.py -- 10bh LU5 (e1), (e2) (REQUIREMENTS 11gf): a change made in the Word, Excel or PowerPoint document that is open now.
 
 `office_edit` writes through the object the document's own window hands out (`office_live`): no focus, no click, no key.
 Exactly one kind of change a call:
@@ -6,7 +6,8 @@ Exactly one kind of change a call:
 - `rows` -- under a sheet's last row; above it when that row is a total, whose plain range formula then covers them too;
 - `cells` -- {"B5": 42}; a cell that holds something is written over only with `overwrite`, and its old content returned;
 - `text` -- paragraphs at the end of a Word document;
-- `find` + `replace_with` -- every occurrence in a Word document's main text.
+- `slides` -- slides with a title and bullets, in the look of the ones there, at the end or `after` a slide of a presentation;
+- `find` + `replace_with` -- every occurrence in a Word document's main text, or in a presentation's slides and notes.
 
 Nothing is saved: the file on disk stays as it was until its owner saves it (or AutoSave does, which the answer says). In
 Word one Ctrl+Z takes the whole change back; Excel keeps no undo for a program's change, so the old content is returned.
@@ -158,6 +159,81 @@ def replace_text(doc: Any, find: str, new: str, begin: Callable[[], None]) -> Di
     return {"replaced": before, "tail": OL.word_text(doc.Content.Text)[-400:]}
 
 
+# ============================================================================================ PowerPoint
+# a layout's placeholders: a title (centred too); a body or an object; the slide number, the footer, the date
+TITLE_KINDS, BODY_KINDS, SMALL_KINDS = {1, 3}, {2, 7}, {13, 15, 16}
+
+
+def _places(shapes: Any) -> Tuple[List[Any], List[Any], int]:
+    """(the title placeholders, the ones bullets go in, how many more would stay empty: a subtitle, a picture)."""
+    kinds = [(int(s.PlaceholderFormat.Type), s) for s in OL.items_of(shapes.Placeholders)]
+    return [s for k, s in kinds if k in TITLE_KINDS], [s for k, s in kinds if k in BODY_KINDS], sum(k not in TITLE_KINDS | BODY_KINDS | SMALL_KINDS for k, _ in kinds)
+
+
+def _layout(deck: Any, at: int, bullets: bool) -> Any:
+    """The look of the new slide: that of the nearest slide before it with one title and one body (or a title alone for no
+    bullets), else the first such layout the presentation has."""
+    def fits(places: Tuple[List[Any], List[Any], int], bodies: int, spare: bool) -> bool:
+        return len(places[0]) == 1 and len(places[1]) == bodies and (spare or not places[2])
+    near = [deck.Slides.Item(i).CustomLayout for i in range(at - 1, 0, -1)]
+    layouts = near + OL.items_of((near[0].Design.SlideMaster if near else deck.SlideMaster).CustomLayouts)
+    known = [(x, _places(x.Shapes)) for x in layouts]
+    for bodies, spare in ([(1, False), (1, True)] if bullets else [(0, False), (1, False), (0, True), (1, True)]):
+        found = next((x for x, places in known if fits(places, bodies, spare)), None)
+        if found is not None:
+            return found
+    raise ToolError(409, f"no layout in {deck.Name} has a title and one text box to write in. Nothing was changed")
+
+
+def add_slides(deck: Any, slides: List[OF.Slide], after: Optional[int], begin: Callable[[], None]) -> Dict[str, Any]:
+    count = int(deck.Slides.Count)
+    if after is not None and after > count:
+        raise ToolError(404, f"there is no slide {after} in {deck.Name}: it has {count}. Nothing was changed")
+    first = (count if after is None else after) + 1
+    looks = {kind: _layout(deck, first, kind) for kind in {bool(s.bullets) for s in slides}}      # once a kind: a scan of the deck
+    begin()
+    deck.Application.StartNewUndoEntry()
+    for i, slide in enumerate(slides):
+        titles, bodies, _ = _places(deck.Slides.AddSlide(first + i, looks[bool(slide.bullets)]).Shapes)
+        if slide.title:
+            titles[0].TextFrame.TextRange.Text = _one_line(slide.title)
+        if slide.bullets:
+            bodies[0].TextFrame.TextRange.Text = "\r".join(_one_line(b) for b in slide.bullets)
+    read = [OL.slide_text(deck.Slides.Item(first + i), first + i) for i in range(len(slides))]
+    for slide, text in zip(slides, read):
+        if not {t for t in map(_one_line, [slide.title, *slide.bullets]) if t} <= set(text.split("\n")):   # a footer may be there too
+            raise ToolError(500, f"slides were added to {deck.Name}, but they do not read like what was sent: look at the presentation")
+    return {"first_slide": first, "added": "\n".join(read), "slides": int(deck.Slides.Count)}
+
+
+def _one_line(text: Any) -> str:
+    return " ".join(OL.word_text(text).split())
+
+
+def replace_in_slides(deck: Any, find: str, new: str, begin: Callable[[], None]) -> Dict[str, Any]:
+    places = []
+    for slide in OL.items_of(deck.Slides):
+        for r in [r for line in OL.text_ranges(slide.Shapes) for r in line] + OL.notes_ranges(slide):
+            n = str(r.Text or "").lower().count(find.lower())
+            places += [(r, n)] if n else []
+    if not places:
+        raise ToolError(404, f"\"{find}\" is not in {deck.Name}. Nothing was changed")
+    begin()
+    deck.Application.StartNewUndoEntry()
+    done = 0
+    for whole, n in places:                                              # Replace changes one place a call: the next is after it
+        after = 0
+        for _ in range(n):
+            got = whole.Replace(find, new, after, False, False)
+            if not got:
+                break
+            done, after = done + 1, int(got.Start) + int(got.Length) - 1
+    wanted = sum(n for _, n in places)
+    if done != wanted:
+        raise ToolError(500, f"{done} of the {wanted} places in {deck.Name} were replaced: look at the presentation")
+    return {"replaced": done}
+
+
 # ============================================================================================ the tool
 class OfficeEditArgs(tool_specs.ToolArgs):
     document: str = Field("", description="its name or path; empty: the one in front in the program the change is for")
@@ -165,20 +241,26 @@ class OfficeEditArgs(tool_specs.ToolArgs):
     rows: List[List[Value]] = Field(default_factory=list, max_length=1000, description="Excel: rows to add under the last one, above a total row")
     cells: Dict[str, Value] = Field(default_factory=dict, max_length=1000, description='Excel: {"B5": 42}')
     text: str = Field("", max_length=200_000, description="Word: paragraphs to add at the end")
-    find: str = Field("", max_length=250, description="Word: a text to replace everywhere, with replace_with")
+    slides: List[OF.Slide] = Field(default_factory=list, max_length=40, description='PowerPoint: slides to add, [{"title", "bullets": [...]}]')
+    after: Optional[int] = Field(None, ge=0, description="slides: the number of the slide they go after (0: first); empty: at the end")
+    find: str = Field("", max_length=250, description="Word or PowerPoint: a text to replace everywhere, with replace_with")
     replace_with: Optional[str] = Field(None, max_length=250)
     overwrite: bool = Field(False, description="cells: write over what a cell holds")
     hidden: bool = Field(False, description="also documents whose window is not shown")
 
     @model_validator(mode="after")
     def _one_kind(self) -> "OfficeEditArgs":
-        kinds = [k for k in ("rows", "cells", "text", "find") if getattr(self, k)]
+        kinds = [k for k in ("rows", "cells", "text", "slides", "find") if getattr(self, k)]
         if len(kinds) != 1:
-            raise ValueError("send exactly one of rows, cells, text or find (with replace_with)")
+            raise ValueError("send exactly one of rows, cells, text, slides or find (with replace_with)")
         if (kinds[0] == "find") != (self.replace_with is not None):
             raise ValueError("find and replace_with go together")
         if self.rows and not all(any(str(v) != "" for v in r) for r in self.rows):
             raise ValueError("a row is empty")
+        if not all(_one_line(s.title) or any(map(_one_line, s.bullets)) for s in self.slides):
+            raise ValueError("a slide is empty")
+        if self.after is not None and not self.slides:
+            raise ValueError("after goes with slides")
         return self
 
 
@@ -194,16 +276,20 @@ def _may_change(facts: Dict[str, Any]) -> bool:
 def change(windows: List[Tuple[str, int]], native: Callable[[int], Any], a: OfficeEditArgs,
            may_change: Callable[[Dict[str, Any]], bool], begin: Callable[[], None] = lambda: None) -> Dict[str, Any]:
     """The change itself; the windows and their objects are handed in, so a test needs no Office."""
-    app = "excel" if a.rows or a.cells else "word"
-    docs, objects = OL.opened([w for w in windows if w[0] == app], native, may_change)
+    apps = ("excel",) if a.rows or a.cells else ("word",) if a.text else ("powerpoint",) if a.slides else ("word", "powerpoint")
+    docs, objects = OL.opened([w for w in windows if w[0] in apps], native, may_change)
     if not docs:
-        raise ToolError(404, f"no document is open in {app.capitalize()} that can be changed")
+        raise ToolError(404, f"no document is open in {' or '.join(OL.TITLES[x] for x in apps)} that can be changed")
     chosen = OL.pick(docs, a.document)
-    doc = objects[docs.index(chosen)]
+    doc, app = objects[docs.index(chosen)][0], chosen["app"]
     try:
         if app == "excel":
             page = _page(doc, a.sheet)
             done = {"sheet": str(page.Name), **(add_rows(page, a.rows, begin) if a.rows else set_cells(page, a.cells, a.overwrite, begin))}
+        elif app == "powerpoint":
+            if bool(doc.Final):
+                raise ToolError(409, f"{chosen['name']} is marked as final (File, Info, Protect Presentation)")
+            done = add_slides(doc, a.slides, a.after, begin) if a.slides else replace_in_slides(doc, a.find, str(a.replace_with), begin)
         else:
             if int(doc.ProtectionType) != -1:
                 raise ToolError(409, f"{chosen['name']} is protected against changes (Review, Restrict Editing)")
@@ -216,14 +302,14 @@ def change(windows: List[Tuple[str, int]], native: Callable[[int], Any], a: Offi
         raise
     except Exception as exc:  # noqa: BLE001
         if OL._is_busy(exc):
-            raise ToolError(409, f"{app.capitalize()} {OL.BUSY}") from None
+            raise ToolError(409, f"{OL.TITLES[app]} {OL.BUSY}") from None
         raise ToolError(500, f"{chosen['name']} could not be changed: {type(exc).__name__} {str(exc)[:200]}. Look at it before trying again") from None
     # `file`, never `path`: nothing was made or written on disk, and a `path` counts as a file made
     return {"ok": True, "app": app, "name": chosen["name"], "file": chosen["path"], "autosave": autosave, **done, "open": docs}
 
 
-@tool_specs.register("office_edit", OfficeEditArgs, "Change the Word or Excel document that is open now, without touching its window: rows added, cells set, "
-                     "text added at the end, a text replaced. Read back, never saved: its owner saves it.", group="office")
+@tool_specs.register("office_edit", OfficeEditArgs, "Change the Word, Excel or PowerPoint document that is open now, without touching its window: rows added, cells set, "
+                     "text added at the end, slides added, a text replaced. Read back, never saved: its owner saves it.", group="office")
 def office_edit(a: OfficeEditArgs) -> Dict[str, Any]:
     if not sys.platform.startswith("win"):
         raise ToolError(400, "open documents can be changed only on Windows")

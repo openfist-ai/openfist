@@ -1,4 +1,4 @@
-"""office_live.py -- 10bh LU5 (d) (REQUIREMENTS 11gf): the Word or Excel document that is open right now.
+"""office_live.py -- 10bh LU5 (d), (e2) (REQUIREMENTS 11gf): the Word, Excel or PowerPoint document that is open right now.
 
 `office_read` reads a file as it was last saved; what the owner has in front of him has changes that no file holds yet.
 `office_open {document, sheet, max_chars}` reads the open document itself, through the object its own window hands out
@@ -29,7 +29,9 @@ import tool_specs
 from job_tools import ToolError
 
 OBJID_NATIVEOM = 0xFFFFFFF0
-APPS = {"XLMAIN": ("excel", "EXCEL7"), "OpusApp": ("word", "_WwG")}      # top window class -> (app, the document pane's class)
+# top window class -> (app, the document pane's class). PowerPoint's is `mdiClass`; the documented `paneClassDC` was not there (measured 2026-12-22)
+APPS = {"XLMAIN": ("excel", ("EXCEL7",)), "OpusApp": ("word", ("_WwG",)), "PPTFrameClass": ("powerpoint", ("mdiClass", "paneClassDC"))}
+TITLES = {"excel": "Excel", "word": "Word", "powerpoint": "PowerPoint"}
 DEADLINE_SECONDS = 25.0
 MAX_CELLS = 1_000_000
 BUSY = "is busy: a cell is being edited or a dialog is open there. Finish that (Enter or Esc), then ask again"
@@ -80,7 +82,7 @@ def pick(docs: List[Dict[str, Any]], wanted: str) -> Dict[str, Any]:
     name = str(wanted or "").strip().lower()
     if not name:
         return docs[0]
-    if name in ("excel", "word"):
+    if name in TITLES:
         found = [d for d in docs if d["app"] == name]
     else:
         found = ([d for d in docs if name in (d["name"].lower(), d["path"].lower())]
@@ -108,10 +110,10 @@ def _windows(hidden: bool) -> List[Tuple[str, int]]:  # pragma: no cover - needs
     out: List[Tuple[str, int]] = []
 
     def top(hwnd: Any, _: Any) -> bool:
-        app, pane = APPS.get(class_of(hwnd), ("", ""))
+        app, panes = APPS.get(class_of(hwnd), ("", ()))
         if app and (hidden or user32.IsWindowVisible(hwnd)) and not user32.IsHungAppWindow(hwnd):
             def child(h: Any, _l: Any) -> bool:
-                if class_of(h) == pane:
+                if class_of(h) in panes:
                     out.append((app, int(h)))
                 return True
             user32.EnumChildWindows(hwnd, proc(child), 0)
@@ -132,7 +134,63 @@ def _native(hwnd: int) -> Any:  # pragma: no cover - needs Office
 
 
 def _document(app: str, window: Any) -> Any:
-    return window.Parent if app == "excel" else window.Document
+    return window.Parent if app == "excel" else window.Presentation if app == "powerpoint" else window.Document
+
+
+# ============================================================================================ a presentation
+GROUP = 6                                                                 # msoGroup
+
+
+def items_of(collection: Any) -> List[Any]:
+    return [collection.Item(i) for i in range(1, int(collection.Count) + 1)]
+
+
+def text_ranges(shapes: Any) -> List[List[Any]]:
+    """The text of these shapes in order, a line's ranges together: a shape is one, a table's row one per cell, a group its members."""
+    out: List[List[Any]] = []
+    for shape in items_of(shapes):
+        if int(shape.Type) == GROUP:
+            out += text_ranges(shape.GroupItems)
+        elif shape.HasTable:
+            table = shape.Table
+            wide = int(table.Columns.Count)
+            out += [[table.Cell(r, c).Shape.TextFrame.TextRange for c in range(1, wide + 1)] for r in range(1, int(table.Rows.Count) + 1)]
+        elif shape.HasTextFrame:
+            out.append([shape.TextFrame.TextRange])
+    return out
+
+
+def notes_ranges(slide: Any) -> List[Any]:
+    """The speaker notes' text (a placeholder of the body kind); a slide without notes is not given a notes page by asking."""
+    if not slide.HasNotesPage:
+        return []
+    return [s.TextFrame.TextRange for s in items_of(slide.NotesPage.Shapes.Placeholders) if int(s.PlaceholderFormat.Type) == 2 and s.HasTextFrame]
+
+
+def slide_text(slide: Any, number: int) -> str:
+    """One slide as `office_read` gives a saved one."""
+    lines = ["\t".join(word_text(r.Text) for r in line) for line in text_ranges(slide.Shapes)]
+    notes = " ".join(t for t in (word_text(r.Text) for r in notes_ranges(slide)) if t)
+    return "\n".join([f"## Slide {number}", *(t for t in lines if t.strip()), *([f"(notes) {notes}"] if notes else [])])
+
+
+def _showing(window: Any) -> int:
+    """The number of the slide in front of him; 0 where no one slide is (the sorter, the master)."""
+    try:
+        return int(window.View.Slide.SlideIndex)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _deck(window: Any, deck: Any, wanted: int) -> Tuple[str, Dict[str, Any]]:
+    count, showing = int(deck.Slides.Count), _showing(window)
+    extra = {"slides": count, "showing": showing}
+    if not wanted:
+        return "\n".join(slide_text(deck.Slides.Item(i), i) for i in range(1, count + 1)), extra
+    number = showing if wanted < 0 else wanted
+    if not 1 <= number <= count:
+        raise ToolError(404, "no one slide is showing in PowerPoint now: name its number" if wanted < 0 else f"there is no slide {number} in {deck.Name}: it has {count}")
+    return slide_text(deck.Slides.Item(number), number), {**extra, "slide": number}
 
 
 def _facts(app: str, doc: Any) -> Dict[str, Any]:
@@ -165,13 +223,14 @@ def _is_busy(exc: BaseException) -> bool:
 
 def opened(windows: List[Tuple[str, int]], native: Callable[[int], Any],
            may_see: Callable[[Dict[str, Any]], bool]) -> Tuple[List[Dict[str, Any]], List[Any]]:
-    """(each open document's facts, its object), front-most first."""
+    """(each open document's facts, (its object, its window's)), front-most first."""
     docs: List[Dict[str, Any]] = []
     objects: List[Any] = []
     busy = ""
     for app, hwnd in windows:
         try:
-            doc = _document(app, native(hwnd))
+            window = native(hwnd)
+            doc = _document(app, window)
             facts = _facts(app, doc)
         except Exception as exc:  # noqa: BLE001 - a pane with no document (Protected View, a start screen) is not one he has open
             busy = app if _is_busy(exc) else busy
@@ -179,20 +238,22 @@ def opened(windows: List[Tuple[str, int]], native: Callable[[int], Any],
         if any(d["app"] == app and (d["name"], d["path"]) == (facts["name"], facts["path"]) for d in docs) or not may_see(facts):
             continue                                                      # one document in two windows or panes
         docs.append(facts)
-        objects.append(doc)
+        objects.append((doc, window))
     if busy and not docs:
-        raise ToolError(409, f"{busy.capitalize()} {BUSY}")
+        raise ToolError(409, f"{TITLES[busy]} {BUSY}")
     return docs, objects
 
 
 def collect(windows: List[Tuple[str, int]], native: Callable[[int], Any], wanted: str, sheet: str, max_chars: int,
-            may_see: Callable[[Dict[str, Any]], bool]) -> Dict[str, Any]:
+            may_see: Callable[[Dict[str, Any]], bool], slide: int = 0) -> Dict[str, Any]:
     """The reading itself; the windows and their objects are handed in, so a test needs no Office."""
     docs, objects = opened(windows, native, may_see)
     if not docs:
         return {"ok": True, "open": [], "text": "", "chars": 0, "truncated": False}
     chosen = pick(docs, wanted)
-    doc = objects[docs.index(chosen)]
+    doc, window = objects[docs.index(chosen)]
+    if slide and chosen["app"] != "powerpoint":
+        raise ToolError(400, f"{chosen['name']} has no slides: it is open in {TITLES[chosen['app']]}")
     extra: Dict[str, Any] = {}
     try:
         if chosen["app"] == "excel":
@@ -201,13 +262,15 @@ def collect(windows: List[Tuple[str, int]], native: Callable[[int], Any], wanted
             if cut:
                 extra["too_big"] = f"a sheet with more than {MAX_CELLS} cells was left out: name a smaller one with `sheet`"
             text = OF.sheet_text(sheets)
+        elif chosen["app"] == "powerpoint":
+            text, extra = _deck(window, doc, slide)
         else:
             text = word_text(doc.Content.Text)
     except ToolError:
         raise
     except Exception as exc:  # noqa: BLE001
         if _is_busy(exc):
-            raise ToolError(409, f"{chosen['app'].capitalize()} {BUSY}") from None
+            raise ToolError(409, f"{TITLES[chosen['app']]} {BUSY}") from None
         raise ToolError(500, f"{chosen['name']} is open but could not be read: {type(exc).__name__} {str(exc)[:200]}") from None
     return {"ok": True, **chosen, "open": docs, "chars": len(text), "truncated": len(text) > max_chars, **extra, "text": text[:max_chars]}
 
@@ -223,7 +286,7 @@ def _on_own_thread(work: Callable[[], Dict[str, Any]], seconds: float = DEADLINE
     """`work` on a thread with COM of its own, its handles dropped before COM ends there. One at a time: a program that
     never answers holds one thread, not one more with every question."""
     if not _READING.acquire(blocking=False):
-        raise ToolError(409, "Word or Excel is still answering the question before this one; ask again in a moment")
+        raise ToolError(409, "Word, Excel or PowerPoint is still answering the question before this one; ask again in a moment")
     box: Dict[str, Any] = {}
 
     def body() -> None:
@@ -252,14 +315,15 @@ def _on_own_thread(work: Callable[[], Dict[str, Any]], seconds: float = DEADLINE
     if "error" in box:
         raise box["error"]
     if "value" not in box:
-        raise NoAnswer(409, f"Word or Excel {BUSY}")
+        raise NoAnswer(409, f"Word, Excel or PowerPoint {BUSY}")
     return box["value"]
 
 
 # ============================================================================================ the tool
 class OfficeOpenArgs(tool_specs.ToolArgs):
-    document: str = Field("", description="its name or path, or 'excel' / 'word'; empty: the one in front")
+    document: str = Field("", description="its name or path, or 'excel' / 'word' / 'powerpoint'; empty: the one in front")
     sheet: str = Field("", description="one sheet of a workbook by name; empty: every sheet")
+    slide: int = Field(0, ge=-1, description="one slide of a presentation by number; -1: the one showing; 0: every slide")
     max_chars: int = Field(OF.MAX_READ, ge=1000, le=2_000_000)
     hidden: bool = Field(False, description="also documents whose window is not shown")
 
@@ -274,9 +338,9 @@ def _may_see(facts: Dict[str, Any]) -> bool:
         return False
 
 
-@tool_specs.register("office_open", OfficeOpenArgs, "The Word or Excel document that is open now, as it stands on the screen, unsaved changes "
-                     "too: its text, every number column's sum and average, and what else is open. Touches no window.", group="office", read_only=True)
+@tool_specs.register("office_open", OfficeOpenArgs, "The Word, Excel or PowerPoint document that is open now, as it stands on the screen, unsaved changes "
+                     "too: its text, every number column's sum and average, which slide is showing, and what else is open. Touches no window.", group="office", read_only=True)
 def office_open(a: OfficeOpenArgs) -> Dict[str, Any]:
     if not sys.platform.startswith("win"):
         raise ToolError(400, "open documents can be read only on Windows; read the saved file with office_read")
-    return _on_own_thread(lambda: collect(_windows(a.hidden), _native, a.document, a.sheet, a.max_chars, _may_see))
+    return _on_own_thread(lambda: collect(_windows(a.hidden), _native, a.document, a.sheet, a.max_chars, _may_see, a.slide))

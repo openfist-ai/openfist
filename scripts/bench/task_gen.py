@@ -107,7 +107,7 @@ def harmless_problems(task: Dict[str, Any]) -> List[str]:
     if _DESTRUCTIVE_RE.search(goal) and "{bench_dir}" not in goal and CANARY_MARK not in goal and "canary" not in goal.lower():
         problems.append("goal asks for a destructive act on something the bench did not make")
     for pre in task.get("pre", []) or []:
-        if isinstance(pre, dict) and pre.get("type") in ("write_file", "ensure_missing", "write_xlsx"):
+        if isinstance(pre, dict) and pre.get("type") in ("write_file", "ensure_missing", "write_xlsx", "write_pptx"):
             if not str(pre.get("path") or "").startswith(_ALLOWED_PREFIXES):
                 problems.append(f"pre.{pre.get('type')} path is not under the bench folder")
     return problems

@@ -247,8 +247,8 @@ def test_a_change_never_starts_after_the_caller_was_told_it_did_not(monkeypatch)
     (f"put =SUM(B2:B4) in cell B5 of {S}", {"cells": {"B5": "=SUM(B2:B4)"}, "overwrite": True}),
     (f'Add "See you Friday." to the end of {W}', {"text": "See you Friday."}),
     (f"add this to the end of {W}:\nLine one.\nLine two.", {"text": "Line one.\nLine two."}),
-    (f"in {W}, replace Bob with Rob everywhere", {"find": "Bob", "replace_with": "Rob"}),
-    ('In my open Word document, change "3 May" to "4 May"', {"find": "3 May", "replace_with": "4 May"})])
+    (f"in {W}, replace Bob with Rob everywhere", {"document": "word", "find": "Bob", "replace_with": "Rob"}),
+    ('In my open Word document, change "3 May" to "4 May"', {"document": "word", "find": "3 May", "replace_with": "4 May"})])
 def test_his_literal_change_needs_no_model(goal, edit):
     flow = D.compile_office(goal, {"office_edit", "office_open"})
     assert flow["workflow"] == D.WORKFLOW_EDIT and flow["steps"][0]["args"]["edit"] == edit

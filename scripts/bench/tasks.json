@@ -484,6 +484,42 @@
       "_note": "10bh LU5 (e1): the open sheet itself is read afterwards; it is never saved, so the file cannot show it, and Excel is ended, not closed (it would ask to save): never while he has Excel open"
     },
     {
+      "id": "desktop.open_deck_add_slide",
+      "class": "office",
+      "only_if_closed": [
+        "powerpnt"
+      ],
+      "goal": "Add a slide to the presentation I have open: Next steps: call the printer, order 40 badges",
+      "pre": [
+        {
+          "type": "write_pptx",
+          "path": "{bench_dir}\\benchdeck.pptx",
+          "slides": [
+            {"title": "Fair 2027", "bullets": ["Hall B", "Two days"]}
+          ]
+        },
+        {
+          "type": "open_in_editor",
+          "path": "{bench_dir}\\benchdeck.pptx",
+          "app_id": "powerpnt",
+          "wait_title": "benchdeck"
+        }
+      ],
+      "checks": [
+        {
+          "type": "open_document_contains",
+          "document": "benchdeck.pptx",
+          "text": "## Slide 2\nNext steps\ncall the printer\norder 40 badges"
+        }
+      ],
+      "teardown": {
+        "close_apps": [
+          "powerpnt"
+        ]
+      },
+      "_note": "10bh LU5 (e2): the open presentation itself is read afterwards; never saved, so PowerPoint is ended, not closed: never while he has PowerPoint open"
+    },
+    {
       "id": "browser.click_link",
       "class": "browser",
       "goal": "Open https://httpbin.org/links/10/3 in a browser, click the link labelled 7, and tell me the full address of the page that opens",

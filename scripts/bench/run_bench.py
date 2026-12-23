@@ -606,6 +606,11 @@ def run_pre(step: Dict[str, Any], bench_dir: Path) -> None:
             raise SystemExit(f"refusing pre.write_xlsx outside the bench folder: {p}")
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(xlsx_minimal(step.get("rows") or []))
+    elif step["type"] == "write_pptx":                                    # 10bh LU5 (e2): by the host's own writer
+        p = Path(sub(step["path"], bench_dir))
+        if not _bench_owned(p, bench_dir):
+            raise SystemExit(f"refusing pre.write_pptx outside the bench folder: {p}")
+        host_tool("office_write", {"path": str(p), "slides": step.get("slides") or [], "overwrite": True})
     elif step["type"] == "open_in_editor":
         # Put a document in the editor BEFORE the agent runs, so the task proves the agent opens a new tab
         # instead of typing into it (Win11 Notepad reuses the running process).

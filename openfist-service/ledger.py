@@ -209,7 +209,7 @@ def record_tool(db_path: Any, tool: str, args: Dict[str, Any], result: Any, run_
     safe_args = credential_gate.scrub(dict(args or {}))
     safe_args.pop("_owner_request", None)      # 11cg: the goal text rides on every call; the run record already has it
     for k in list(safe_args):
-        if k in ("text", "value", "rows", "cells", "find", "replace_with") and name in _TYPED_TEXT_TOOLS:
+        if k in ("text", "value", "rows", "cells", "slides", "find", "replace_with") and name in _TYPED_TEXT_TOOLS:
             safe_args[k] = f"<{len(str(safe_args[k]))} chars>"
     if name == "cloud_complete":   # 11cx: the ledger says how much left and came back, never the prompt itself
         msgs = args.get("messages") if isinstance(args, dict) and isinstance(args.get("messages"), list) else []

@@ -457,6 +457,11 @@ def _sp(idx: int, ph: str, x: int, y: int, cx: int, cy: int, paras: List[str], s
             f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>{body}</p:txBody></p:sp>')
 
 
+def _shapes(title: str, bullets: List[str]) -> str:
+    """A slide's title and body; on the layout, empty: without them there a slide added later, by PowerPoint too, has nowhere to write."""
+    return _sp(2, "title", 457200, 274638, 8229600, 1143000, [title] if title else [], 3600) + _sp(3, "body", 457200, 1600200, 8229600, 4525963, bullets, 2400)
+
+
 def pptx_bytes(slides: List[Dict[str, Any]]) -> bytes:
     slides = slides or [{"title": "", "bullets": []}]
     ns = f'xmlns:a="{A_NS}" xmlns:r="{R_NS}" xmlns:p="{P_NS}"'
@@ -471,7 +476,7 @@ def pptx_bytes(slides: List[Dict[str, Any]]) -> bytes:
                                                          f'<Relationship Id="rId1" Type="{R_NS}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>'
                                                          f'<Relationship Id="rId2" Type="{R_NS}/theme" Target="../theme/theme1.xml"/></Relationships>'),
         "ppt/slideLayouts/slideLayout1.xml": (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sldLayout {ns} type="obj" preserve="1"><p:cSld name="Title and Content">'
-                                              f'<p:spTree>{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>'),
+                                              f'<p:spTree>{tree}{_shapes("", [])}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>'),
         "ppt/slideLayouts/_rels/slideLayout1.xml.rels": (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{REL_NS}">'
                                                          f'<Relationship Id="rId1" Type="{R_NS}/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>'),
     }
@@ -480,7 +485,7 @@ def pptx_bytes(slides: List[Dict[str, Any]]) -> bytes:
     for i, slide in enumerate(slides, 1):
         title = str(slide.get("title") or "")
         bullets = [str(b) for b in (slide.get("bullets") or [])]
-        shapes = _sp(2, "title", 457200, 274638, 8229600, 1143000, [title] if title else [], 3600) + _sp(3, "body", 457200, 1600200, 8229600, 4525963, bullets, 2400)
+        shapes = _shapes(title, bullets)
         files[f"ppt/slides/slide{i}.xml"] = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld {ns}><p:cSld><p:spTree>{tree}{shapes}</p:spTree></p:cSld>'
                                              '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>')
         files[f"ppt/slides/_rels/slide{i}.xml.rels"] = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{REL_NS}">'
