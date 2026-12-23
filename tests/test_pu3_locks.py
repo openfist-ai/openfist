@@ -272,7 +272,7 @@ def test_every_image_installs_its_lock_or_is_a_named_exception():
     """One chokepoint per image: a Dockerfile that installs a requirements file where a lock exists is a bypass."""
     locked = _lock_contexts()
     seen = set()
-    for df in sorted(REPO.glob("*/Dockerfile")):
+    for df in sorted(p for p in REPO.glob("*/Dockerfile") if not p.parent.name.startswith("_")):      # `_*` in the root is git-ignored scratch, never an image
         text = df.read_text(encoding="utf-8")
         files = re.findall(r"pip\s+install[^\n]*?-r\s+(\S+)", text)
         if not files:

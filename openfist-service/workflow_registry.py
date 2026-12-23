@@ -147,7 +147,7 @@ HOST_WORKFLOW_REGISTRY: Dict[str, Dict[str, Any]] = {
         "phase": "phase_1",
         "release_state": "released",
         "trust_label": "desktop_assist",
-        "description": "A page opened, its links clicked by their own words, and its title, address or main heading told, each read back from the browser, with no model call.",
+        "description": "A page opened, its links clicked by their own words, and its title, address, main heading or a JSON value told by its key, each read back from the browser, with no model call.",
     },
     "browser.search_and_extract": {
         "version": "1.0.0",

@@ -10,8 +10,11 @@ planner's whole. `run_step` does it, each act read back from the page: a link mu
 page must have moved, and the answer is what the browser says it is on. Whatever cannot be shown fails the step, its
 tab is closed, and the planner takes the goal as before. A sign-in page is never answered from: it is the planner's.
 
-Only links: a button can send, buy or delete, and stays behind the planner and the permission door. Nothing here
-imports openfist_main; the host calls go through the ports the executor hands every delegated step."""
+Only links: a button can send, buy or delete, and stays behind the planner and the permission door.
+A fact of a JSON page ("the title of the slideshow in the JSON", CAP3 B2) is read by its key from the page's own text: the
+one value with that key (under that parent), or the planner's.
+
+Nothing here imports openfist_main; the host calls go through the ports the executor hands every delegated step."""
 from __future__ import annotations
 
 import json
@@ -20,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urldefrag, urljoin
 
 import desktop_clauses
+import json_facts
 import permissions
 
 WORKFLOW = "browser.clauses"
@@ -116,6 +120,9 @@ def compile_goal(goal: str, tools: Any) -> Optional[Dict[str, Any]]:
                 return None                      # not a link named by its words, or an act that asks him first
             plan.append({"op": "click", "label": label})
             need |= {"browser_find_element", "browser_click"}
+        elif ask and i == len(clauses) - 1 and json_facts.asked(ask.group("items")) is not None:
+            plan.append({"op": "json", "facts": json_facts.asked(ask.group("items"))})
+            need |= {"browser_extract"}
         elif ask and i == len(clauses) - 1:
             items = _asked(ask.group("items"))
             if not items:
@@ -124,7 +131,7 @@ def compile_goal(goal: str, tools: Any) -> Optional[Dict[str, Any]]:
             need |= {"browser_extract"} if "heading" in items else set()
         else:
             return None
-    if plan[-1]["op"] != "report" or not need <= set(tools or ()):
+    if plan[-1]["op"] not in ("report", "json") or not need <= set(tools or ()):
         return None                              # nothing asked back: the open-a-page skill's, or the planner's
     return {"workflow": WORKFLOW, "evidence": "captured",      # every fact is read from the browser: no model verdict
             "inputs": {"clauses": clauses, "plan": plan}, "steps": [{"tool": STEP, "args": {"plan": plan}}]}
@@ -209,6 +216,14 @@ async def _do(run: Any, plan: List[Dict[str, Any]], state: Dict[str, Any]) -> st
             if why:
                 return why
             page, _ = await _tabs(run, state["sid"])
+        elif op["op"] == "json":
+            ok, read, err = await run.call("browser_extract", {"session_id": state["sid"], "mode": "html"})
+            why, said = json_facts.answer(read.get("value"), op["facts"]) if ok else (f"the page could not be read: {err}", [])
+            if why:
+                return why
+            page, _ = await _tabs(run, state["sid"])
+            state["facts"] = {"address": str(page.get("url") or "").strip(), "json": said}
+            state["items"] = ["json"]
         else:
             why, state["facts"] = await _report(run, state["sid"], op["items"])
             if why:
@@ -219,7 +234,9 @@ async def _do(run: Any, plan: List[Dict[str, Any]], state: Dict[str, Any]) -> st
     return ""
 
 
-def _sentence(items: List[str], facts: Dict[str, str]) -> str:
+def _sentence(items: List[str], facts: Dict[str, Any]) -> str:
+    if items == ["json"]:
+        return " ".join(facts["json"]) + (f" (Read from {facts['address']})" if facts["address"] else "")
     lines = {"title": "The page title is “{}”.", "address": "The page's address is {}", "heading": "Its main heading is “{}”."}
     said = [lines[k].format(facts[k]) for k in items]
     if "address" not in items:

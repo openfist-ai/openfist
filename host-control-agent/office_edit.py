@@ -277,7 +277,7 @@ def change(windows: List[Tuple[str, int]], native: Callable[[int], Any], a: Offi
            may_change: Callable[[Dict[str, Any]], bool], begin: Callable[[], None] = lambda: None) -> Dict[str, Any]:
     """The change itself; the windows and their objects are handed in, so a test needs no Office."""
     apps = ("excel",) if a.rows or a.cells else ("word",) if a.text else ("powerpoint",) if a.slides else ("word", "powerpoint")
-    docs, objects = OL.opened([w for w in windows if w[0] in apps], native, may_change)
+    docs, objects = OL.opened([w for w in windows if w[0] in apps], native, may_change, a.document)
     if not docs:
         raise ToolError(404, f"no document is open in {' or '.join(OL.TITLES[x] for x in apps)} that can be changed")
     chosen = OL.pick(docs, a.document)
@@ -320,7 +320,7 @@ def office_edit(a: OfficeEditArgs) -> Dict[str, Any]:
             raise ToolError(409, "too late")
         begun.set()
     try:
-        return OL._on_own_thread(lambda: change(OL._windows(a.hidden), OL._native, a, _may_change, begin))
+        return OL._on_own_thread(lambda: OL.patient(lambda: change(OL._windows(a.hidden), OL._native, a, _may_change, begin)))      # only a refusal before `begin` is asked again
     except OL.NoAnswer as exc:
         late.set()
         raise ToolError(409, f"{exc.detail}. " + ("It stopped answering in the middle of the change: look at the document before trying again"

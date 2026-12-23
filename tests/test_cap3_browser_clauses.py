@@ -42,7 +42,7 @@ def test_a_goal_of_page_link_and_fact_compiles_whole(goal, want):
 
 
 @pytest.mark.parametrize("goal", [
-    "Visit https://httpbin.org/json and tell me the title of the slideshow in the JSON",       # a fact in the page's text
+    "Visit https://httpbin.org/json and tell me the title of the slideshow",                   # a fact in the page's text
     "Open https://example.com",                                                                 # nothing asked back
     "Open https://example.com and click the link labelled 7",
     "Open https://example.com and tell me the title and the price",

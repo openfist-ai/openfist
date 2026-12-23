@@ -8,8 +8,8 @@ Why that road and not the running-object table (`GetActiveObject`): the table kn
 reached through it stayed alive after it was closed (measured 2026-12-22). Here every call has a thread of its own, the
 handles are dropped before that thread ends its COM, and the program closes as it always did.
 
-A program that is busy (a cell being edited, a dialog open) refuses or keeps the caller waiting: the call has a deadline
-and says so. A scoped key sees only documents saved inside its roots.
+A program that is busy (a cell being edited, a dialog open, still starting) refuses or keeps the caller waiting: it is asked
+again for `PATIENCE_SECONDS`, the call has a deadline, and both say so. A scoped key sees only documents saved inside its roots.
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import datetime
 import gc
 import sys
 import threading
+import time
 from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -33,12 +34,42 @@ OBJID_NATIVEOM = 0xFFFFFFF0
 APPS = {"XLMAIN": ("excel", ("EXCEL7",)), "OpusApp": ("word", ("_WwG",)), "PPTFrameClass": ("powerpoint", ("mdiClass", "paneClassDC"))}
 TITLES = {"excel": "Excel", "word": "Word", "powerpoint": "PowerPoint"}
 DEADLINE_SECONDS = 25.0
+PATIENCE_SECONDS = 8.0                                                    # an Office that is still starting refuses for its first seconds
 MAX_CELLS = 1_000_000
 BUSY = "is busy: a cell is being edited or a dialog is open there. Finish that (Enter or Esc), then ask again"
 # RPC_E_CALL_REJECTED, RPC_E_SERVERCALL_RETRYLATER, Excel's own VBA_E_IGNORE
 _BUSY_CODES = {-2147418111, -2147417846, -2146777998}
 
+# what a name's ending says about its program, so that a question for a deck is never answered with "Excel is busy"
+_ENDINGS = {"excel": (".xlsx", ".xlsm", ".xlsb", ".xls", ".csv"), "word": (".docx", ".docm", ".doc", ".rtf"),
+            "powerpoint": (".pptx", ".pptm", ".ppt", ".ppsx")}
+
 Cell = Tuple[str, bool]
+
+
+class Busy(ToolError):
+    """The program refused before anything was read or changed: asking again is safe."""
+
+    def __init__(self, app: str):
+        super().__init__(409, f"{TITLES[app]} {BUSY}")
+
+
+def app_of(wanted: str) -> str:
+    """The program a document's name belongs to, where the name says it; else ''."""
+    name = str(wanted or "").strip().lower()
+    return name if name in TITLES else next((app for app, ends in _ENDINGS.items() if name.endswith(ends)), "")
+
+
+def patient(work: Callable[[], Dict[str, Any]], seconds: float = PATIENCE_SECONDS, pause: float = 0.5) -> Dict[str, Any]:
+    """`work`, asked again while the program is busy, for *seconds* at most."""
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            return work()
+        except Busy:
+            if time.monotonic() + pause > until:
+                raise
+        time.sleep(pause)
 
 
 # ============================================================================================ values (pure)
@@ -222,32 +253,35 @@ def _is_busy(exc: BaseException) -> bool:
 
 
 def opened(windows: List[Tuple[str, int]], native: Callable[[int], Any],
-           may_see: Callable[[Dict[str, Any]], bool]) -> Tuple[List[Dict[str, Any]], List[Any]]:
-    """(each open document's facts, (its object, its window's)), front-most first."""
+           may_see: Callable[[Dict[str, Any]], bool], wanted: str = "") -> Tuple[List[Dict[str, Any]], List[Any]]:
+    """(each open document's facts, (its object, its window's)), front-most first. `Busy` when a refusing program may hold
+    the one that is wanted: the program its name belongs to with nothing else open, or, unnamed, the one in front (the
+    document behind it is not the one he means)."""
     docs: List[Dict[str, Any]] = []
     objects: List[Any] = []
-    busy = ""
+    asked, busy = app_of(wanted), ""
     for app, hwnd in windows:
         try:
             window = native(hwnd)
             doc = _document(app, window)
             facts = _facts(app, doc)
         except Exception as exc:  # noqa: BLE001 - a pane with no document (Protected View, a start screen) is not one he has open
-            busy = app if _is_busy(exc) else busy
+            if _is_busy(exc) and not busy and asked in ("", app) and not (docs and not asked):
+                busy = app
             continue
         if any(d["app"] == app and (d["name"], d["path"]) == (facts["name"], facts["path"]) for d in docs) or not may_see(facts):
             continue                                                      # one document in two windows or panes
         docs.append(facts)
         objects.append((doc, window))
-    if busy and not docs:
-        raise ToolError(409, f"{TITLES[busy]} {BUSY}")
+    if busy and not (any(d["app"] == asked for d in docs) if asked else docs and str(wanted or "").strip()):
+        raise Busy(busy)
     return docs, objects
 
 
 def collect(windows: List[Tuple[str, int]], native: Callable[[int], Any], wanted: str, sheet: str, max_chars: int,
             may_see: Callable[[Dict[str, Any]], bool], slide: int = 0) -> Dict[str, Any]:
     """The reading itself; the windows and their objects are handed in, so a test needs no Office."""
-    docs, objects = opened(windows, native, may_see)
+    docs, objects = opened(windows, native, may_see, wanted)
     if not docs:
         return {"ok": True, "open": [], "text": "", "chars": 0, "truncated": False}
     chosen = pick(docs, wanted)
@@ -270,7 +304,7 @@ def collect(windows: List[Tuple[str, int]], native: Callable[[int], Any], wanted
         raise
     except Exception as exc:  # noqa: BLE001
         if _is_busy(exc):
-            raise ToolError(409, f"{TITLES[chosen['app']]} {BUSY}") from None
+            raise Busy(chosen["app"]) from None
         raise ToolError(500, f"{chosen['name']} is open but could not be read: {type(exc).__name__} {str(exc)[:200]}") from None
     return {"ok": True, **chosen, "open": docs, "chars": len(text), "truncated": len(text) > max_chars, **extra, "text": text[:max_chars]}
 
@@ -343,4 +377,4 @@ def _may_see(facts: Dict[str, Any]) -> bool:
 def office_open(a: OfficeOpenArgs) -> Dict[str, Any]:
     if not sys.platform.startswith("win"):
         raise ToolError(400, "open documents can be read only on Windows; read the saved file with office_read")
-    return _on_own_thread(lambda: collect(_windows(a.hidden), _native, a.document, a.sheet, a.max_chars, _may_see, a.slide))
+    return _on_own_thread(lambda: patient(lambda: collect(_windows(a.hidden), _native, a.document, a.sheet, a.max_chars, _may_see, a.slide)))

@@ -40,7 +40,8 @@ Claude Code. Start no other Claude work from here: never call `queue_start`, `cl
 2. **The tree.** `git status --porcelain`. Tracked files modified means an earlier run died mid-batch: read that diff
    and PLAN; finish the work if it is clearly scoped and its tests pass, otherwise `git restore` / `git clean` only
    those paths. Record what happened in PLAN.
-3. **Other jobs.** `job_list`: a running job that is not yours (another session's build, a ship, the night's steps)
+3. **Other jobs.** `job_list {"running_only": true}`, read whole (never cut off): a running job that is not yours
+   (another session's build, a ship, the night's steps)
    means wait for it, up to 20 minutes; still running = stop.
 4. **The game check.** `python -B scripts/pyruntime.py run scripts/selfimprove/loop.py playing`: exit 1 = his game, or
    the card is lent; exit 2 = could not tell. Either way: no builds, tests, rebuilds, restarts or pushes; stop.

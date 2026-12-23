@@ -409,6 +409,19 @@ def _post_close(hwnd: int) -> bool:
         return False
 
 
+def close_until_gone(before: Set[int], rules: List[Dict[str, Any]], wait_s: float = 15.0) -> "tuple[List[str], List[str]]":
+    """(what was asked to close, what is still there). A program that is still starting or busy drops the close message
+    (2026-12-23: one Excel stayed, two tests were skipped and the night's bench ended): asked again until its window is gone."""
+    asked: List[str] = []
+    until = time.monotonic() + wait_s
+    while True:
+        now = close_new_windows(before, rules)
+        asked += [w for w in now if w not in asked]
+        if not now or time.monotonic() >= until:
+            return asked, now
+        time.sleep(1.0)
+
+
 def close_new_windows(before: Set[int], rules: List[Dict[str, Any]], rows: Optional[List[Dict[str, Any]]] = None,
                       close: Any = None) -> List[str]:
     """Close the windows a task opened that match a rule ({process, title_contains}), never one that was there before.
@@ -591,6 +604,42 @@ def run_check(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) 
     return False, f"unknown check type {t}"
 
 
+def checked(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) -> "tuple[bool, str]":
+    """The suite's one door to `run_check`: a check that cannot be read is a failed check that says why, never the end of the
+    suite (2026-12-23: one refusal of the host threw away the whole night)."""
+    try:
+        return run_check(check, bench_dir, response)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"the check {check.get('type')} could not be read: {type(exc).__name__}: {str(exc)[:200]}"
+
+
+def prepared(steps: List[Dict[str, Any]], bench_dir: Path) -> str:
+    """'' when the task's own setup is done, else why not: then the goal is not asked and the row fails. A refusal to
+    write outside the bench folder (SystemExit) still ends the suite."""
+    for step in steps:
+        try:
+            run_pre(step, bench_dir)
+        except Exception as exc:  # noqa: BLE001
+            return f"setup {step.get('type')} failed: {type(exc).__name__}: {str(exc)[:200]}"
+    return ""
+
+
+def office_ready(path: str, wait_s: float = 25.0) -> bool:
+    """Is the document itself readable? An Office window has its title before its document (2026-12-23: PowerPoint had
+    none 0.1 s after the title showed)."""
+    name, until = Path(path).name, time.monotonic() + wait_s
+    while True:
+        try:
+            got = host_tool("office_open", {"document": name}, timeout=40).get("result") or {}
+            if str(got.get("name") or "").lower() == name.lower():
+                return True
+        except Exception:  # noqa: BLE001 - busy, or not open yet
+            pass
+        if time.monotonic() >= until:
+            return False
+        time.sleep(0.5)
+
+
 def _bench_owned(p: Path, bench_dir: Path) -> bool:
     """A path the harness may create or remove: under this task's bench folder or the repo's evaluation folder."""
     try:
@@ -634,6 +683,8 @@ def run_pre(step: Dict[str, Any], bench_dir: Path) -> None:
             title, until = str(step.get("wait_title") or "").lower(), time.time() + 25
             while title and time.time() < until and not any(title in str(w.get("title") or "").lower() for w in window_rows()):
                 time.sleep(0.5)                # Excel takes longer than Notepad, and a file that is not up yet is not open
+            if step.get("app_id") in ("excel", "winword", "powerpnt") and not office_ready(target):
+                print(f"    (pre: {target} is not readable in {step.get('app_id')})", flush=True)
         except Exception as exc:  # noqa: BLE001
             print(f"    (pre: could not open {target} in {step.get('app_id')}: {exc})", flush=True)
 
@@ -806,11 +857,13 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                 mark = ledger.begin(task["id"], window_s=agent_timeout + leftovers.MARGIN_S)
                 procs_before = _tasklist()
                 windows_before: Set[int] = {int(w.get("window_handle") or 0) for w in window_rows()} if (task.get("teardown") or {}).get("close_windows") else set()
-                for pre in task.get("pre", []):
-                    run_pre(pre, bench_dir)
+                unready = prepared(task.get("pre", []), bench_dir)
                 goal = sub(task["goal"], bench_dir)
                 print(f"[{task['id']} #{rep}] {goal[:80]}", flush=True)
-                if agent == "openclaw":
+                if unready:
+                    print(f"    !! {unready}", flush=True)
+                    response, wall, timed_out = {"final_response": "", "trace": [], "status": "setup_failed", "server_error": unready}, 0.0, False
+                elif agent == "openclaw":
                     gw = None
                     if openclaw_agent.needs_gateway(task):     # OC1 part 2: the computer tool lives in a gateway turn
                         if gateway is None:
@@ -823,11 +876,11 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                 else:
                     response, wall, timed_out = run_agent(goal, agent_timeout, confirm_answer=str(task.get("confirm_answer") or "abort"))
                 time.sleep(1.0)  # let the desktop settle before checking
-                checks = [run_check(c, bench_dir, response) for c in task.get("checks", [])]
+                checks = [(False, unready)] if unready else [checked(c, bench_dir, response) for c in task.get("checks", [])]
                 passed = all(ok for ok, _ in checks) and not timed_out
                 trace = response.get("trace") or []
                 tool_calls = count_tool_calls(trace)
-                usage = openclaw_agent.usage(response) if agent == "openclaw" else fetch_usage(response.get("run_id"))
+                usage = {} if unready else openclaw_agent.usage(response) if agent == "openclaw" else fetch_usage(response.get("run_id"))
                 if task.get("expect_max_tool_calls") is not None and tool_calls > task["expect_max_tool_calls"]:
                     passed = False
                     checks.append((False, f"tool calls {tool_calls} > expected max {task['expect_max_tool_calls']}"))
@@ -858,17 +911,18 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                     for ok, d in checks:
                         if not ok:
                             print(f"       check failed: {d[:160]}", flush=True)
+                stayed: List[str] = []
                 for app in (task.get("teardown") or {}).get("close_apps", []):
                     close_app(app, suite_before)
                 if (task.get("teardown") or {}).get("close_windows"):
                     rules = [{k: sub(str(v), bench_dir) for k, v in r.items()} for r in task["teardown"]["close_windows"]]
-                    row["windows_closed"] = close_new_windows(windows_before, rules)
+                    row["windows_closed"], stayed = close_until_gone(windows_before, rules)
                 if not keep_processes:
                     killed = kill_new_processes(procs_before)
                     row["killed_after"] = killed
                     if killed:
                         print(f"       cleaned up: {', '.join(killed)}", flush=True)
-                left = ledger.end(mark, close=not keep_processes)
+                left = ledger.end(mark, close=not keep_processes) + stayed
                 if left and not keep_processes:     # 10bk NT2: a leak is a red test, never his cleanup
                     row["passed"] = False
                     row["left_behind"] = left

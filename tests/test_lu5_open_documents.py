@@ -104,6 +104,57 @@ def test_a_busy_program_is_said_and_a_broken_pane_is_passed_over():
     assert collect([Obj(Document=None), letter()])["name"] == "Document1"
 
 
+class Refuses:
+    """An Office that is starting, or has a dialog open."""
+
+    def __getattr__(self, name):
+        exc = OSError("rejected")
+        exc.hresult = -2147418111
+        raise exc
+
+
+def _mixed(*windows):
+    return [(app, i) for i, (app, _) in enumerate(windows)], lambda i: windows[i][1]
+
+
+def test_a_busy_program_is_only_named_when_it_may_hold_what_is_asked_for():
+    """2026-12-23: a check of a PowerPoint deck was told "Excel is busy", and the night ended on it."""
+    pairs, native = _mixed(("excel", Refuses()), ("word", letter()))
+    read = lambda wanted: L.collect(pairs, native, wanted, "", 1000, lambda f: True)  # noqa: E731
+    assert L.collect(pairs[:1], native, "benchdeck.pptx", "", 1000, lambda f: True)["open"] == []
+    assert read("word")["name"] == read("Document1")["name"] == "Document1"
+    for wanted in ("excel", "a.xlsx", ""):               # "": the one in front is Excel's, never the letter behind it
+        with pytest.raises(L.Busy, match="Excel is busy"):
+            read(wanted)
+    pairs, native = _mixed(("word", letter()), ("excel", Refuses()))
+    assert L.collect(pairs, native, "", "", 1000, lambda f: True)["name"] == "Document1"
+    assert (L.app_of("B.XLSX"), L.app_of("powerpoint"), L.app_of("minutes")) == ("excel", "powerpoint", "")
+
+
+def test_a_program_that_is_still_starting_is_asked_again_and_a_stuck_one_is_said():
+    tries = []
+
+    def starting():
+        tries.append(1)
+        if len(tries) < 3:
+            raise L.Busy("excel")
+        return {"ok": True}
+    assert L.patient(starting, seconds=5, pause=0.01) == {"ok": True} and len(tries) == 3
+
+    def stuck():
+        raise L.Busy("excel")
+    with pytest.raises(L.ToolError, match="Excel is busy") as e:
+        L.patient(stuck, seconds=0.05, pause=0.01)
+    assert e.value.status == 409 and L.PATIENCE_SECONDS < L.DEADLINE_SECONDS / 2
+
+    def other():
+        tries.append("x")
+        raise L.ToolError(409, "protected")
+    with pytest.raises(L.ToolError, match="protected"):
+        L.patient(other, seconds=5, pause=0.01)
+    assert tries.count("x") == 1, "only a refusal before anything was done is asked again"
+
+
 def test_a_sheet_too_big_to_read_whole_gives_no_figure(monkeypatch):
     monkeypatch.setattr(L, "MAX_CELLS", 3)
     got = collect([book()])

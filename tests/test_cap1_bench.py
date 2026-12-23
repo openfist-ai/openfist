@@ -261,3 +261,59 @@ def test_a_program_the_test_before_is_closing_is_waited_for_his_is_not(monkeypat
     monkeypatch.setattr(RB.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(RB.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
     assert RB.still_open(["excel"], before, wait_s=3.0) == want and clock[0] == slept
+
+
+# ----------------------------------------------------------------------------- one fault never ends the suite (2026-12-23)
+class _Ledger:
+    def begin(self, *a, **k):
+        return {}
+
+    def end(self, *a, **k):
+        return []
+
+
+def _suite(monkeypatch, tmp_path, tasks):
+    asked = []
+    monkeypatch.setattr(RB, "run_agent", lambda goal, *a, **k: asked.append(goal) or ({"final_response": "42", "trace": []}, 0.1, False))
+    monkeypatch.setattr(RB, "fetch_usage", lambda run_id: {})
+    monkeypatch.setattr(RB, "_tasklist", lambda: {})
+    monkeypatch.setattr(RB, "window_rows", lambda: [])
+    monkeypatch.setattr(RB, "BENCH_DIR", tmp_path)
+    monkeypatch.setattr(RB.leftovers, "Ledger", _Ledger)
+    monkeypatch.setattr(RB.leftovers, "sweep", lambda: [])
+    monkeypatch.setattr(RB.time, "sleep", lambda s: None)
+    return RB.run_suite(tasks, 1, 10, "t"), asked
+
+
+def _refuse(*a, **k):
+    raise RuntimeError("HTTP 409: Excel is busy")
+
+
+def test_a_check_or_a_setup_the_host_refuses_fails_its_row_and_the_next_task_runs(monkeypatch, tmp_path):
+    monkeypatch.setattr(RB, "host_tool", _refuse)
+    answer = [{"type": "final_response_matches", "pattern": "42"}]
+    report, asked = _suite(monkeypatch, tmp_path, [
+        {"id": "a.check", "class": "office", "goal": "one", "checks": [{"type": "open_document_contains", "document": "b.pptx", "text": "x"}]},
+        {"id": "b.setup", "class": "office", "goal": "two", "checks": answer, "pre": [{"type": "write_pptx", "path": "{bench_dir}\\d.pptx"}]},
+        {"id": "c.fine", "class": "office", "goal": "three", "checks": answer}])
+    assert [(r["task"], r["passed"]) for r in report["results"]] == [("a.check", False), ("b.setup", False), ("c.fine", True)]
+    assert asked == ["one", "three"], "a goal whose setup failed is not asked"
+    assert "Excel is busy" in report["results"][0]["checks"][0]["detail"] and report["results"][1]["status"] == "setup_failed"
+
+
+def test_the_suite_reaches_checks_and_setup_only_through_the_doors_that_catch():
+    src = (REPO / "scripts" / "bench" / "run_bench.py").read_text(encoding="utf-8")
+    suite = src[src.index("def run_suite("):src.index("def summarize(")]
+    assert "run_check(" not in suite and "run_pre(" not in suite and "close_new_windows(" not in suite
+
+
+def test_a_window_that_drops_the_close_message_is_asked_again_and_one_that_stays_is_said(monkeypatch):
+    monkeypatch.setattr(RB.time, "sleep", lambda s: None)
+    row, sent = {"window_handle": 7, "process": "excel.exe", "title": "benchopen.xlsx - Excel"}, []
+    rules = [{"process": "excel", "title_contains": "benchopen"}]
+    monkeypatch.setattr(RB, "_post_close", lambda hwnd: sent.append(hwnd) or True)
+    monkeypatch.setattr(RB, "window_rows", lambda: [row] if len(sent) < 3 else [])
+    assert RB.close_until_gone(set(), rules, wait_s=30) == (["excel:benchopen.xlsx - Excel"], []) and sent == [7, 7, 7]
+    monkeypatch.setattr(RB, "window_rows", lambda: [row])
+    assert RB.close_until_gone(set(), rules, wait_s=0)[1] == ["excel:benchopen.xlsx - Excel"]
+    assert RB.close_until_gone({7}, rules, wait_s=0) == ([], []), "a window that was there before is his"

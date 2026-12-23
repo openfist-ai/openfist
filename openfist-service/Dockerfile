@@ -85,6 +85,7 @@ COPY plan_step_tools.py /app/plan_step_tools.py
 COPY tool_schema.py /app/tool_schema.py
 COPY browser_page.py /app/browser_page.py
 COPY browser_clauses.py /app/browser_clauses.py
+COPY json_facts.py /app/json_facts.py
 COPY watching.py /app/watching.py
 COPY forge_worker.py /app/forge_worker.py
 COPY content_find.py /app/content_find.py
