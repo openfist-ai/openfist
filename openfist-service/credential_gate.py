@@ -265,6 +265,7 @@ class Ports:
     record_egress: Optional[Callable[..., None]] = None
     # 11by: what the outcomes taught about the resumes (basename -> bonus) for job_apply.choose_resume.
     resume_priors: Optional[Callable[[], Dict[str, float]]] = None
+    is_sign_in: Optional[Callable[..., bool]] = None     # 10bg CAP3: is the page in front of us asking for a sign-in
     # 11ca: the 11v owner sign-in door -- (session_id, url, run_id) -> observation ('' when not signed in).
     # The owner signs in IN THE BROWSER; no credential ever passes through here.
     wait_sign_in: Optional[Callable[..., Awaitable[str]]] = None

@@ -193,6 +193,19 @@ def _tasklist() -> Dict[int, str]:
     return rows
 
 
+def still_open(apps: List[str], suite_before: Dict[int, str], wait_s: float = 20.0) -> List[str]:
+    """Which of *apps* are open. One that was open when the suite began is his: said at once. One started since is most
+    likely the test before, still closing (2026-12-22: Excel, seconds after its window was closed, had
+    desktop.open_sheet_add_row skipped both times): it gets *wait_s* to end; still open then, it counts as his."""
+    until = time.monotonic() + wait_s
+    while True:
+        rows = _tasklist()
+        found = sorted(set(apps) & set(rows.values()))
+        if not found or any(name in found and suite_before.get(pid) == name for pid, name in rows.items()) or time.monotonic() >= until:
+            return found
+        time.sleep(1.0)
+
+
 def _window_titles(process_names: "tuple[str, ...]") -> List[str]:
     """Titles of visible windows owned by the given processes (via PowerShell; Windows only)."""
     if os.name != "nt":
@@ -779,7 +792,7 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                         stopped = "OpenClaw's desktop tasks need a desktop with no chat, remote or unsaved-document window open: " + "; ".join(hazards)[:300]
                         print(f"Stopped before {task['id']}: {stopped}. The results so far are kept.", flush=True)
                         break
-                his = sorted(set(task.get("only_if_closed") or []) & set(_tasklist().values()))
+                his = still_open(task.get("only_if_closed") or [], suite_before)
                 if his:     # 10bh LU5 (e1): a document left unsaved in a program he has open would ask him about it
                     print(f"[{task['id']} #{rep}] skipped: {', '.join(his)} is already open", flush=True)
                     continue

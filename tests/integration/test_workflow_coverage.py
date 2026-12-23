@@ -75,6 +75,7 @@ UNREACHED = {
     "desktop.capture_with_ocr":           "implemented_not_released; needs Tesseract and the ocr_read tool",
     "desktop.read_active_window":         "reached through skill packs (skill.what_is_focused), not this compiler",
     "desktop.clauses":                    "compiled clause by clause in route_workflow's own lane (desktop_clauses.compile_goal, Windows only), not by this compiler; driven in tests/test_cap2_clauses.py",
+    "browser.clauses":                    "compiled clause by clause in route_workflow's own lane (browser_clauses.compile_goal), not by this compiler; driven in tests/test_cap3_browser_clauses.py",
     "desktop.open_terminal_and_run":      "no phrasing tried reaches it; the app-alias + command regex wants a form not yet found",
     "filesystem.create_update_read_delete": "compiled from a different entry point than compile_host_fast_path_workflow",
     "filesystem.write_script":            "compiled from a different entry point; the 'that ...' content regex is inside it",

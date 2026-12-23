@@ -246,3 +246,18 @@ def test_a_delegated_steps_own_host_calls_count_only_when_the_host_did_them():
     assert not scored([{"tool": "editor_new_document"}]) and not scored(None) and not scored(["editor_new_document"])
     assert not scored([{"tool": "editor_new_document", "ok": True}], action="host_fast_path"), "a plan is not a call"
     assert RB.trace_tools([{"tool": "app_launch", "action": "run_tool"}, "x", {"action": "verify"}]) == ["app_launch", ""]
+
+
+@pytest.mark.parametrize("before,looks,want,slept", [
+    ({5: "excel"}, [{5: "excel"}], ["excel"], 0),                       # his since before the bench: never waited for
+    ({}, [{9: "excel"}, {9: "excel"}, {}], [], 2),                      # the test before, closing
+    ({}, [{9: "excel"}], ["excel"], 3),                                 # still open after the wait: treated as his
+    ({7: "notepad"}, [{7: "notepad"}], [], 0),
+])
+def test_a_program_the_test_before_is_closing_is_waited_for_his_is_not(monkeypatch, before, looks, want, slept):
+    """2026-12-22: desktop.open_sheet_add_row was skipped twice because Excel had not finished closing."""
+    looks, clock = list(looks), [0.0]
+    monkeypatch.setattr(RB, "_tasklist", lambda: looks.pop(0) if len(looks) > 1 else looks[0])
+    monkeypatch.setattr(RB.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(RB.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    assert RB.still_open(["excel"], before, wait_s=3.0) == want and clock[0] == slept
