@@ -19,7 +19,7 @@ _KIND_WORDS = {"pdf": ["pdf"], "pdfs": ["pdf"], "spreadsheet": ["xlsx", "csv"], 
 _NOUN = (r"(?P<noun>files?|documents?|docs|notes|pdfs?|contracts?|spreadsheets?|presentations?|slides|slide\s+decks|"
          r"word\s+(?:documents|files|docs)|emails|text\s+files|scripts|code|logs|letters|reports?|papers)")
 _VERB = r"(?:mention|mentions|mentioning|contain|contains|containing|say|says|saying|talk\s+about|talks\s+about|reference|references|include|includes|with\s+the\s+words?|about)"
-_WHERE = (r"(?:\s+(?:in|under|inside|from|within)\s+(?:my\s+|the\s+)?(?P<where>[A-Za-z]:[\\/][^?!]*?|~[\\/][^?!]*?|/[^?!]*?|"
+_WHERE = (r"(?:\s+(?:in|under|inside|from|within)\s+(?:my\s+|the\s+)?(?:(?:folder|directory)\s+(?=[A-Za-z]:|~|/))?(?P<where>[A-Za-z]:[\\/][^?!]*?|~[\\/][^?!]*?|/[^?!]*?|"
           r"(?:documents|downloads|desktop|pictures|music|videos)(?:\s+folder)?|[\w .&'-]{1,40}?\s+folder))?")
 _PATTERNS = [
     # "find the files that mention X (in my documents)", "show me documents about X"
@@ -138,7 +138,7 @@ def render(result: Dict[str, Any], args: Dict[str, Any]) -> str:
         head = f"**No file mentions \"{phrase}\"**: I read {read:,} file(s) under {where or 'the readable folders'}."
         return "\n".join([head, ""] + tail + ["I read the standard folders (Documents, Desktop, Downloads, Pictures, Videos, Music) "
                                               "and the folders you've let me read; name another folder to look there."]).strip()
-    lines = [f"**{len(matches)} file{'s' if len(matches) != 1 else ''} mention \"{phrase}\"** (newest first; read {read:,} under {where}):", ""]
+    lines = [f"**{len(matches)} file{'s' if len(matches) != 1 else ''} mention{'s' if len(matches) == 1 else ''} \"{phrase}\"** (newest first; read {read:,} under {where}):", ""]
     for i, m in enumerate(matches, 1):
         where_in = f"line {m['line']}" if m.get("line") else (f"{m.get('count')} time(s)" if m.get("count") else "")
         lines.append(f"{i}. `{m.get('path')}` — modified {m.get('modified')}" + (f", {where_in}" if where_in else ""))

@@ -106,10 +106,27 @@ def _is_pointer(text: str) -> bool:
 
 def _after_path_colon(goal: str, path_end: int) -> str:
     """'<path>, exactly as written: <text>' / '<path> whose contents are: <text>' -> <text>."""
-    rest = goal[path_end:]
-    if ":" not in rest:
+    colon = _HIS_COLON_RE.search(goal[path_end:])
+    if not colon:
         return ""
-    return strip_text_qualifiers(rest.split(":", 1)[1]).strip().strip("\"'").strip()
+    return strip_text_qualifiers(goal[path_end + colon.end():]).strip().strip("\"'").strip()
+
+
+# the colon of "D:\\" or "https://" is part of a place, never the colon before his text: on 2026-12-23 "put the contents of
+# <a> and <b> together in <c>" wrote "\\...\\<b> together, in that order, in <c>" over <a> (run 1750)
+_HIS_COLON_RE = re.compile(r":(?![\\/])")
+
+
+def names_another_file(flow: Optional[Dict[str, Any]], goal: str) -> bool:
+    """A flow is about one file. A path he named that is neither that file nor inside the text he gave is another one:
+    the goal is about several, and one of them alone is not it."""
+    if not flow or not flow.get("path"):
+        return False
+    rest = str(goal or "").replace(str(flow["path"]), " ")
+    texts = [str((s.get("args") or {}).get("content") or "").strip() for s in flow.get("steps") or [] if isinstance(s, dict)]
+    for text in [str(flow.get("initial_content") or ""), *texts]:
+        rest = rest.replace(text, " ") if text else rest
+    return bool(first_absolute_path(rest))
 
 
 _BEFORE_PATH_RE = re.compile(
@@ -352,6 +369,6 @@ def parse_host_file_crud_goal(goal: str) -> Optional[Dict[str, Any]]:
     flow = parse_script_request(goal) or parse_append_request(goal) or parse_read_request(goal) or _parse_crud(goal)
     if flow is not None and office_docs.is_office_path(flow.get("path")) and any(s["tool"] not in ("file_read", "file_delete") for s in flow["steps"]):
         return None      # 10bh LU5: plain text under an Office name is a file Word will not open
-    if flow is not None and not writes_only_his_words(flow, goal):
+    if flow is not None and (not writes_only_his_words(flow, goal) or names_another_file(flow, goal)):
         return None
     return flow

@@ -136,6 +136,7 @@ import doc_memory  # 11fk.4: what was learned from the owner's files; "forget th
 import model_pins  # 11fj.11 (S11): every model by its digest; "check my models"
 import verdict_logprob  # 11fj.3 (P6): one verdict call that reads P(PASS) from the runtime's log-probabilities
 import prompt_reuse  # 11fj.2 (G1): how much of each task step's prompt is the previous step's, measured
+import own_files  # 10bg CAP4 N1: everyday work on the files he names; a route that does not touch them is not taken
 import office_docs  # 10bh LU5: a column's figure, an Office file made -- no window
 import everyday  # 11fc: H1-H6 -- the PC's own administration, packages, containers, media and office files: plannable, asked about, said in words
 import activity  # 11cs: "where did my day go" -- the owner's desktop sampled by the scheduler, kept here, reported with no model
@@ -2946,7 +2947,7 @@ def owner_ports(tool_timeout_seconds: int = 60) -> "credential_gate.Ports":
         execute_owner_tool=owner_lane_execute_tool, execute_on_machine=fleet_execute_tool, is_sign_in=detect_sign_in_challenge)
 
 
-DELEGATED_STEPS = {"__clauses__": _desktop_clauses.run_step, browser_clauses.STEP: browser_clauses.run_step, "__permissions__": permissions.run_step, "__everyday__": everyday.run_step, "__office__": office_docs.run_step, "__kill_switch__": kill_switch.run_step, "__corrections__": corrections.run_step, "__prompt_reuse__": prompt_reuse.run_step, "__model_pins__": model_pins.run_step, "__lessons__": lessons.run_step, "__screen_text__": screen_reading.run_step, "__watch__": watching.run_step, "__forge__": forge_worker.run_step, "__distill__": distill.run_step, "__content_find__": content_find.run_step, "__doc_memory__": doc_memory.run_step, "__remote_restart__": credential_gate.run_step, "__job_apply__": job_apply.run_step, "__job_assist__": job_assist.run_step, "__job_outcomes__": job_outcomes.run_step,
+DELEGATED_STEPS = {"__clauses__": _desktop_clauses.run_step, browser_clauses.STEP: browser_clauses.run_step, "__permissions__": permissions.run_step, "__everyday__": everyday.run_step, "__office__": office_docs.run_step, own_files.STEP: own_files.run_step, "__kill_switch__": kill_switch.run_step, "__corrections__": corrections.run_step, "__prompt_reuse__": prompt_reuse.run_step, "__model_pins__": model_pins.run_step, "__lessons__": lessons.run_step, "__screen_text__": screen_reading.run_step, "__watch__": watching.run_step, "__forge__": forge_worker.run_step, "__distill__": distill.run_step, "__content_find__": content_find.run_step, "__doc_memory__": doc_memory.run_step, "__remote_restart__": credential_gate.run_step, "__job_apply__": job_apply.run_step, "__job_assist__": job_assist.run_step, "__job_outcomes__": job_outcomes.run_step,
                    "__job_mail__": job_mail.run_step, "__schedule__": scheduler.run_step, "__ledger__": ledger.run_step, "__brief__": brief.run_step, "__janitor__": janitor.run_step, "__triggers__": triggers.run_step, "__netdiag__": netdiag.run_step, "__gpu__": gpu_courtesy.run_step, "__gpu_fit__": gpu_fit.run_step, "__selfperf__": selfperf.run_step, "__self_loop__": self_loop.run_step, "__flightlog__": flightlog.run_step, "__reliability__": reliability.run_step, "__mod_watch__": mod_watch.run_step, "__recorder__": recorder.run_step, "__semantic__": semantic_index.run_step, "__channel__": channel.run_step, "__cloud__": cloud_lane.run_step, "__discord__": community_discord.run_step, "__compose__": deliverable.run_step, "__feeds__": feeds.run_step, "__fleet__": fleet.run_step, "__tasks__": tasks.run_step, "__catalog_refresh__": catalog_refresh.run_step, "__activity__": activity.run_step, "__job_queue__": lambda step, wf, **kw: job_discovery.run_step(step, wf, apply_one=job_apply.apply_to_job, **kw)}
 SCHEDULED_ACTIONS = {"job.discover": job_discovery.discover_scheduled, "job.mail_sync": job_mail.sync_scheduled, "brief.daily": brief.brief_scheduled, "janitor.plan": janitor.plan_action, "notify": triggers.notify_action, "bench.nightly": reliability.bench_scheduled, "mod.watch": mod_watch.watch_scheduled, "feed.poll": feeds.poll_scheduled, "task.start": tasks.start_scheduled, "remind": scheduler.remind_scheduled, "perf.review": selfperf.review_scheduled, "improve.nightly": self_loop.improve_scheduled}   # 11bz..11cf: the only things a schedule or a trigger can run
 _SCHEDULER: Dict[str, Any] = {"stop": None, "task": None}   # the Event is made at start-up: no loop at import (py3.9)
@@ -11861,6 +11862,7 @@ async def runner_execute_tool(tool: str, args: Dict[str, Any], timeout_seconds: 
         return {"ok": False, "tool": tool, "args": args, "error": refusal,
                 "refused": "credential_entry", "sign_in_required": True}
     args = apply_screenshot_capture_defaults(safe_tool, args)
+    args = own_files.private_args(args)   # 10bg CAP4 N1: no path of this PC in an address that leaves it
     cache_key = tool_result_cache_key(safe_tool, args if isinstance(args, dict) else {}, timeout_seconds)
     # A screenshot is a fresh observation by definition: serving a cached frame from up to two
     # minutes ago tells the model - and the user - what the screen used to look like.
@@ -19444,8 +19446,8 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             render_learned=_skills.render_workflow,
             host_tools=host_tools_set,
             metrics=metrics_increment,
-            uncovered=lambda wf: _desktop_clauses.uncovered(wf, goal, resolve_app_alias),   # 10bg CAP2 C2
-            compile_clauses=(lambda: _desktop_clauses.compile_goal(goal, host_tools_set, resolve_app_alias, _host_platform) or browser_clauses.compile_goal(goal, host_tools_set)) if DEFAULT_AGENT_FAST_PATHS_ENABLED else None,
+            uncovered=lambda wf: own_files.untouched(wf, goal) or _desktop_clauses.uncovered(wf, goal, resolve_app_alias),   # 10bg CAP4 N1, CAP2 C2
+            compile_clauses=(lambda: own_files.compile_goal(goal, host_tools_set, _host_platform) or _desktop_clauses.compile_goal(goal, host_tools_set, resolve_app_alias, _host_platform) or browser_clauses.compile_goal(goal, host_tools_set)) if DEFAULT_AGENT_FAST_PATHS_ENABLED else None,
         )
         _route = await _fast_path_stage.route_workflow(_route_ports, trace)
         host_fast_path_workflow = _route.workflow

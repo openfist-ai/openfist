@@ -88,7 +88,7 @@ def test_close_ends_the_shell_and_what_it_started(ctx):
 
 def test_a_shell_that_exits_says_so(ctx):
     sid = call("shell_open", shell="python")["id"]
-    out = call("shell_send", id=sid, text="raise SystemExit(3)", timeout=10)
+    out = call("shell_send", id=sid, text="raise SystemExit(3)", timeout=30, quiet_ms=10000)      # a busy PC takes over the usual 500 ms to end it
     assert out["reason"] == "ended" and out["alive"] is False and out["exit_code"] == 3
     with pytest.raises(JT.ToolError) as e:
         call("shell_send", id=sid, text="1")

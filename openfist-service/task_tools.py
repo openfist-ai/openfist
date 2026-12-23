@@ -17,6 +17,7 @@ from urllib.parse import quote_plus, urlparse
 import cloud_lane
 import document_knowledge
 import injection_boundary
+import own_files
 import code_worker
 import forge_worker
 import projects
@@ -145,7 +146,7 @@ def search_backend() -> str:
 async def _searxng(ports: Any, t: Dict[str, Any], q: str) -> Tuple[List[Dict[str, str]], str]:
     """The metasearch container on the stack's own network: one JSON request that fans out to many engines. What it
     searched for is in the egress log like every other search (server "openfist-search", the task as the opt-in)."""
-    url = os.getenv("OPENFIST_SEARXNG_URL", "http://openfist-search:8080").rstrip("/") + "/search?format=json&q=" + quote_plus(q)
+    url = os.getenv("OPENFIST_SEARXNG_URL", "http://openfist-search:8080").rstrip("/") + "/search?format=json&q=" + quote_plus(own_files.strip_paths(q))
     try:
         data = await ports.http_json(url, 25)
     except Exception as exc:  # pylint: disable=broad-except

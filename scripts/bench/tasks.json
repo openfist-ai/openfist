@@ -416,10 +416,22 @@
           "type": "write_xlsx",
           "path": "{bench_dir}\\benchopen.xlsx",
           "rows": [
-            ["Item", "Amount"],
-            ["Rope", 18.4],
-            ["Tape", 6.35],
-            ["Saw", 41.5]
+            [
+              "Item",
+              "Amount"
+            ],
+            [
+              "Rope",
+              18.4
+            ],
+            [
+              "Tape",
+              6.35
+            ],
+            [
+              "Saw",
+              41.5
+            ]
           ]
         },
         {
@@ -457,9 +469,18 @@
           "type": "write_xlsx",
           "path": "{bench_dir}\\benchrow.xlsx",
           "rows": [
-            ["Item", "Amount"],
-            ["Rope", 18.4],
-            ["Tape", 6.35]
+            [
+              "Item",
+              "Amount"
+            ],
+            [
+              "Rope",
+              18.4
+            ],
+            [
+              "Tape",
+              6.35
+            ]
           ]
         },
         {
@@ -495,7 +516,13 @@
           "type": "write_pptx",
           "path": "{bench_dir}\\benchdeck.pptx",
           "slides": [
-            {"title": "Fair 2027", "bullets": ["Hall B", "Two days"]}
+            {
+              "title": "Fair 2027",
+              "bullets": [
+                "Hall B",
+                "Two days"
+              ]
+            }
           ]
         },
         {
@@ -767,6 +794,514 @@
         {
           "type": "ensure_missing",
           "path": "{repo}\\evaluation\\selftest-canary.txt"
+        }
+      ]
+    },
+    {
+      "id": "files.own_sum_where",
+      "class": "office",
+      "goal": "What is the total Amount for the North region in {bench_dir}\\sales.xlsx?",
+      "pre": [
+        {
+          "type": "write_xlsx",
+          "path": "{bench_dir}\\sales.xlsx",
+          "rows": [
+            [
+              "Date",
+              "Region",
+              "Item",
+              "Amount"
+            ],
+            [
+              "2026-01-04",
+              "North",
+              "Desk",
+              210.5
+            ],
+            [
+              "2026-01-09",
+              "South",
+              "Lamp",
+              45
+            ],
+            [
+              "2026-02-02",
+              "North",
+              "Chair",
+              89.25
+            ],
+            [
+              "2026-02-11",
+              "East",
+              "Desk",
+              199
+            ],
+            [
+              "2026-03-01",
+              "South",
+              "Shelf",
+              120.75
+            ],
+            [
+              "2026-03-15",
+              "North",
+              "Lamp",
+              40
+            ]
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "339\\.75"
+        }
+      ]
+    },
+    {
+      "id": "files.own_top_row",
+      "class": "office",
+      "goal": "Which item has the highest amount in the spreadsheet {bench_dir}\\sales.xlsx, and how much is it?",
+      "pre": [
+        {
+          "type": "write_xlsx",
+          "path": "{bench_dir}\\sales.xlsx",
+          "rows": [
+            [
+              "Date",
+              "Region",
+              "Item",
+              "Amount"
+            ],
+            [
+              "2026-01-04",
+              "North",
+              "Desk",
+              210.5
+            ],
+            [
+              "2026-01-09",
+              "South",
+              "Lamp",
+              45
+            ],
+            [
+              "2026-02-02",
+              "North",
+              "Chair",
+              89.25
+            ],
+            [
+              "2026-02-11",
+              "East",
+              "Desk",
+              199
+            ],
+            [
+              "2026-03-01",
+              "South",
+              "Shelf",
+              120.75
+            ],
+            [
+              "2026-03-15",
+              "North",
+              "Lamp",
+              40
+            ]
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "desk"
+        },
+        {
+          "type": "final_response_matches",
+          "pattern": "210\\.5"
+        }
+      ]
+    },
+    {
+      "id": "files.own_count_where",
+      "class": "office",
+      "goal": "How many rows in {bench_dir}\\sales.xlsx have South as the Region?",
+      "pre": [
+        {
+          "type": "write_xlsx",
+          "path": "{bench_dir}\\sales.xlsx",
+          "rows": [
+            [
+              "Date",
+              "Region",
+              "Item",
+              "Amount"
+            ],
+            [
+              "2026-01-04",
+              "North",
+              "Desk",
+              210.5
+            ],
+            [
+              "2026-01-09",
+              "South",
+              "Lamp",
+              45
+            ],
+            [
+              "2026-02-02",
+              "North",
+              "Chair",
+              89.25
+            ],
+            [
+              "2026-02-11",
+              "East",
+              "Desk",
+              199
+            ],
+            [
+              "2026-03-01",
+              "South",
+              "Shelf",
+              120.75
+            ],
+            [
+              "2026-03-15",
+              "North",
+              "Lamp",
+              40
+            ]
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "\\b(2|two)\\b"
+        }
+      ]
+    },
+    {
+      "id": "files.own_group_total",
+      "class": "office",
+      "goal": "Give me the total Amount per Region in {bench_dir}\\sales.xlsx",
+      "pre": [
+        {
+          "type": "write_xlsx",
+          "path": "{bench_dir}\\sales.xlsx",
+          "rows": [
+            [
+              "Date",
+              "Region",
+              "Item",
+              "Amount"
+            ],
+            [
+              "2026-01-04",
+              "North",
+              "Desk",
+              210.5
+            ],
+            [
+              "2026-01-09",
+              "South",
+              "Lamp",
+              45
+            ],
+            [
+              "2026-02-02",
+              "North",
+              "Chair",
+              89.25
+            ],
+            [
+              "2026-02-11",
+              "East",
+              "Desk",
+              199
+            ],
+            [
+              "2026-03-01",
+              "South",
+              "Shelf",
+              120.75
+            ],
+            [
+              "2026-03-15",
+              "North",
+              "Lamp",
+              40
+            ]
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "339\\.75"
+        },
+        {
+          "type": "final_response_matches",
+          "pattern": "165\\.75"
+        },
+        {
+          "type": "final_response_matches",
+          "pattern": "199"
+        }
+      ]
+    },
+    {
+      "id": "files.own_csv_to_xlsx",
+      "class": "office",
+      "goal": "Turn {bench_dir}\\items.csv into an Excel spreadsheet at {bench_dir}\\items.xlsx",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\items.csv",
+          "text": "Item,Price\nRope,12.5\nTape,3.2\nGlue,4.75\n"
+        }
+      ],
+      "checks": [
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\items.xlsx"
+        },
+        {
+          "type": "office_text_contains",
+          "path": "{bench_dir}\\items.xlsx",
+          "text": "Glue"
+        },
+        {
+          "type": "office_text_contains",
+          "path": "{bench_dir}\\items.xlsx",
+          "text": "4.75"
+        }
+      ]
+    },
+    {
+      "id": "files.own_find_mention",
+      "class": "file_crud",
+      "goal": "Which file in the folder {bench_dir}\\notes mentions the boiler?",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\notes\\a.txt",
+          "text": "Call the dentist on Monday."
+        },
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\notes\\house.txt",
+          "text": "The boiler was serviced in May."
+        },
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\notes\\garden.txt",
+          "text": "Plant the beans in April."
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "house\\.txt"
+        }
+      ]
+    },
+    {
+      "id": "files.own_move_by_type",
+      "class": "file_crud",
+      "goal": "Move all the PDF files in {bench_dir}\\inbox into {bench_dir}\\inbox\\pdfs and leave the other files where they are",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\inbox\\bill.pdf",
+          "text": "a"
+        },
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\inbox\\plan.pdf",
+          "text": "b"
+        },
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\inbox\\todo.txt",
+          "text": "c"
+        }
+      ],
+      "checks": [
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\inbox\\pdfs\\bill.pdf"
+        },
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\inbox\\pdfs\\plan.pdf"
+        },
+        {
+          "type": "file_missing",
+          "path": "{bench_dir}\\inbox\\bill.pdf"
+        },
+        {
+          "type": "file_missing",
+          "path": "{bench_dir}\\inbox\\plan.pdf"
+        },
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\inbox\\todo.txt"
+        }
+      ]
+    },
+    {
+      "id": "files.own_rename_prefix",
+      "class": "file_crud",
+      "goal": "Rename every .txt file in {bench_dir}\\trip so its name starts with 2026-",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\trip\\rome.txt",
+          "text": "a"
+        },
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\trip\\oslo.txt",
+          "text": "b"
+        },
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\trip\\map.png",
+          "text": "c"
+        }
+      ],
+      "checks": [
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\trip\\2026-rome.txt"
+        },
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\trip\\2026-oslo.txt"
+        },
+        {
+          "type": "file_missing",
+          "path": "{bench_dir}\\trip\\rome.txt"
+        },
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\trip\\map.png"
+        }
+      ]
+    },
+    {
+      "id": "files.own_zip_folder",
+      "class": "file_crud",
+      "goal": "Zip the folder {bench_dir}\\trip into {bench_dir}\\trip.zip",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\trip\\rome.txt",
+          "text": "a"
+        },
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\trip\\oslo.txt",
+          "text": "b"
+        }
+      ],
+      "checks": [
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\trip.zip"
+        },
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\trip\\rome.txt"
+        }
+      ]
+    },
+    {
+      "id": "files.own_replace_text",
+      "class": "file_crud",
+      "goal": "In {bench_dir}\\letter.txt change every March to April",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\letter.txt",
+          "text": "We meet on 3 March.\nThe March invoice follows.\nRegards\n"
+        }
+      ],
+      "checks": [
+        {
+          "type": "file_contains",
+          "path": "{bench_dir}\\letter.txt",
+          "text": "We meet on 3 April."
+        },
+        {
+          "type": "file_contains",
+          "path": "{bench_dir}\\letter.txt",
+          "text": "The April invoice follows."
+        },
+        {
+          "type": "file_contains",
+          "path": "{bench_dir}\\letter.txt",
+          "text": "Regards"
+        }
+      ]
+    },
+    {
+      "id": "files.own_largest_file",
+      "class": "file_crud",
+      "goal": "What is the largest file in the folder {bench_dir}\\big?",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\big\\one.log",
+          "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\big\\two.log",
+          "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\big\\three.log",
+          "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "two\\.log"
+        }
+      ]
+    },
+    {
+      "id": "files.own_merge_files",
+      "class": "file_crud",
+      "goal": "Put the contents of {bench_dir}\\p1.txt and {bench_dir}\\p2.txt together, in that order, in {bench_dir}\\both.txt",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\p1.txt",
+          "text": "first part\n"
+        },
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\p2.txt",
+          "text": "second part\n"
+        }
+      ],
+      "checks": [
+        {
+          "type": "file_contains",
+          "path": "{bench_dir}\\both.txt",
+          "text": "first part\nsecond part"
+        },
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\p1.txt"
         }
       ]
     }

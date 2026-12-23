@@ -666,7 +666,7 @@ def test_the_host_lifts_the_owner_request_off_every_call_and_the_service_stamps_
     # (11dh: a task's sub-run takes the TASK's owner words -- the owner's, not the model-written sub-goal)
     assert MAIN.count('owner_request=str(get_observability_context().get("task_owner_request") or goal or "")[:4000]') == 1
     k = MAIN.index("async def runner_execute_tool(")
-    assert 'reliability.stamp_owner_request(args, get_observability_context().get("owner_request"))' in MAIN[k:k + 5000]
+    assert 'reliability.stamp_owner_request(args, get_observability_context().get("owner_request"))' in MAIN[k:MAIN.index("async def runner_execute_tools_parallel(", k)]
     # and the ledger does not store the goal text a second time on every row
     LEDGER = io.open(REPO / "openfist-service" / "ledger.py", encoding="utf-8").read()
     assert 'safe_args.pop("_owner_request", None)' in LEDGER

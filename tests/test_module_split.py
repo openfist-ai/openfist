@@ -78,6 +78,8 @@ import confirm_gate  # noqa: E402
 import permissions  # noqa: E402
 import everyday  # noqa: E402
 import office_docs  # noqa: E402
+import own_files  # noqa: E402
+import table_ask  # noqa: E402
 import kill_switch  # noqa: E402
 import corrections  # noqa: E402
 import own_machine  # noqa: E402
@@ -157,6 +159,8 @@ EXTRACTED = {
     "permissions": [],
     "everyday": [],
     "office_docs": [],
+    "own_files": [],
+    "table_ask": [],
     "kill_switch": [],
     "corrections": [],
     "own_machine": [],
