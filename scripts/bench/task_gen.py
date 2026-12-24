@@ -39,6 +39,7 @@ CHECK_VOCAB = {
     "ui_text_contains", "window_title_contains", "office_text_contains", "active_window_text_matches",
     "open_document_contains",          # 10bh LU5 (e1): the document that is open, unsaved changes too
     "final_response_lacks", "file_under", "pdf_text_contains",      # 10bg CAP4 N2
+    "picture", "pdf_pages", "pdf_folder_words",                      # 10bg CAP4 N4
 }
 TEXT_BEARING = {
     "active_window_text_contains", "file_contains", "final_response_contains",
@@ -113,7 +114,7 @@ def harmless_problems(task: Dict[str, Any]) -> List[str]:
         if not _SAID_RE.match(str(said or "")):
             problems.append(f"says something that is not the bench's own reminder, timer or list: {str(said)[:60]}")
     for pre in task.get("pre", []) or []:
-        if isinstance(pre, dict) and pre.get("type") in ("write_file", "ensure_missing", "write_xlsx", "write_pptx", "write_docx", "write_pdf"):
+        if isinstance(pre, dict) and pre.get("type") in ("write_file", "ensure_missing", "write_xlsx", "write_pptx", "write_docx", "write_pdf", "write_picture"):
             if not str(pre.get("path") or "").startswith(_ALLOWED_PREFIXES):
                 problems.append(f"pre.{pre.get('type')} path is not under the bench folder")
     return problems

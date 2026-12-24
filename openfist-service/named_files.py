@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import local_files
 import own_docs as D
 import own_files as F
+import own_media as V
 import sqlite_conn
 
 WORKFLOW, STEP = "files.named", "__named_files__"
@@ -31,7 +32,7 @@ _NAME_RE = re.compile(r"[\"“'](?P<q>[^\"”“'\\/:*?<>|\n]{1,120}\." + _EXT +
                       r"(?<![\w\\/:.@~-])(?P<w>\w[\w.()&+-]*\." + _EXT + r")(?![\w\\/@-])(?!\.\w)" + _PLACE.format("r2"), re.I)
 # "the boat costs spreadsheet": a kind of file and words of its name
 _KIND_EXTS = {"spreadsheet": ["xlsx", "xlsm", "csv"], "workbook": ["xlsx", "xlsm"], "excel file": ["xlsx", "xlsm"], "csv": ["csv"], "csv file": ["csv"], "pdf": ["pdf"],
-              "pdf file": ["pdf"], "word document": ["docx"], "word file": ["docx"], "text file": ["txt", "md"], "powerpoint": ["pptx"]}
+              "pdf file": ["pdf"], "word document": ["docx"], "word file": ["docx"], "text file": ["txt", "md"], "powerpoint": ["pptx"], **{k: ["jpg", "jpeg", "png", "webp"] for k in ("photo", "picture", "image")}}
 _KINDED_RE = re.compile(r"\b(?:the|my)\s+(?P<w>[\w'&-]+(?:\s+[\w'&-]+){0,4}?)\s+(?P<k>" + "|".join(sorted(_KIND_EXTS, key=len, reverse=True)) + r")\b(?!\s*(?:called|named|@|[\"“']))"
                         + _PLACE.format("r1"), re.I)
 _NO_NAME = set("open current active attached uploaded this that latest last newest new first second same other others whole entire above following excel word old previous next best "
@@ -92,7 +93,7 @@ def _read(goal: str, tools: Any, platform: str) -> Tuple[str, Optional[Dict[str,
     one = parse_one(goal)
     if one:
         return "one", {**one, "platform": platform}
-    for who, mod in (("files", F), ("docs", D)):
+    for who, mod in (("files", F), ("media", V), ("docs", D)):
         flow = mod.compile_goal(goal, tools, platform)
         if flow:
             return who, flow["steps"][0]["args"]
@@ -120,7 +121,7 @@ def compile_goal(goal: Any, host_tools_set: Any, platform: str = "") -> Optional
         return None
     if not named:
         kinded = None if F.local_paths(text) else _kinded(text)
-        if kinded is None or _read(_put(text, [{**kinded, "path": _THERE + kinded["name"]}]), tools, platform)[0] not in ("files", "docs"):
+        if kinded is None or _read(_put(text, [{**kinded, "path": _THERE + kinded["name"]}]), tools, platform)[0] not in ("files", "docs", "media"):
             return None
         named = [kinded]
     else:
@@ -173,6 +174,9 @@ def matching(s: Dict[str, Any], goal: str, rows: List[Dict[str, Any]]) -> List[D
             begin = s["start"] - (len(name) - len(said))
             if begin >= 0 and goal[begin:s["start"]].lower() + said == name and (begin == 0 or goal[begin - 1] == " "):
                 out.append({"path": path, "start": begin, "len": len(name)})
+    if s.get("words"):                                             # "the beach photo": beach.jpg before beach-small.jpg
+        whole = [x for x in out if re.findall(r"[a-z0-9]+", F._leaf(x["path"]).lower().rpartition(".")[0]) == re.findall(r"[a-z0-9]+", " ".join(s["words"]))]
+        out = whole or out
     longest = max((x["len"] for x in out), default=0)
     return [x for x in out if x["len"] == longest]
 
@@ -254,7 +258,7 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
     goal, names, tools, platform = ask["goal"], [dict(s) for s in ask["names"]], ask["tools"], ask.get("platform", "")
     # a name that says where the result goes ("into both.txt", "to spring.txt") is not looked for: it stands beside the first file
     dry = _read(_put(goal, [{**s, "path": f"{_THERE}{i}\\{s['name']}"} for i, s in enumerate(names)]), tools, platform)[1] or {}
-    target = next((i for i, s in enumerate(names) if len(names) > 1 and str(dry.get("to") or "") == f"{_THERE}{i}\\{s['name']}"), -1)
+    target = next((i for i, s in enumerate(names) if (len(names) > 1 or F.local_paths(goal)) and str(dry.get("to") or "") == f"{_THERE}{i}\\{s['name']}"), -1)
     notes = []
     wanted = [s for i, s in enumerate(names) if i != target]
     for s, (rows, why, whole) in zip(wanted, await asyncio.gather(*(_find(s, goal, ports) for s in wanted))):
@@ -267,8 +271,8 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
             return _out(False, f"There is {_what(s)} in {where}." + ("" if whole else " I ran out of time before I had seen them all.") + " If it is somewhere else, give me its folder.")
         s.update(path=rows[0]["path"], start=rows[0]["start"], others=[r["path"] for r in rows[1:]])
     if target >= 0:
-        first = next(s for i, s in enumerate(names) if i != target)
-        names[target]["path"] = F._join(_parent(first["path"]), names[target]["name"])
+        first = next((s["path"] for i, s in enumerate(names) if i != target), "") or F.local_paths(goal)[0]
+        names[target]["path"] = F._join(_parent(first), names[target]["name"])
     who, work = _read(_put(goal, names), tools, platform)
     if not work:
         workflow["terminal"] = False
@@ -282,5 +286,5 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
                          else f"I took {s['path']}, the newest. These have the words in their name too:\n" + F._names(s["others"], 5))
         elif work["op"] in ("answer", "summary", "ask", "count", "pull"):
             notes.append(f"File: {s['path']}")
-    did = await (_one(work, ports) if who == "one" else (F if who == "files" else D).run_step({"args": work}, workflow, run_id=run_id, ports=ports))
+    did = await (_one(work, ports) if who == "one" else {"files": F, "docs": D, "media": V}[who].run_step({"args": work}, workflow, run_id=run_id, ports=ports))
     return {**did, "key": "named_files", "summary": did["summary"] + ("\n\n" + "\n".join(notes) if notes and did["ok"] else "")}

@@ -442,26 +442,30 @@ def to_ollama(manifest: Dict[str, Any], name: str, home: Path = HOME, log: Calla
 RUNTIME_DISK_MARGIN = 20 * 10**9
 
 
+def runtime_disk_folders() -> List[str]:
+    """The folders that hold the container runtime's data disk (the WSL distros whose name ends in "-data")."""
+    if sys.platform != "win32":
+        return []
+    import winreg
+    out: List[str] = []
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Lxss") as root:
+        for i in range(winreg.QueryInfoKey(root)[0]):
+            try:
+                with winreg.OpenKey(root, winreg.EnumKey(root, i)) as k:
+                    if str(winreg.QueryValueEx(k, "DistributionName")[0]).endswith("-data"):
+                        out.append(str(winreg.QueryValueEx(k, "BasePath")[0]).replace("\\\\?\\", ""))
+            except OSError:
+                continue   # a key that is not a distro
+    return out
+
+
 def runtime_disk_free() -> Optional[int]:
     """Free bytes on the host drive behind the container runtime's data disk (the WSL distro whose name ends in
     "-data": Rancher Desktop's or Docker Desktop's), or None when it cannot be told. 2026-12-20: the disk inside said
     542 GB free while its host drive had 17 GB; a 35 GB upload filled that drive and the runtime's disk went read-only."""
-    if sys.platform != "win32":
-        return None
     import shutil
-    import winreg
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Lxss") as root:
-            frees = []
-            for i in range(winreg.QueryInfoKey(root)[0]):
-                try:
-                    with winreg.OpenKey(root, winreg.EnumKey(root, i)) as k:
-                        name = str(winreg.QueryValueEx(k, "DistributionName")[0])
-                        base = str(winreg.QueryValueEx(k, "BasePath")[0])
-                except OSError:
-                    continue   # a key that is not a distro
-                if name.endswith("-data"):
-                    frees.append(shutil.disk_usage(base.replace("\\\\?\\", "")).free)
+        frees = [shutil.disk_usage(folder).free for folder in runtime_disk_folders()]
     except OSError:
         return None
     return min(frees) if frees else None

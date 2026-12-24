@@ -65,7 +65,7 @@ _TEXT_KINDS = (
     r"descriptions?|summar(?:y|ies)|toasts?|speech(?:es)?|eulog(?:y|ies)|poems?|haikus?|limericks?|lyrics|verses?|sonnets?|"
     r"stor(?:y|ies)|tales?|jokes?|riddles?|letters?|cover\s+letters?|release\s+notes|patch\s+notes|changelogs?|taglines?|"
     r"slogans?|mottos?|headlines?|titles?|subject\s+lines?|intros?|introductions?|outros?|paragraphs?|pitch(?:es)?|"
-    r"ads?|advertisements?|copy|newsletters?|essays?|articles?|outlines?|faqs?|ideas|names|comments?|reviews?|statements?|"
+    r"ads?|advertisements?|copy(?!\s+of\b)|newsletters?|essays?|articles?|outlines?|faqs?|ideas|names|comments?|reviews?|statements?|"
     r"apolog(?:y|ies)|invitations?|greetings?|wishes|thank[\s-]?you\s+notes?|proposals?|agendas?|prompts?|guides?|"
     r"tutorials?|recaps?|messages?|e-?mails?|text\s+messages?|dms?")
 _NOT_TEXT = (
@@ -79,6 +79,9 @@ _NOT_TEXT = (
 # a text kind used as a modifier is not the object: "an announcements channel", "a reply button"
 _MODIFIED = r"(?:channels?|servers?|roles?|folders?|files?|buttons?|pages?|templates?|bots?|features?|systems?|sections?|webhooks?|boxes|box|fields?|forms?|settings?|apps?)"
 _OBJECT_RE = re.compile(r"^[^.!?\n]{0,90}?\b(?:(?P<text>" + _TEXT_KINDS + r")|(?P<other>" + _NOT_TEXT + r"))\b(?P<after>[^\n]{0,40})", re.I)
+# 10bg CAP4 N4 (run 2485): "Make a copy of <path>.jpg" was a text to write ("copy"), and the picture was not touched. A copy OF
+# something is that thing again, and a word inside a path or a file's name names no text.
+_A_FILE_RE = re.compile(r"[\"“'](?:[A-Za-z]:[\\/]|~[\\/]|/)[^\"”'\n]+[\"”']|(?<!\w)(?:[A-Za-z]:[\\/]|~[\\/])\S+|(?<![\w.])[\w-]+\.(?:jpe?g|png|webp|gif|bmp|tiff?|heic|pdf|docx?|xlsx?|pptx?|csv|txt|md|mp[34]|zip)\b", re.I)
 _MAIL_KIND_RE = re.compile(r"^(?:messages?|e-?mails?|text\s+messages?|dms?)$", re.I)
 _MAIL_APP_RE = re.compile(r"\b(?:g-?mail|outlook|hotmail|yahoo\s+mail|proton\s*mail|imessage|whatsapp|signal|telegram|sms|slack|teams)\b", re.I)
 
@@ -121,7 +124,7 @@ def kind(goal: Any) -> Optional[str]:
     tail = rest[verb.end():]
     pasted = re.search(r":\s+\S.{18,}$", tail, re.S)
     instruction = tail[:pasted.start()] if pasted else tail      # what he pasted after a colon is material, not orders
-    obj = _OBJECT_RE.match(instruction)
+    obj = _OBJECT_RE.match(_A_FILE_RE.sub("it", instruction))
     if obj and obj.group("text") and re.match(r"\s*(?:" + _MODIFIED + r")\b", obj.group("after") or "", re.I):
         return None                                   # "create an announcements channel"
     if not obj or not obj.group("text"):

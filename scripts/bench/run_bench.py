@@ -414,6 +414,48 @@ def pdf_minimal(lines: List[str]) -> bytes:
     return out + xref + b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" + str(len(out)).encode() + b"\n%%EOF\n"
 
 
+def pdf_pages(pages: List[List[str]]) -> bytes:
+    """A PDF of several pages, each its own plain lines (10bg CAP4 N4)."""
+    import io
+    from pypdf import PdfReader, PdfWriter
+    out, whole = PdfWriter(), io.BytesIO()
+    for lines in pages:
+        out.add_page(PdfReader(io.BytesIO(pdf_minimal(lines))).pages[0])
+    out.write(whole)
+    return whole.getvalue()
+
+
+# 10bg CAP4 N4: a picture whose four quarters have four colours, so that code can tell a turned or cropped one from a stretched one
+QUARTERS = {"red": (200, 40, 40), "green": (40, 160, 60), "blue": (40, 60, 200), "yellow": (230, 210, 50)}
+
+
+def make_picture(path: Path, width: int, height: int, noise: bool = False) -> None:
+    from PIL import Image
+    img = Image.new("RGB", (width, height))
+    for i, rgb in enumerate(QUARTERS.values()):
+        img.paste(rgb, (width // 2 * (i % 2), height // 2 * (i // 2), width if i % 2 else width // 2, height if i > 1 else height // 2))
+    if noise:                                                             # grain, as a camera's: a flat picture is small at any size
+        img = Image.blend(img, Image.effect_noise((width, height), 90).convert("RGB"), 0.35)
+    img.save(path, **({"quality": 95} if path.suffix.lower() in (".jpg", ".jpeg") else {}))
+
+
+def picture_says(path: Path, check: Dict[str, Any]) -> Tuple[bool, str]:
+    """Size, format, weight and which colour stands in each quarter (top left, top right, bottom left, bottom right)."""
+    from PIL import Image
+    try:
+        with Image.open(path) as opened:
+            kind, img = opened.format, opened.convert("RGB")
+    except Exception as exc:  # noqa: BLE001
+        return False, f"{path.name} is no readable picture: {str(exc)[:120]}"
+    w, h = img.size
+    seen = [min(QUARTERS, key=lambda n: sum((a - b) ** 2 for a, b in zip(QUARTERS[n], img.getpixel(at))))
+            for at in ((w // 4, h // 4), (w * 3 // 4, h // 4), (w // 4, h * 3 // 4), (w * 3 // 4, h * 3 // 4))]
+    size = path.stat().st_size
+    ok = (check.get("size") in (None, [w, h]) and check.get("format") in (None, kind) and check.get("quarters") in (None, seen)
+          and size <= int(check.get("max_bytes") or size))
+    return ok, f"{path.name}: {kind} {w}x{h}, {size} bytes, {'/'.join(seen)}={ok}"
+
+
 def _post_close(hwnd: int) -> bool:
     """WM_CLOSE to one window: the polite close a person's click on X sends. Never a kill. Windows drops it when the window's
     program runs elevated and the bench does not (the night, 2026-12-24: every Excel stayed): then the host agent is asked."""
@@ -601,6 +643,28 @@ def run_check(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) 
         except Exception as exc:  # noqa: BLE001
             return False, f"{p.name} is no readable PDF: {str(exc)[:120]}"
         return check["text"] in said, f"{p.name} says {check['text']!r}={check['text'] in said}"
+    if t == "picture":                                                    # 10bg CAP4 N4
+        return picture_says(Path(sub(check["path"], bench_dir)), check)
+    if t == "pdf_pages":                                                  # CAP4 N4: how many pages, and a word of each in its order
+        p = Path(sub(check["path"], bench_dir))
+        try:
+            from pypdf import PdfReader
+            said = [page.extract_text() or "" for page in PdfReader(str(p)).pages]
+        except Exception as exc:  # noqa: BLE001
+            return False, f"{p.name} is no readable PDF: {str(exc)[:120]}"
+        words = check.get("words") or []
+        ok = len(said) == int(check["pages"]) and all(w in page for w, page in zip(words, said))
+        return ok, f"{p.name}: {len(said)} pages, {words} in order={ok}"
+    if t == "pdf_folder_words":                                           # CAP4 N4: one file for each page, whatever he calls them
+        folder, found = Path(sub(check["path"], bench_dir)), []
+        try:
+            from pypdf import PdfReader
+            for p in sorted(folder.rglob("*.pdf")):
+                pages = PdfReader(str(p)).pages
+                found += [w for w in check["words"] if len(pages) == 1 and w in (pages[0].extract_text() or "")]
+        except Exception as exc:  # noqa: BLE001
+            return False, f"a PDF in {folder.name} is not readable: {str(exc)[:120]}"
+        return sorted(found) == sorted(check["words"]), f"pages in files of their own under {folder.name}: {found}"
     if t == "python_script_output_contains":
         p = Path(sub(check["path"], bench_dir))
         if not p.exists():
@@ -714,7 +778,13 @@ def run_pre(step: Dict[str, Any], bench_dir: Path) -> None:
         if not _bench_owned(p, bench_dir):
             raise SystemExit(f"refusing pre.write_pdf outside the bench folder: {p}")
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(pdf_minimal(step.get("lines") or []))
+        p.write_bytes(pdf_pages(step["pages"]) if step.get("pages") else pdf_minimal(step.get("lines") or []))
+    elif step["type"] == "write_picture":                                 # 10bg CAP4 N4
+        p = Path(sub(step["path"], bench_dir))
+        if not _bench_owned(p, bench_dir):
+            raise SystemExit(f"refusing pre.write_picture outside the bench folder: {p}")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        make_picture(p, int(step["width"]), int(step["height"]), bool(step.get("noise")))
     elif step["type"] == "say":                                           # 10bg CAP4 N3: what he asked before (a reminder, a list)
         said, _wall, late = run_agent(sub(step["goal"], bench_dir), 60)
         if late or said.get("status") in ("error", "timeout"):

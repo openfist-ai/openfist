@@ -315,6 +315,7 @@ def test_f7_cmd_runs_with_echo_off_and_python_keeps_the_working_directory_first(
     text, _ = SE.script_text("cmd", "echo a\necho b")
     assert text == "@echo off\r\necho a\r\necho b\r\n"
     argv = SE.command_for("python", Path("/t/run.py"))
+    assert SE.os.environ["OPENFIST_PYTHON"] == sys.executable            # CAP4 N4: a script finds the Python that has the packages
     assert argv[1] == "-c" and "runpy.run_path" in argv[2] and argv[3] == str(Path("/t/run.py"))
 
 

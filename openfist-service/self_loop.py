@@ -628,6 +628,7 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
                   summary=f"{state}: {summary}"[:300], detail={"cycle": result.get("cycle")})
     if mode == "night":
         model_note(db, result.get("model"))   # 11fr SI5: a newer model the night could not bench without his download
+        housekeeping_note(db, result.get("housekeeping"))   # 10bl HK1/HK2: what it cleaned, whatever the night's outcome
     switched = bool((result.get("model") or {}).get("try"))
     held = model_trial.awaiting_text(result) if state == "reverted" else None   # 10bd GW4: a winner waits for his OK
     if mode == "ship":
@@ -652,6 +653,16 @@ async def collect(db: Any, ports: Any, row: Dict[str, Any], now: Optional[dateti
     elif mode == "night":                 # 10bk NT1 (4): every other night is one line in Updates, never his chat
         ledger.tray_open(db, "note", night_line(result)[:200], detail=night_line(result), say="how are you improving", source="self")
     return {"ok": state != "failed", "state": state, "summary": summary}
+
+
+def housekeeping_note(db: Any, done: Any) -> bool:
+    """10bl HK1/HK2 (11gj): one Updates line for what the night cleaned up; a pass with nothing to say gets none."""
+    text = str(done.get("summary") or "").strip() if isinstance(done, dict) and not done.get("dry_run") else ""
+    if not text:
+        return False
+    ledger.record(db, source="self", action="self.housekeeping", target="host", ok=True, summary=text[:300])
+    ledger.tray_open(db, "note", ("I cleaned up after myself: " + text)[:200], detail=text, source="self")
+    return True
 
 
 def host_egress(ports: Any, result: Dict[str, Any]) -> int:

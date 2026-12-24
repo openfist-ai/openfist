@@ -265,6 +265,8 @@ def _inner(reply: Any) -> Dict[str, Any]:
 
 async def _call(ports: Any, tool: str, args: Dict[str, Any], seconds: int = 120) -> Dict[str, Any]:
     """The tool's own answer with "ok", and "why" when it was refused: never an exception."""
+    if tool == "run_script":                           # the host ends a script after 30 s unless told how long it may take (300 at most)
+        args = {"timeout": min(seconds, 300), **args}
     try:
         reply = await ports.execute_tool(tool=tool, args=args, timeout_seconds=seconds)
     except Exception as exc:  # noqa: BLE001

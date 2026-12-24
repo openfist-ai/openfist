@@ -50,6 +50,8 @@ PS_EXIT_RULE = "\n\n# openfist: keep -Command's exit rule under -File\nif (-not 
 # python -c put the working directory first on sys.path; a script FILE would put its own folder there instead
 PY_LOADER = "import runpy,sys;p=sys.argv[1];sys.argv=sys.argv[1:];runpy.run_path(p,run_name='__main__')"
 KEEP_OUTPUT_SECONDS = 2 * 86400
+# `python` is the owner's own, or none at all; a script that needs OpenFist's packages (Pillow, pypdf) finds them by this
+os.environ["OPENFIST_PYTHON"] = sys.executable
 
 
 def normalize_language(language: str, native_shell: str = "") -> str:
@@ -106,7 +108,7 @@ def command_for(language: str, path: Path) -> List[str]:
     if lang == "cmd":
         return ["cmd", "/c", p]
     if lang == "python":
-        return [shutil.which("python") or "python", "-c", PY_LOADER, p]
+        return [shutil.which("python") or sys.executable, "-c", PY_LOADER, p]
     if lang == "zsh":
         return [shutil.which("zsh") or "zsh", p]
     return [shutil.which("bash") or "bash", p]

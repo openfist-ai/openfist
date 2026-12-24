@@ -10,9 +10,11 @@ This run is the one exception the owner's words named (11gd) to 10au D3R: unatte
 Claude Code. Start no other Claude work from here: never call `queue_start`, `claude_code_run` or the D3 lane.
 
 ## 0. Your hands on this PC
-- **Shell.** Commands below are for Git Bash, run from the repo root. For a PowerShell step, write it to a root
-  `_q_<item>.ps1` file and run `powershell -NoProfile -ExecutionPolicy Bypass -File _q_<item>.ps1`. Root files
-  starting with `_` are git-ignored scratch.
+- **Shell.** Commands below are for Git Bash, run from the repo root. For a PowerShell step, write it to
+  `<scratch>/<item>.ps1` and run `powershell -NoProfile -ExecutionPolicy Bypass -File <scratch>/<item>.ps1`.
+- **Scratch.** `<scratch>` below is this run's own folder, `$OPENFIST_QUEUE_SCRATCH`
+  (`evaluation/queue-scratch/<run id>`; not set = make one named by the UTC time). Every work file goes there, never
+  the repo root (only `_queue_run.lock` lives there); it is git-ignored and removed after 7 days.
 - **Python is the door:** `python -B scripts/pyruntime.py run <script or -m module> ...` (OpenFist's own Python).
 - **OpenFist's MCP server `openfist`** (already connected): `log_digest` and `file_digest` read a big log or file here
   and return the numbered lines that matter; `read_range`, `grep`, `repo_map`, `test_parse`, `build_parse`, `job_list`,
@@ -30,7 +32,7 @@ Claude Code. Start no other Claude work from here: never call `queue_start`, `cl
   a queue run's `job_kill` of any other label).
 - **Logs:** the host agent's `evaluation/host-control.log` (rotated `.1`-`.9`), a job's log under
   `evaluation/detached/`, the service's records in its database inside the `openfist` container
-  (`docker exec -i openfist python - < _q_<item>.py`).
+  (`docker exec -i openfist python - < <scratch>/<item>.py`).
 
 ## 1. The guard, in order (stop = set the lock to done with the reason, final report one line)
 1. **The lock.** Read `_queue_run.lock` first: "running" with a "started" under 3 hours old is another worker's; stop
@@ -82,14 +84,14 @@ The suite's guards, so a push is not refused late:
 ## 3. Shipping
 - **Before each rebuild, restart, push or bench run,** `job_list` again; wait for other sessions' jobs to end.
 - **Before committing,** read `git log -1 origin/master` and the newest PLAN section numbers before numbering anything.
-- **Commit:** the message in a root `_msg_<item>.txt` (UTF-8, no BOM); `git add -- <explicit files>` (never `-A`,
-  never `commit -a`); `git commit -q -F _msg_<item>.txt`. **No `Co-Authored-By`, `Claude-Session` or "Generated
+- **Commit:** the message in `<scratch>/msg_<item>.txt` (UTF-8, no BOM); `git add -- <explicit files>` (never `-A`,
+  never `commit -a`); `git commit -q -F <scratch>/msg_<item>.txt`. **No `Co-Authored-By`, `Claude-Session` or "Generated
   with Claude Code" lines, ever** (his firm rule; the repo's commit-msg hook refuses them). No absolute paths in
   commit messages or script text. Never amend a pushed commit.
 - **Push as a job:** the pre-push hook runs the suite for up to fifteen minutes, longer than a shell call may wait.
-  Write `_q_push_<item>.ps1` (`git push *> _push_<item>.txt`, then `"push exit $LASTEXITCODE"`, the file's tail,
+  Write `<scratch>/push_<item>.ps1` (`git push *> <scratch>/push_<item>.txt`, then `"push exit $LASTEXITCODE"`, the file's tail,
   `git log -1 --oneline origin/master`, `"=== done"`), start it with `job_start`
-  (`{"script":"./_q_push_<item>.ps1","language":"powershell","cwd":"","label":"OpenFist queue: push <item>"}`;
+  (`{"script":"./<scratch>/push_<item>.ps1","language":"powershell","cwd":"","label":"OpenFist queue: push <item>"}`;
   an empty `cwd` is the install root, this repo; its id is `result.job`: the `running_jobs` listed with it are other
   sessions'), then `job_wait` (`until` "=== done", `timeout` 110, `since` the last
   `next_offset`, `max_chars` 2000) until it ends. The hook tests the files on disk: never edit the tree while a push

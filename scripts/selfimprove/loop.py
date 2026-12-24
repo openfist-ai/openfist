@@ -46,6 +46,11 @@ OPENFIST_PACKAGE_UPDATE=false keeps the packages where they are.
 
 10bh LU6 (b): the same step ends with the training pass (train_night.py): GRPO on the prompts the code has scored, in
 the night window with the card free; OPENFIST_GRPO_NIGHT=false turns it off.
+
+10bl HK1/HK2 (REQUIREMENTS 11gj): each night starts by cleaning up (housekeeping.py: old scratch, unused models, Docker's
+build cache under a cap, OpenFist's own old images); a queue run ends with the files part:
+
+    python scripts/selfimprove/loop.py housekeep [--files] [--dry-run]
 """
 from __future__ import annotations
 
@@ -577,6 +582,31 @@ def sweep_leftovers(log: Callable[[str], None]) -> List[str]:
     return done
 
 
+def housekeeping_step(log: Callable[[str], None], dry_run: bool = False, files_only: bool = False) -> Dict[str, Any]:
+    """10bl HK1/HK2: OpenFist cleans up after itself (housekeeping.py holds the rules). Models and Docker wait for other
+    host jobs and his games. Never raises: a night is never lost to its cleaning."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):      # as training_step: no test ever cleans the real folders or Docker
+        return {"command": "housekeeping", "state": "skipped", "why": "tests never clean", "summary": ""}
+    try:
+        import housekeeping  # beside this file, a protected path
+        sys.path.insert(0, str(ROOT / "scripts"))   # engines.py, for the drive behind Docker's disk
+        node = _host_call("job_list", {"running_only": True, "limit": 200})
+        jobs = [j for j in node["jobs"] if isinstance(j, dict)] if isinstance(node, dict) and isinstance(node.get("jobs"), list) else None
+        wait = "" if files_only or dry_run or jobs is None else busy_guard.why_busy(node) or host_game_check()
+        out = housekeeping.housekeep(ROOT, STATE_DIR, quiet_run, jobs, wait, setting=lambda k: _dotenv_value(k) or os.getenv(k, ""),
+                                     files_only=files_only, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        out = {"command": "housekeeping", "state": "failed", "why": f"{type(exc).__name__}: {exc}"[:300], "summary": ""}
+    log("housekeeping: " + str(out.get("summary") or out.get("why") or out.get("waits") or "nothing to clean"))
+    return out
+
+
+def cmd_housekeep(args: argparse.Namespace) -> int:
+    out = housekeeping_step(lambda msg: print(f"[{_now()}] {msg}", flush=True), dry_run=bool(args.dry_run), files_only=bool(args.files))
+    print(json.dumps(out, indent=1), flush=True)
+    return 1 if out.get("state") == "failed" else 0
+
+
 _QUIET: Dict[str, Optional[float]] = {"since": None}    # when this process's last hard bench stopped acting on the desktop
 
 
@@ -829,6 +859,7 @@ def cmd_cycle(args: argparse.Namespace) -> int:
             return _finish(state)
         watch = None if args.no_yield else PresenceWatch()
         sweep_leftovers(log)                                     # 10bk NT2: the night starts on a clean desktop
+        state["housekeeping"] = housekeeping_step(log, dry_run=bool(args.dry_run))   # 10bl HK1/HK2: and on clean folders
         state["selection"] = night_selection().summary()        # 10bk NT1: what the night ran, and why
         held = heldout_file()
         state["phase"] = "baseline"
@@ -1724,6 +1755,11 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     py.add_argument("--repeats", type=int, default=2, help="PU3 part 2c: bench repeats when moved image locks are proven")
     py.add_argument("--no-yield", action="store_true", help="do not stop the images' bench when the owner comes back")
     py.set_defaults(func=cmd_python)
+
+    hk = sub.add_parser("housekeep", help="10bl HK1/HK2: remove OpenFist's own old scratch, unused models, old Docker cache and images")
+    hk.add_argument("--files", action="store_true", help="only the scratch files (what a queue run ends with)")
+    hk.add_argument("--dry-run", action="store_true", help="say what would go; remove and record nothing")
+    hk.set_defaults(func=cmd_housekeep)
 
     s = sub.add_parser("status", help="what the loop has changed so far, and why")
     s.add_argument("--ledger", default=str(DEFAULT_LEDGER))

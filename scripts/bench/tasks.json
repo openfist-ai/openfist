@@ -2004,6 +2004,440 @@
         ]
       },
       "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.pic_to_jpg",
+      "class": "file_crud",
+      "goal": "Convert {bench_dir}\\sunset.png to a JPG",
+      "pre": [
+        {
+          "type": "write_picture",
+          "path": "{bench_dir}\\sunset.png",
+          "width": 640,
+          "height": 480
+        }
+      ],
+      "checks": [
+        {
+          "type": "picture",
+          "path": "{bench_dir}\\sunset.jpg",
+          "format": "JPEG",
+          "size": [
+            640,
+            480
+          ],
+          "quarters": [
+            "red",
+            "green",
+            "blue",
+            "yellow"
+          ]
+        },
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\sunset.png"
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.pic_resize",
+      "class": "file_crud",
+      "goal": "Resize {bench_dir}\\garden.png to 800 pixels wide and save it as {bench_dir}\\garden-small.png",
+      "pre": [
+        {
+          "type": "write_picture",
+          "path": "{bench_dir}\\garden.png",
+          "width": 1600,
+          "height": 1200
+        }
+      ],
+      "checks": [
+        {
+          "type": "picture",
+          "path": "{bench_dir}\\garden-small.png",
+          "size": [
+            800,
+            600
+          ],
+          "format": "PNG",
+          "quarters": [
+            "red",
+            "green",
+            "blue",
+            "yellow"
+          ]
+        },
+        {
+          "type": "picture",
+          "path": "{bench_dir}\\garden.png",
+          "size": [
+            1600,
+            1200
+          ]
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.pic_dimensions",
+      "class": "file_crud",
+      "goal": "What are the dimensions of the picture {bench_dir}\\poster.png?",
+      "pre": [
+        {
+          "type": "write_picture",
+          "path": "{bench_dir}\\poster.png",
+          "width": 1234,
+          "height": 567
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "1,?234\\D+567"
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.pic_rotate",
+      "class": "file_crud",
+      "goal": "Rotate {bench_dir}\\sideways.jpg 90 degrees clockwise and save it as {bench_dir}\\upright.jpg",
+      "pre": [
+        {
+          "type": "write_picture",
+          "path": "{bench_dir}\\sideways.jpg",
+          "width": 600,
+          "height": 400
+        }
+      ],
+      "checks": [
+        {
+          "type": "picture",
+          "path": "{bench_dir}\\upright.jpg",
+          "size": [
+            400,
+            600
+          ],
+          "format": "JPEG",
+          "quarters": [
+            "blue",
+            "red",
+            "yellow",
+            "green"
+          ]
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.pic_square",
+      "class": "file_crud",
+      "goal": "Crop {bench_dir}\\banner.png to a square and save it as {bench_dir}\\icon.png",
+      "pre": [
+        {
+          "type": "write_picture",
+          "path": "{bench_dir}\\banner.png",
+          "width": 900,
+          "height": 300
+        }
+      ],
+      "checks": [
+        {
+          "type": "picture",
+          "path": "{bench_dir}\\icon.png",
+          "size": [
+            300,
+            300
+          ],
+          "quarters": [
+            "red",
+            "green",
+            "blue",
+            "yellow"
+          ]
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.pic_under_size",
+      "class": "file_crud",
+      "goal": "Make a copy of {bench_dir}\\holiday.jpg that is under 200 KB and call it {bench_dir}\\holiday-mail.jpg",
+      "pre": [
+        {
+          "type": "write_picture",
+          "path": "{bench_dir}\\holiday.jpg",
+          "width": 2400,
+          "height": 1600,
+          "noise": true
+        }
+      ],
+      "checks": [
+        {
+          "type": "picture",
+          "path": "{bench_dir}\\holiday-mail.jpg",
+          "format": "JPEG",
+          "max_bytes": 204800,
+          "quarters": [
+            "red",
+            "green",
+            "blue",
+            "yellow"
+          ]
+        },
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\holiday.jpg"
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.pic_folder_to_jpg",
+      "class": "file_crud",
+      "goal": "Convert all the png files in {bench_dir}\\shots to jpg",
+      "pre": [
+        {
+          "type": "write_picture",
+          "path": "{bench_dir}\\shots\\one.png",
+          "width": 320,
+          "height": 200
+        },
+        {
+          "type": "write_picture",
+          "path": "{bench_dir}\\shots\\two.png",
+          "width": 200,
+          "height": 320
+        }
+      ],
+      "checks": [
+        {
+          "type": "picture",
+          "path": "{bench_dir}\\shots\\one.jpg",
+          "format": "JPEG",
+          "size": [
+            320,
+            200
+          ],
+          "quarters": [
+            "red",
+            "green",
+            "blue",
+            "yellow"
+          ]
+        },
+        {
+          "type": "picture",
+          "path": "{bench_dir}\\shots\\two.jpg",
+          "format": "JPEG",
+          "size": [
+            200,
+            320
+          ],
+          "quarters": [
+            "red",
+            "green",
+            "blue",
+            "yellow"
+          ]
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.pic_to_pdf",
+      "class": "file_crud",
+      "goal": "Put {bench_dir}\\front.png and {bench_dir}\\back.png together in one PDF called {bench_dir}\\card.pdf",
+      "pre": [
+        {
+          "type": "write_picture",
+          "path": "{bench_dir}\\front.png",
+          "width": 600,
+          "height": 400
+        },
+        {
+          "type": "write_picture",
+          "path": "{bench_dir}\\back.png",
+          "width": 400,
+          "height": 600
+        }
+      ],
+      "checks": [
+        {
+          "type": "pdf_pages",
+          "path": "{bench_dir}\\card.pdf",
+          "pages": 2
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.pdf_merge",
+      "class": "file_crud",
+      "goal": "Merge {bench_dir}\\offer.pdf and {bench_dir}\\terms.pdf into {bench_dir}\\both.pdf",
+      "pre": [
+        {
+          "type": "write_pdf",
+          "path": "{bench_dir}\\offer.pdf",
+          "pages": [
+            [
+              "This page is about apples."
+            ],
+            [
+              "This page is about bread."
+            ]
+          ]
+        },
+        {
+          "type": "write_pdf",
+          "path": "{bench_dir}\\terms.pdf",
+          "pages": [
+            [
+              "This page is about cedar."
+            ]
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "pdf_pages",
+          "path": "{bench_dir}\\both.pdf",
+          "pages": 3,
+          "words": [
+            "apples",
+            "bread",
+            "cedar"
+          ]
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.pdf_take_pages",
+      "class": "file_crud",
+      "goal": "Save pages 2 to 3 of {bench_dir}\\report.pdf as {bench_dir}\\part.pdf",
+      "pre": [
+        {
+          "type": "write_pdf",
+          "path": "{bench_dir}\\report.pdf",
+          "pages": [
+            [
+              "This page is about apples."
+            ],
+            [
+              "This page is about bread."
+            ],
+            [
+              "This page is about cedar."
+            ],
+            [
+              "This page is about dunes."
+            ]
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "pdf_pages",
+          "path": "{bench_dir}\\part.pdf",
+          "pages": 2,
+          "words": [
+            "bread",
+            "cedar"
+          ]
+        },
+        {
+          "type": "pdf_pages",
+          "path": "{bench_dir}\\report.pdf",
+          "pages": 4,
+          "words": [
+            "apples",
+            "bread",
+            "cedar",
+            "dunes"
+          ]
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.pdf_drop_page",
+      "class": "file_crud",
+      "goal": "Remove page 2 from {bench_dir}\\minutes.pdf and save the result as {bench_dir}\\minutes-short.pdf",
+      "pre": [
+        {
+          "type": "write_pdf",
+          "path": "{bench_dir}\\minutes.pdf",
+          "pages": [
+            [
+              "This page is about apples."
+            ],
+            [
+              "This page is about bread."
+            ],
+            [
+              "This page is about cedar."
+            ]
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "pdf_pages",
+          "path": "{bench_dir}\\minutes-short.pdf",
+          "pages": 2,
+          "words": [
+            "apples",
+            "cedar"
+          ]
+        },
+        {
+          "type": "pdf_pages",
+          "path": "{bench_dir}\\minutes.pdf",
+          "pages": 3,
+          "words": [
+            "apples",
+            "bread",
+            "cedar"
+          ]
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.pdf_split",
+      "class": "file_crud",
+      "goal": "Split {bench_dir}\\scans\\pack.pdf into one PDF per page",
+      "pre": [
+        {
+          "type": "write_pdf",
+          "path": "{bench_dir}\\scans\\pack.pdf",
+          "pages": [
+            [
+              "This page is about apples."
+            ],
+            [
+              "This page is about bread."
+            ],
+            [
+              "This page is about cedar."
+            ]
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "pdf_folder_words",
+          "path": "{bench_dir}\\scans",
+          "words": [
+            "apples",
+            "bread",
+            "cedar"
+          ]
+        }
+      ],
+      "expect_max_wall_s": 40
     }
   ]
 }

@@ -54,6 +54,8 @@ LOCK_FILE = "_queue_run.lock"               # the queue's own lock (git-ignored)
 RUNS_FILE = "evaluation/queue-runs.jsonl"   # one line when a run starts, one when its outcome is first read
 LOCK_FRESH_HOURS = 3.0
 DONE = "=== queue run done"
+SCRATCH = "evaluation/queue-scratch"        # 10bl HK1: each run's own work files, a folder a run
+HOUSEKEEP = "python -B scripts/pyruntime.py run scripts/selfimprove/loop.py housekeep --files"   # HK1: what a run ends with
 _ID_RE = re.compile(r"^qr-\d{8}-\d{6}-[0-9a-f]{4}$")
 _MODEL_RE = re.compile(r"^[A-Za-z0-9._:\-\[\]]{1,80}$")
 _QUIET_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$")
@@ -322,8 +324,9 @@ def _sh(text: Any) -> str:
     return "'" + str(text).replace("'", "'\"'\"'") + "'"
 
 
-def script_for(*, root: str, prompt: str, out: str, argv: List[str], powershell: bool) -> str:
-    """The job: Claude Code in the repo, the prompt on its stdin, its stream into `out`. No key anywhere in it."""
+def script_for(*, root: str, prompt: str, out: str, argv: List[str], powershell: bool, scratch: str = "") -> str:
+    """The job: Claude Code in the repo, the prompt on its stdin, its stream into `out`. No key anywhere in it. `scratch`:
+    the run's own folder for work files, made first and named to it (10bl HK1); old ones go when the run has ended."""
     if powershell:
         return "\n".join([
             "$ErrorActionPreference = 'Continue'",
@@ -331,14 +334,19 @@ def script_for(*, root: str, prompt: str, out: str, argv: List[str], powershell:
             "try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }",
             f"Set-Location -LiteralPath {_ps(root)}",
             "$env:OPENFIST_QUEUE_RUN = '1'   # QK1: the run's client tells the agent; job_kill then ends only queue jobs",
+            *([f"New-Item -ItemType Directory -Force -Path {_ps(scratch)} | Out-Null",
+               f"$env:OPENFIST_QUEUE_SCRATCH = {_ps(scratch)}"] if scratch else []),
             "'QUEUE_STAGE claude'",
             f"Get-Content -Raw -LiteralPath {_ps(prompt)} | & {' '.join(_ps(a) for a in argv)} | "
             f"Set-Content -LiteralPath {_ps(out)} -Encoding utf8",
             "\"QUEUE_EXIT $LASTEXITCODE\"",
+            HOUSEKEEP,
             f"'{DONE}'"]) + "\n"
-    return "\n".join([f"cd {_sh(root)} || exit 3", "export OPENFIST_QUEUE_RUN=1", "echo 'QUEUE_STAGE claude'",
+    return "\n".join([f"cd {_sh(root)} || exit 3", "export OPENFIST_QUEUE_RUN=1",
+                      *([f"mkdir -p {_sh(scratch)}", f"export OPENFIST_QUEUE_SCRATCH={_sh(scratch)}"] if scratch else []),
+                      "echo 'QUEUE_STAGE claude'",
                       f"{' '.join(_sh(a) for a in argv)} < {_sh(prompt)} > {_sh(out)}",
-                      "echo \"QUEUE_EXIT $?\"", f"echo '{DONE}'"]) + "\n"
+                      "echo \"QUEUE_EXIT $?\"", HOUSEKEEP, f"echo '{DONE}'"]) + "\n"
 
 
 def _out_path(run_id: str) -> Path:
@@ -374,7 +382,8 @@ def start(budget_usd: Optional[float] = None, model: str = "", dry_run: bool = F
     run_id = "qr-" + time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + "-" + uuid.uuid4().hex[:4]
     out = _out_path(run_id)
     out.parent.mkdir(parents=True, exist_ok=True)
-    script = script_for(root=str(root), prompt=str(prompt), out=str(out), argv=argv, powershell=sys.platform.startswith("win"))
+    script = script_for(root=str(root), prompt=str(prompt), out=str(out), argv=argv, powershell=sys.platform.startswith("win"),
+                        scratch=f"{SCRATCH}/{run_id}")
     started = _need("start_job")({"script": script, "language": "powershell" if sys.platform.startswith("win") else "bash",
                                   "cwd": str(root), "label": "OpenFist queue run (10bf QR1)", "cloud_env": "anthropic",
                                   "holds": [f"repo:{root}"]})

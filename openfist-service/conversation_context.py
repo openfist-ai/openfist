@@ -49,7 +49,8 @@ what why how when where who which whose whom is are does do can could would shou
 help please remember forget learn teach remind schedule set turn enable disable change
 """.split())
 # 10bg CAP4 N3 (run 1914): "Cancel the reminder about the chimney" was small talk, and answered "Done". An order opens with its verb.
-_ORDER_WORDS = frozenset("cancel add put take clear empty cross tick unschedule snooze zip sort merge combine join split order buy book call pay reply mute unmute lock restore undo".split())
+_ORDER_WORDS = frozenset("cancel add put take clear empty cross tick unschedule snooze zip sort merge combine join split order buy book call pay reply mute unmute lock restore undo "
+                         "rotate resize crop flip mirror shrink enlarge scale compress reduce extract strip halve".split())      # CAP4 N4: "Rotate <name>.png to the left" was asked to upload it
 _INTERROGATIVES = frozenset("what why how when where who which whose whom is are does do can could would should will".split())
 _SMALL_TALK_MAX_WORDS = 6
 
@@ -144,6 +145,7 @@ _IMPERATIVES = (
     r"convert|clean|tidy|organi[sz]e|sort|merge|split|reply|respond|answer|draw|generate|compose|leverag(?:e|ing)|"
     r"try|retry|book|buy|order|call|email|text|message|ask|proofread|polish|format|extract|pull|push|commit|deploy|"
     r"test|debug|verify|confirm|cancel|enable|disable|connect|disconnect|launch|kill|load|unload|help|brief|"
+    r"rotate|resize|crop|flip|mirror|shrink|enlarge|scale|compress|reduce|strip|halve|"
     r"translate|rate|grade|score|critique|improve|shorten|expand|outline|transcribe")
 _ASK_START_RE = re.compile(
     r"^[\s\"'(\[]*(?:(?:please|pls|kindly|hey|hi|ok(?:ay)?|so|now|then|also|openfist)\b[,:!.]?\s*)*"
