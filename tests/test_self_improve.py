@@ -153,7 +153,9 @@ def test_a_task_that_passes_only_some_repeats_does_not_count_as_passing():
     before = {"label": "a", "results": [{"task": "t1", "passed": True}, {"task": "t1", "passed": False}]}
     after = {"label": "b", "results": [{"task": "t1", "passed": True}, {"task": "t1", "passed": True}]}
     verdict = si.gate(before, after)
-    assert verdict["keep"] and verdict["fixed"] == ["t1"]
+    assert verdict["before_pass"] == 0 and verdict["after_pass"] == 1
+    # ... and it is no gain either: it passed once before, so passing twice shows nothing about the change (night 29, 2026-12-24)
+    assert not verdict["keep"] and verdict["fixed"] == [] and verdict["flaky"] == ["t1"]
 
 
 def test_upkeep_asks_no_gain_only_that_nothing_that_passed_fails():

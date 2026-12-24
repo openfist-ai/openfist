@@ -215,8 +215,8 @@ def test_a_whole_route_is_taken_as_before_and_costs_nothing_more():
 
 def test_run_agent_passes_both_halves_and_the_executor_runs_the_step():
     src = (ROOT / "openfist-service" / "openfist_main.py").read_text(encoding="utf-8")
-    assert "own_files.untouched(wf, goal) or own_docs.taken_short(wf, goal, host_tools_set) or named_files.taken_short(wf, goal, host_tools_set) or _desktop_clauses.uncovered(wf, goal, resolve_app_alias)" in src
-    assert "_desktop_clauses.compile_goal(goal, host_tools_set, resolve_app_alias, _host_platform)" in src
+    assert "own_files.untouched(wf, _route_goal) or own_docs.taken_short(wf, _route_goal, host_tools_set) or named_files.taken_short(wf, _route_goal, host_tools_set) or _desktop_clauses.uncovered(wf, _route_goal, resolve_app_alias)" in src
+    assert "_desktop_clauses.compile_goal(_route_goal, host_tools_set, resolve_app_alias, _host_platform)" in src
     assert '"__clauses__": _desktop_clauses.run_step' in src
     assert "COPY desktop_clauses.py /app/desktop_clauses.py" in (ROOT / "openfist-service" / "Dockerfile").read_text(encoding="utf-8")
     import workflow_registry

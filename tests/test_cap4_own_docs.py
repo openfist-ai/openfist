@@ -273,7 +273,7 @@ def test_what_the_calendar_does_not_settle_is_not_guessed(goal):
 # ----------------------------------------------------------------------------- it is wired, and the bench can score it
 def test_the_service_has_both():
     main = (ROOT / "openfist-service/openfist_main.py").read_text(encoding="utf-8")
-    assert "own_docs.compile_goal(goal, host_tools_set, _host_platform)" in main and "own_docs.STEP: own_docs.run_step" in main
+    assert "own_docs.compile_goal(_route_goal, host_tools_set, _host_platform)" in main and "own_docs.STEP: own_docs.run_step" in main
     owner = main[main.index("def compile_owner_workflow("):]
     assert "date_sums.compile_goal(_og)" in owner[:owner.index("\ndef ")]        # before the documents lane, which searched his files for it (run 1833)
     assert "date_sums.STEP: date_sums.run_step" in main

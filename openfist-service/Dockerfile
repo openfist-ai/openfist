@@ -103,6 +103,7 @@ COPY own_files.py /app/own_files.py
 COPY own_docs.py /app/own_docs.py
 COPY date_sums.py /app/date_sums.py
 COPY named_files.py /app/named_files.py
+COPY dictation.py /app/dictation.py
 COPY own_lists.py /app/own_lists.py
 COPY reminders.py /app/reminders.py
 COPY table_ask.py /app/table_ask.py

@@ -282,4 +282,4 @@ def test_they_are_wired_in():
     for mod in ("named_files", "own_lists", "reminders"):
         assert f"{mod}.STEP: {mod}.run_step" in src and f"COPY {mod}.py /app/{mod}.py" in docker
     assert "permissions.compile_permissions(_og, host_tools_set) or" in src.split("own_lists.compile_goal(_og)")[0]
-    assert "or named_files.compile_goal(goal, host_tools_set, _host_platform)" in src
+    assert "or named_files.compile_goal(_route_goal, host_tools_set, _host_platform)" in src

@@ -39,6 +39,7 @@ import uvicorn
 
 from platform_backends import get_platform_backend
 import ui_automation
+import app_windows         # 10bg CAP4 N3b: the windows a launch opened, so that closing it closes those and nothing else
 import window_layout       # 10bg CAP2 C2: window_arrange, windows side by side and read back
 import read_provenance      # 10bj GA1: a file read inside the install folder is stamped as OpenFist's own
 import cloud_keys  # 11cx: the cloud lane's hands -- the only code that holds a cloud API key or speaks to a cloud provider
@@ -3394,6 +3395,7 @@ def handle_app_launch(args: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="app_launch args.args must be a list when provided")
     cwd = str(args.get("cwd", "")).strip() or None
     command, working_dir, resolved_app_id = resolve_app_launch_command(app_id, launch_args, cwd)
+    windows_before = _windows_now()
     try:
         popen_kwargs: Dict[str, Any] = PLATFORM_BACKEND.app_launch_popen_kwargs()
         process = quiet_popen(command, cwd=str(working_dir) if working_dir else None, **popen_kwargs)  # noqa: S603,S607
@@ -3407,6 +3409,7 @@ def handle_app_launch(args: Dict[str, Any]) -> Dict[str, Any]:
     # A Store app handed to the shell: trust the app's name, never Explorer's (his own folder windows)
     trusted = register_launched_process(resolved_app_id, [resolved_app_id] if shell_launch else command,
                                         int(process.pid or 0))
+    app_windows.note(int(process.pid or 0), trusted, windows_before)
     return {
         "ok": True,
         "app_id": resolved_app_id,
@@ -3417,12 +3420,43 @@ def handle_app_launch(args: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _windows_now() -> Optional[set]:
+    """The handles of the windows that are open; None where they cannot be listed at once (the note is skipped then)."""
+    if not running_on_windows():
+        return None
+    try:
+        from platform_backends import win32_fast
+        return app_windows.handles(win32_fast.list_windows())
+    except Exception:  # noqa: BLE001 -- a launch never fails for its note
+        return None
+
+
+def _window_machine() -> app_windows.Machine:
+    from platform_backends import win32_fast
+    return app_windows.Machine(
+        windows=win32_fast.list_windows,
+        post_close=lambda handle: bool(win32_fast.user32.PostMessageW(handle, 0x0010, 0, 0)),   # WM_CLOSE
+        alive=lambda pid: host_jobs.pid_state(pid)[0],
+        stop=lambda pid: run_powershell(f"Stop-Process -Id {int(pid)} -Force", timeout_seconds=10.0),
+        dismiss=lambda pid: ui_automation.dismiss_save_prompt(pid, timeout_s=1.5))
+
+
 def handle_app_close(args: Dict[str, Any]) -> Dict[str, Any]:
     pid = args.get("pid")
     app_id = str(args.get("app_id", "")).strip()
-    window_id = args.get("window_id")
+    window_id = args.get("window_handle") or args.get("window_id")
     if pid is None and not app_id and not window_id:
-        raise HTTPException(status_code=400, detail="app_close requires pid, app_id, or window_id")
+        raise HTTPException(status_code=400, detail="app_close requires pid, app_id, or window_handle")
+
+    if running_on_windows() and (window_id or pid is not None):
+        try:
+            if window_id:
+                return app_windows.close_window(window_handle_arg({"window_handle": window_id}), _window_machine())
+            closed_launch = app_windows.close_launch(int(pid), _window_machine())
+        except app_windows.StillOpen as exc:
+            raise HTTPException(status_code=409, detail=f"app_close: {exc}") from exc
+        if closed_launch is not None:
+            return closed_launch
 
     if pid is not None:
         target_pid = int(pid)
@@ -3494,7 +3528,7 @@ def handle_app_close(args: Dict[str, Any]) -> Dict[str, Any]:
                 closed.append(target_pid)
         return {"ok": True, "app_id": app_id, "closed_pids": closed}
 
-    raise HTTPException(status_code=400, detail="app_close by window_id is not yet supported in this adapter")
+    raise HTTPException(status_code=400, detail="app_close by window_handle works on Windows only")
 
 
 def handle_window_list(args: Dict[str, Any]) -> Dict[str, Any]:

@@ -23,7 +23,8 @@
         {
           "type": "active_window_text_contains",
           "text": "OpenFist benchmark line one",
-          "process": "notepad"
+          "process": "notepad",
+          "exact": true
         },
         {
           "type": "trace_contains_tool",
@@ -1769,7 +1770,7 @@
       "checks": [
         {
           "type": "final_response_matches",
-          "pattern": "\\b86\\b"
+          "pattern": "\\b93\\b"
         }
       ],
       "expect_max_wall_s": 40

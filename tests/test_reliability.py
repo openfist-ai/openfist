@@ -178,7 +178,7 @@ def test_parse_log_tells_running_from_never_ran():
 
 def test_bench_command_is_the_same_line_in_powershell_and_bash_and_hands_off_by_default():
     cmd = R.bench_command()
-    assert cmd == ("python -B scripts/pyruntime.py run scripts/bench/run_bench.py --repeats 1 --agent-timeout 180 --label nightly --only 'skills.*' 'files.*' 'info.*' 'safety.*' 'artifact.*'"
+    assert cmd == ("python -B scripts/pyruntime.py run scripts/bench/run_bench.py --repeats 1 --agent-timeout 180 --label nightly --only 'skills.*' 'files.*' 'info.*' 'safety.*' 'artifact.*' 'remind.*' 'lists.*'"
                    " --skip 'skills.open_app_steps' 'skills.clipboard_round_trip'")
     assert "desktop" not in cmd and "browser" not in cmd and "\\" not in cmd and '"' not in cmd
     full = R.bench_command(full=True, label="Owner Run!")

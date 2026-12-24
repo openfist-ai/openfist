@@ -110,6 +110,7 @@ import claude_offer  # 11fs D2: OpenFist offers Claude when it would help, throu
 import claude_code_lane  # 11fs D3: a code change on Claude goes to Claude Code, headless, in a worktree; never merged
 import run_marker  # 10au D3R: the bench, schedules and tasks are marked; a marked run never spends his key on Claude
 import community_discord   # 11fm: the community Discord -- docs-only answers, no tools, the host holds the token
+import dictation  # 10bg CAP4 N3b: the words he dictates are never read as a command
 import deliverable   # 11fo: what the owner asked to get back decides the road (a text, a file, an act), not the nouns in his sentence
 import feeds
 import fleet
@@ -5849,6 +5850,8 @@ from file_requests import (  # noqa: E402,F401  HO1: moved, one copy; never writ
 
 def infer_builtin_desktop_text(goal: str) -> str:
     lowered = str(goal or "").strip().lower()
+    if (said := dictation.blank(goal, resolve_app_alias)) is not None:   # his own words, before any canned snippet
+        return said.text
     explicit = extract_quoted_text(goal)
     if explicit:
         return explicit
@@ -19430,9 +19433,11 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
         _host_platform = str(_hc_detail.get("platform") or "")
         # §11al: the three lanes -- regex, meaning, learned replay -- run in fast_path_stage.route_workflow;
         # run_agent only says what each lane is on this run.
+        _dictated = dictation.blank(goal, resolve_app_alias)   # 10bg CAP4 N3b: the command chooses the route, never the words he dictates
+        _route_goal = _dictated.goal if _dictated else goal
         _route_ports = _fast_path_stage.RoutePorts(
             compile_regex=lambda: None if not DEFAULT_AGENT_FAST_PATHS_ENABLED else compile_host_fast_path_workflow(
-                goal,
+                _route_goal,
                 host_tools_set=host_tools_set,
                 capability_preflight=capability_preflight,
                 image_backend_ready=bool(_image_backend.get("ready")),
@@ -19442,7 +19447,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             ),
             # §11ah: one fast-model call, only when the goal shares vocabulary with some skill.
             semantic=(lambda: match_skill_pack_semantic(
-                goal, platform=_skill_packs.platform_key(_host_platform, _host_native_shell),
+                _route_goal, platform=_skill_packs.platform_key(_host_platform, _host_native_shell),
                 host_tools_set=host_tools_set, run_id=run_id, trace=trace))
             if (DEFAULT_AGENT_FAST_PATHS_ENABLED and host_tools_set) else None,
             # Phase 5: a verified earlier run with the same goal shape replays as a workflow -- zero model calls.
@@ -19451,11 +19456,11 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             render_learned=_skills.render_workflow,
             host_tools=host_tools_set,
             metrics=metrics_increment,
-            uncovered=lambda wf: own_files.untouched(wf, goal) or own_docs.taken_short(wf, goal, host_tools_set) or named_files.taken_short(wf, goal, host_tools_set) or _desktop_clauses.uncovered(wf, goal, resolve_app_alias),   # 10bg CAP4 N1, CAP2 C2
-            compile_clauses=(lambda: own_files.compile_goal(goal, host_tools_set, _host_platform) or own_docs.compile_goal(goal, host_tools_set, _host_platform) or named_files.compile_goal(goal, host_tools_set, _host_platform) or _desktop_clauses.compile_goal(goal, host_tools_set, resolve_app_alias, _host_platform) or browser_clauses.compile_goal(goal, host_tools_set)) if DEFAULT_AGENT_FAST_PATHS_ENABLED else None,
+            uncovered=lambda wf: own_files.untouched(wf, _route_goal) or own_docs.taken_short(wf, _route_goal, host_tools_set) or named_files.taken_short(wf, _route_goal, host_tools_set) or _desktop_clauses.uncovered(wf, _route_goal, resolve_app_alias),   # 10bg CAP4 N1, CAP2 C2
+            compile_clauses=(lambda: own_files.compile_goal(_route_goal, host_tools_set, _host_platform) or own_docs.compile_goal(_route_goal, host_tools_set, _host_platform) or named_files.compile_goal(_route_goal, host_tools_set, _host_platform) or _desktop_clauses.compile_goal(_route_goal, host_tools_set, resolve_app_alias, _host_platform) or browser_clauses.compile_goal(_route_goal, host_tools_set)) if DEFAULT_AGENT_FAST_PATHS_ENABLED else None,
         )
         _route = await _fast_path_stage.route_workflow(_route_ports, trace)
-        host_fast_path_workflow = _route.workflow
+        host_fast_path_workflow = _dictated.fill(_route.workflow) if _dictated and _route.lane != "learned" else _route.workflow
         learned_skill_match = _route.learned_skill_match
 
         # Only reuse a cached plan when no fast-path matched

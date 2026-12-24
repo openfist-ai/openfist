@@ -275,7 +275,8 @@ def test_the_harness_never_closes_what_it_did_not_start_and_cannot_skip_the_rule
     assert "def close_app(name: str, before: Optional[Dict[int, str]] = None)" in _HARNESS
     assert "suite_before = _tasklist()" in _HARNESS and _HARNESS.count("close_app(app, suite_before)") == 2
     assert "close_app(app)" not in _HARNESS                                       # no by-name close survives
-    assert 'host_tool("app_close"' not in _HARNESS
+    closes = [ln.strip() for ln in _HARNESS.splitlines() if 'host_tool("app_close"' in ln]     # one window by its handle, never a program by name
+    assert closes == ['return bool(host_tool("app_close", {"window_handle": int(hwnd)}, timeout=20).get("ok"))']
     assert "from task_gen import TEMPLATES_BY_NAME, validate_task   # 11ce.2" in _HARNESS and "except ImportError:\n        validate_task = None" not in _HARNESS
     assert "refusing pre.write_file outside the bench folder" in _HARNESS and "refusing pre.ensure_missing outside the bench folder" in _HARNESS
     assert 'if t == "file_missing":' in _HARNESS

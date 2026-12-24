@@ -426,8 +426,10 @@ def render_tray(items: List[Dict[str, Any]], live_runs: Optional[set] = None) ->
 
 # ------------------------------------------------------------------------- recognising the request
 _LEDGER_RE = re.compile(r"\b(show (me )?(the |your )?(ledger|activity log|action log)|what have you (done|changed)( today| tonight| overnight| recently)?|"
-                        r"list (your|the) (actions|acts)|what did you (do|change) (today|tonight|overnight|recently|in the last \d+ hours?)|"
-                        r"(your |the )?ledger\b)", re.I)
+                        r"list (your|the) (actions|acts)|what did you (do|change) (today|tonight|overnight|recently|in the last \d+ hours?))\b", re.I)
+# the bare word: a request for it, not a file called ledger.txt and not "write a poem about the ledger" (10bg CAP4 N3b)
+_LEDGER_WORD_RE = re.compile(r"(?<![\w\\/.-])ledger\b(?![\\/-]|\.\w)", re.I)
+_MAKES_RE = re.compile(r"\b(?:write|type|paste|insert|put|add|append|create|make|draft|compose|save|open|launch|rename|copy|move|delete|remind)\b", re.I)
 _TRAY_RE = re.compile(r"\b(what needs me|anything (waiting|pending) (on|for) me|what are you waiting (on|for)|what('s| is) (in the |on the )?(tray|waiting)|"
                       r"needs[- ]you|pending (questions|items)|show (me )?the tray)\b", re.I)
 _DISMISS_RE = re.compile(r"\b(clear|dismiss|empty) (the )?tray\b|\bdismiss (item |#)?(\d+)\b", re.I)
@@ -447,7 +449,7 @@ def parse_ledger_request(goal: str) -> Optional[Dict[str, Any]]:
         return {"action": "dismiss", "id": int(m.group(4)) if m.group(4) else 0}
     if _TRAY_RE.search(text):
         return {"action": "tray"}
-    if _LEDGER_RE.search(text):
+    if _LEDGER_RE.search(text) or (_LEDGER_WORD_RE.search(text) and not _MAKES_RE.search(text)):
         h = _HOURS_RE.search(text)
         hours = int(h.group(1)) if h else (24 if re.search(r"today|tonight|overnight|recently", text, re.I) else 24)
         return {"action": "ledger", "hours": max(1, min(hours, 24 * 14))}

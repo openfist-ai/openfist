@@ -222,7 +222,7 @@ def test_it_compiles_with_the_tools_the_service_really_plans_with():
 
 def test_the_service_routes_runs_and_ships_it():
     src = (ROOT / "openfist-service" / "openfist_main.py").read_text(encoding="utf-8")
-    assert "or browser_clauses.compile_goal(goal, host_tools_set)" in src
+    assert "or browser_clauses.compile_goal(_route_goal, host_tools_set)" in src
     assert "browser_clauses.STEP: browser_clauses.run_step" in src and "is_sign_in=detect_sign_in_challenge" in src
     assert "COPY browser_clauses.py /app/browser_clauses.py" in (ROOT / "openfist-service" / "Dockerfile").read_text(encoding="utf-8")
     import workflow_registry

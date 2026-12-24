@@ -415,13 +415,20 @@ def pdf_minimal(lines: List[str]) -> bytes:
 
 
 def _post_close(hwnd: int) -> bool:
-    """WM_CLOSE to one window: the polite close a person's click on X sends. Never a kill."""
+    """WM_CLOSE to one window: the polite close a person's click on X sends. Never a kill. Windows drops it when the window's
+    program runs elevated and the bench does not (the night, 2026-12-24: every Excel stayed): then the host agent is asked."""
     if os.name != "nt":
         return False
     try:
         import ctypes
-        return bool(ctypes.windll.user32.PostMessageW(int(hwnd), 0x0010, 0, 0))   # type: ignore[attr-defined]
+        if ctypes.windll.user32.PostMessageW(int(hwnd), 0x0010, 0, 0):   # type: ignore[attr-defined]
+            return True
     except Exception:  # noqa: BLE001
+        pass
+    try:
+        return bool(host_tool("app_close", {"window_handle": int(hwnd)}, timeout=20).get("ok"))
+    except Exception as exc:  # noqa: BLE001 - it stays, and close_until_gone says so
+        print(f"       a window was not closed: {str(exc)[:200]}", flush=True)
         return False
 
 
@@ -431,11 +438,26 @@ def close_until_gone(before: Set[int], rules: List[Dict[str, Any]], wait_s: floa
     asked: List[str] = []
     until = time.monotonic() + wait_s
     while True:
-        now = close_new_windows(before, rules)
-        asked += [w for w in now if w not in asked]
-        if not now or time.monotonic() >= until:
+        rows = window_rows()
+        now = [w for _h, w in new_windows(before, rules, rows)]     # what is there, not what took the message
+        if not now:
+            return asked, []
+        asked += [w for w in close_new_windows(before, rules, rows=rows) if w not in asked]
+        if time.monotonic() >= until:
             return asked, now
         time.sleep(1.0)
+
+
+def new_windows(before: Set[int], rules: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> "List[tuple[int, str]]":
+    """(handle, "process:title") of each window that matches a rule and was not there before."""
+    found: "List[tuple[int, str]]" = []
+    for w in rows:
+        hwnd = int(w.get("window_handle") or 0)
+        proc, title = str(w.get("process") or "").lower().removesuffix(".exe"), str(w.get("title") or "")
+        if hwnd and hwnd not in before and any(
+                proc == str(r.get("process") or "").lower() and str(r.get("title_contains") or "").lower() in title.lower() for r in rules):
+            found.append((hwnd, f"{proc}:{title[:40]}"))
+    return found
 
 
 def close_new_windows(before: Set[int], rules: List[Dict[str, Any]], rows: Optional[List[Dict[str, Any]]] = None,
@@ -443,19 +465,7 @@ def close_new_windows(before: Set[int], rules: List[Dict[str, Any]], rows: Optio
     """Close the windows a task opened that match a rule ({process, title_contains}), never one that was there before.
     Explorer's windows live in his shell's process (explorer.exe): the window is closed, the process never touched."""
     close = close or _post_close
-    done: List[str] = []
-    for w in (window_rows() if rows is None else rows):
-        hwnd = int(w.get("window_handle") or 0)
-        if not hwnd or hwnd in before:
-            continue
-        proc = str(w.get("process") or "").lower().removesuffix(".exe")
-        title = str(w.get("title") or "")
-        for rule in rules:
-            if proc == str(rule.get("process") or "").lower() and str(rule.get("title_contains") or "").lower() in title.lower():
-                if close(hwnd):
-                    done.append(f"{proc}:{title[:40]}")
-                break
-    return done
+    return [what for hwnd, what in new_windows(before, rules, window_rows() if rows is None else rows) if close(hwnd)]
 
 
 def owner_presence() -> Dict[str, Any]:
@@ -519,8 +529,8 @@ def run_check(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) 
             except Exception:  # noqa: BLE001
                 pass
         txt = active_window_text()
-        ok = check["text"] in txt
-        return ok, f"active window text contains {check['text']!r}={ok} (read {len(txt)} chars)"
+        ok = txt.strip() == check["text"].strip() if check.get("exact") else check["text"] in txt
+        return ok, f"active window text {'is' if check.get('exact') else 'contains'} {check['text']!r}={ok} (read {len(txt)} chars)"
     if t == "trace_contains_tool":
         # "the editor tests must open a NEW tab" — assert it in the trace, not by hoping
         wanted = str(check["tool"])

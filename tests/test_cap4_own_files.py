@@ -141,7 +141,7 @@ def test_the_router_takes_the_work_when_a_route_is_passed_over():
 
 def test_main_asks_the_rule_of_every_route_and_the_net_of_every_call():
     main = (ROOT / "openfist-service" / "openfist_main.py").read_text(encoding="utf-8")
-    assert "uncovered=lambda wf: own_files.untouched(wf, goal) or" in main and "own_files.compile_goal(goal, host_tools_set, _host_platform) or" in main
+    assert "uncovered=lambda wf: own_files.untouched(wf, _route_goal) or" in main and "own_files.compile_goal(_route_goal, host_tools_set, _host_platform) or" in main
     assert "own_files.STEP: own_files.run_step" in main
     door = main[main.index("async def runner_execute_tool("):]
     assert door.index("own_files.private_args(") < door.index("cache_key = ")

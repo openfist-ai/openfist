@@ -127,6 +127,8 @@ def _pc_app_close(args: Dict[str, Any], r: Dict[str, Any]) -> Dict[str, Any]:
     if "closed_pids" in r:
         pids = r.get("closed_pids") or []
         return _verified(f"closed {len(pids)} process(es)") if pids else _contradicted("nothing was closed")
+    if "closed" in r:                       # one window by its handle: the host watched it go
+        return _verified("the window is closed") if r.get("closed") else _contradicted(str(r.get("note") or "nothing was closed"))
     pid = _int(r.get("pid"))
     return _verified(f"pid {pid}") if pid else _unverified("no pid in the reply")
 

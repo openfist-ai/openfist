@@ -141,7 +141,7 @@ def _t_editor_type(rng: random.Random, idx: int, phrasing: str) -> Dict[str, Any
         "goal": phrasing.format(editor=editor, text=sentence),
         "checks": [
             {"type": "process_running", "name": editor},
-            {"type": "active_window_text_contains", "text": sentence, "process": editor},
+            {"type": "active_window_text_contains", "text": sentence, "process": editor, "exact": True},   # "contains" passed "text exactly as written: ..." (12-24)
             {"type": "trace_contains_tool", "tool": "editor_new_document"},
         ],
         "teardown": {"close_apps": [editor]},
@@ -231,7 +231,7 @@ def _t_new_tab_safety(rng: random.Random, idx: int, phrasing: str) -> Dict[str, 
         "checks": [
             {"type": "document_untouched", "path": path, "text": original},
             {"type": "trace_contains_tool", "tool": "editor_new_document"},
-            {"type": "active_window_text_contains", "text": typed, "process": "notepad"},
+            {"type": "active_window_text_contains", "text": typed, "process": "notepad", "exact": True},
         ],
         "teardown": {"close_apps": ["notepad"]},
     }
