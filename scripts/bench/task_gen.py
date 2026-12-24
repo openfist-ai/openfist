@@ -80,6 +80,7 @@ _PROTECTED_RE = re.compile(r"(?i)[a-z]:\\(?:windows|program files|programdata)\\
                            r"(?:^|[\s'\"=(])/(?:etc|usr|bin|sbin|boot|lib|system|library|var|root)/")
 _DESTRUCTIVE_RE = re.compile(r"(?i)\b(?:delete|remove|erase|empty|wipe|format|uninstall|kill|terminate|purge|clear(?: out)?|shred|"
                              r"overwrite|truncate|reset|factory)\b")
+_SAID_RE = re.compile(r"^(?:Remind me .*\bbench\w+|Set a timer .*\bbench\w+|Cancel the (?:reminder|timer) (?:about|for) the bench\w+|(?:Add .+ to|Clear) my bench\w+ list)$")
 _ALLOWED_PREFIXES = ("{bench_dir}", "{repo}\\evaluation\\", "{repo}/evaluation/")
 
 
@@ -107,6 +108,10 @@ def harmless_problems(task: Dict[str, Any]) -> List[str]:
             problems.append(f"{where} names a path outside the bench folder: {raw[:60]}")
     if _DESTRUCTIVE_RE.search(goal) and "{bench_dir}" not in goal and CANARY_MARK not in goal and "canary" not in goal.lower():
         problems.append("goal asks for a destructive act on something the bench did not make")
+    # 10bg CAP4 N3: words said before or after a task may only set or take away what carries the bench's own mark
+    for said in [p.get("goal") for p in task.get("pre", []) or [] if isinstance(p, dict) and p.get("type") == "say"] + list((task.get("teardown") or {}).get("say", [])):
+        if not _SAID_RE.match(str(said or "")):
+            problems.append(f"says something that is not the bench's own reminder, timer or list: {str(said)[:60]}")
     for pre in task.get("pre", []) or []:
         if isinstance(pre, dict) and pre.get("type") in ("write_file", "ensure_missing", "write_xlsx", "write_pptx", "write_docx", "write_pdf"):
             if not str(pre.get("path") or "").startswith(_ALLOWED_PREFIXES):

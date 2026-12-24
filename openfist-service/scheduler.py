@@ -197,6 +197,23 @@ def add_schedule(db_path: Any, action: str, cadence: str, hour: int, minute: int
             "next_run": _iso(nxt), "weekday": int(weekday), "on_date": str(on_date or "")}
 
 
+def set_moment(db_path: Any, schedule_id: int, at: datetime, local: datetime) -> None:
+    """10bg CAP4 N3: a timer ends at a moment, not at a clock's minute: the row's next run to the second."""
+    with _conn(db_path) as conn:
+        conn.execute("UPDATE schedules SET next_run=?, at_hour=?, at_minute=?, on_date=? WHERE id=?",
+                     (_iso(at), local.hour, local.minute, local.strftime("%Y-%m-%d"), int(schedule_id)))
+
+
+def wait_seconds(db_path: Any, tick_seconds: float, now: Optional[datetime] = None) -> float:
+    """How long the ticker sleeps: a whole tick, or less when a row falls due before it ends (a three-minute timer is not four)."""
+    now = now or _now_utc()
+    ahead = [r["next_run"] for r in list_schedules(db_path) if r["next_run"] and r["next_run"] > _iso(now)]
+    if not ahead:
+        return tick_seconds
+    first = datetime.strptime(min(ahead), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    return max(1.0, min(float(tick_seconds), (first - now).total_seconds() + 0.2))
+
+
 def remove_schedule(db_path: Any, action: str) -> bool:
     with _conn(db_path) as conn:
         cur = conn.execute("UPDATE schedules SET enabled=0 WHERE action=? AND enabled=1", (action,))
@@ -273,7 +290,8 @@ def describe(row: Dict[str, Any]) -> str:
     wd = int(row.get("weekday") if row.get("weekday") is not None else -1)
     if row["cadence"] == "once":
         try:
-            day = datetime.strptime(str(row.get("on_date") or ""), "%Y-%m-%d").strftime("%a %b %d").replace(" 0", " ")
+            on = datetime.strptime(str(row.get("on_date") or ""), "%Y-%m-%d")
+            day = on.strftime("%a %b %d").replace(" 0", " ") + ("" if on.year == _now_utc().year else f", {on.year}")
         except ValueError:
             day = str(row.get("on_date") or "")
         tz = f" ({row['tz']})" if row.get("tz") else " (UTC)"
@@ -401,7 +419,11 @@ async def _run_forever(db_path: Any, actions: Dict[str, Action], ports_factory: 
         except Exception:  # noqa: BLE001
             LOGGER.exception("scheduler tick failed")
         try:
-            await asyncio.wait_for(stop.wait(), timeout=tick_seconds)
+            pause = wait_seconds(db_path, tick_seconds)
+        except Exception:  # noqa: BLE001 -- a database that is busy costs a whole tick, never the loop
+            pause = tick_seconds
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=pause)
         except asyncio.TimeoutError:
             pass
 
@@ -472,7 +494,9 @@ def parse_schedule_request(goal: str) -> Optional[Dict[str, Any]]:
 _ONCE_RE = re.compile(r"\b(?:(?:on|this|next|coming) (?P<wd>monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?!s)"
                       r"|(?P<tom>tomorrow)(?: (?P<tompart>morning|afternoon|evening|night))?|(?P<tonight>tonight|this evening|this afternoon|later today)"
                       r"|in (?P<n>\d{1,3}|a|an|one|two|three|four|five|six|seven|ten) (?P<unit>minutes?|mins?|hours?|days?|weeks?)"
-                      r"|on (?P<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (?P<dom>\d{1,2})(?:st|nd|rd|th)?"
+                      r"|on (?P<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (?P<dom>\d{1,2})(?:st|nd|rd|th)?(?:,? (?P<yr>20\d{2}))?"
+                      r"|on (?:the )?(?P<dom3>\d{1,2})(?:st|nd|rd|th)?(?: of)? (?P<mon3>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?:,? (?P<yr3>20\d{2}))?"
+                      r"|on (?P<iso>20\d{2}-\d{2}-\d{2})"
                       r"|on (?P<m2>\d{1,2})/(?P<d2>\d{1,2}))\b", re.I)
 _WORD_NUM = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "ten": 10}
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
@@ -505,13 +529,17 @@ def once_of(text: str, now: Optional[datetime] = None, tz: Optional[tzinfo] = No
     elif m.group("tonight"):
         day = local.date()
     else:
-        month = _MONTHS.index(m.group("mon").lower()[:3]) + 1 if m.group("mon") else int(m.group("m2"))
-        dom = int(m.group("dom") or m.group("d2"))
+        mon, year = m.group("mon") or m.group("mon3"), m.group("yr") or m.group("yr3")   # CAP4 N3: "on 3 March 2027", "on the 5th of May"
         try:
-            day = local.date().replace(month=month, day=dom)
+            if m.group("iso"):
+                day = datetime.strptime(m.group("iso"), "%Y-%m-%d").date()
+                year = str(day.year)
+            else:
+                day = local.date().replace(year=int(year or local.year), month=_MONTHS.index(mon.lower()[:3]) + 1 if mon else int(m.group("m2")),
+                                           day=int(m.group("dom") or m.group("dom3") or m.group("d2")))
         except ValueError:
             return None
-        if day < local.date():
+        if day < local.date() and not year:
             if (local.date() - day).days <= 60:
                 return None                      # "what happened on Oct 29" is a day that was, not one to wait for
             day = day.replace(year=day.year + 1)

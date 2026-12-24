@@ -705,6 +705,10 @@ def run_pre(step: Dict[str, Any], bench_dir: Path) -> None:
             raise SystemExit(f"refusing pre.write_pdf outside the bench folder: {p}")
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(pdf_minimal(step.get("lines") or []))
+    elif step["type"] == "say":                                           # 10bg CAP4 N3: what he asked before (a reminder, a list)
+        said, _wall, late = run_agent(sub(step["goal"], bench_dir), 60)
+        if late or said.get("status") in ("error", "timeout"):
+            print(f"       setup said and not answered: {step['goal'][:80]}", flush=True)
     elif step["type"] == "write_docx":                                    # 10bg CAP4 N2: by the host's own writer
         p = Path(sub(step["path"], bench_dir))
         if not _bench_owned(p, bench_dir):
@@ -953,6 +957,9 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                     for ok, d in checks:
                         if not ok:
                             print(f"       check failed: {d[:160]}", flush=True)
+                for goal in (task.get("teardown") or {}).get("say", []):    # 10bg CAP4 N3: the reminder or the list it made goes, whatever the result
+                    gone, _wall, _late = run_agent(sub(goal, bench_dir), 60)
+                    row.setdefault("teardown_said", []).append(str(gone.get("final_response") or "")[:160])
                 stayed: List[str] = []
                 for app in (task.get("teardown") or {}).get("close_apps", []):
                     close_app(app, suite_before)

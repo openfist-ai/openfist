@@ -81,6 +81,9 @@ import office_docs  # noqa: E402
 import own_files  # noqa: E402
 import own_docs  # noqa: E402
 import date_sums  # noqa: E402
+import named_files  # noqa: E402
+import own_lists  # noqa: E402
+import reminders  # noqa: E402
 import table_ask  # noqa: E402
 import kill_switch  # noqa: E402
 import corrections  # noqa: E402
@@ -164,6 +167,9 @@ EXTRACTED = {
     "own_files": [],
     "own_docs": [],
     "date_sums": [],
+    "named_files": [],
+    "own_lists": [],
+    "reminders": [],
     "table_ask": [],
     "kill_switch": [],
     "corrections": [],

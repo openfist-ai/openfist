@@ -17,7 +17,7 @@ colorama==0.4.6 ; sys_platform == 'win32'
     # via
     #   pytest
     #   qrcode
-comtypes==1.5.0 ; sys_platform == 'win32'
+comtypes==1.5.1 ; sys_platform == 'win32'
     # via uiautomation
 fastapi==0.116.1
     # via
@@ -37,7 +37,7 @@ httpx==0.28.1
     #   -r host-control-agent/requirements.txt
     #   -r openfist-runner/requirements.txt
     #   -r openfist-service/requirements.txt
-idna==3.21
+idna==3.22
     # via
     #   anyio
     #   httpx
@@ -72,7 +72,7 @@ pyee==13.0.1
     # via playwright
 pygetwindow==0.0.9
     # via pyautogui
-pygments==2.21.0
+pygments==2.21.1
     # via pytest
 pymsgbox==2.0.1
     # via pyautogui
@@ -85,7 +85,7 @@ pyobjc-framework-cocoa==13.1 ; sys_platform == 'darwin'
     # via pyobjc-framework-quartz
 pyobjc-framework-quartz==13.1 ; sys_platform == 'darwin'
     # via pyautogui
-pypdf==7.3.1
+pypdf==7.4.2
     # via
     #   -r host-control-agent/requirements.txt
     #   -r openfist-service/requirements.txt
@@ -99,7 +99,7 @@ pytest==9.2.0
     # via -r tests/requirements.txt
 python-docx==1.2.0
     # via -r openfist-service/requirements.txt
-python-multipart==0.0.34
+python-multipart==0.0.37
     # via -r openfist-service/requirements.txt
 python3-xlib==0.15 ; sys_platform == 'linux'
     # via

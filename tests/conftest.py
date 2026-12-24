@@ -307,18 +307,6 @@ def _night_runs_hands_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _night_never_trains(monkeypatch):
-    """10bh LU6: the night's Python step ends with a real training run. Found 12-22: the suite the night runs on a new
-    package set called that step with everything faked but this, inside the night window, so the tests emptied the card
-    and trained on it. No test reaches it through loop.py; the pass's own tests call train_night with their fakes."""
-    mod = sys.modules.get("loop")
-    if mod is not None and hasattr(mod, "training_step"):
-        monkeypatch.setattr(mod, "training_step", lambda log, dry_run, yield_to_owner=True: {
-            "command": "training", "state": "skipped", "summary": "tests never train"})
-    yield
-
-
-@pytest.fixture(autouse=True)
 def _bench_leftovers_on_fakes(monkeypatch, tmp_path_factory):
     """10bk NT2: the bench's teardown and sweep (scripts/bench/leftovers.py) kill processes and delete Notepad's saved
     tabs. No test reaches the real ones: every test gets an empty Notepad folder, its own ledger, no processes and a

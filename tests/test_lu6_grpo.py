@@ -286,6 +286,7 @@ def test_the_worker_is_offline_and_the_model_is_pinned():
 
 
 def test_the_suite_never_trains():
-    """12-22: the night's own test run trained on the card twice (the Python step's tests faked all but this)."""
+    """12-22: the night's own test run trained on the card twice (the Python step's tests faked all but this). 12-23: the step
+    itself refuses under pytest: this file run alone had reached the real one, past a fixture that needed `loop` imported first."""
     import loop
     assert loop.training_step(lambda m: None, False) == {"command": "training", "state": "skipped", "summary": "tests never train"}

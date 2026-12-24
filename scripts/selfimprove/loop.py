@@ -1385,6 +1385,8 @@ def cmd_python(args: argparse.Namespace) -> int:
 def training_step(log: Callable[[str], None], dry_run: bool, yield_to_owner: bool = True) -> Dict[str, Any]:
     """10bh LU6 (b): one GRPO run on what the code has decided (train_night.py holds its guards). The adapter it leaves
     is used by nothing until LU6 (c)'s gate."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):      # 12-23: a fixture did this, and missed a test that imported this file itself; children inherit it
+        return {"command": "training", "state": "skipped", "summary": "tests never train"}
     try:
         import train_night  # beside this file, a protected path
         out = train_night.night_step(sys.modules[__name__], log, dry_run=dry_run, yield_to_owner=yield_to_owner)

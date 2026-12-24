@@ -36,7 +36,7 @@ httpx==0.28.1
     # via
     #   -c locks/host-py3.13.txt
     #   -r openfist-runner/requirements.txt
-idna==3.21
+idna==3.22
     # via
     #   -c locks/host-py3.13.txt
     #   anyio

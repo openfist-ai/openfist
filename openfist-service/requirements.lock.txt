@@ -40,7 +40,7 @@ httpx==0.28.1
     # via
     #   -c locks/host-py3.13.txt
     #   -r openfist-service/requirements.txt
-idna==3.21
+idna==3.22
     # via
     #   -c locks/host-py3.13.txt
     #   anyio
@@ -58,7 +58,7 @@ pydantic-core==2.33.2
     # via
     #   -c locks/host-py3.13.txt
     #   pydantic
-pypdf==7.3.1
+pypdf==7.4.2
     # via
     #   -c locks/host-py3.13.txt
     #   -r openfist-service/requirements.txt
@@ -66,7 +66,7 @@ python-docx==1.2.0
     # via
     #   -c locks/host-py3.13.txt
     #   -r openfist-service/requirements.txt
-python-multipart==0.0.34
+python-multipart==0.0.37
     # via
     #   -c locks/host-py3.13.txt
     #   -r openfist-service/requirements.txt

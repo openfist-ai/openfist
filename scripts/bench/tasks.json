@@ -1685,6 +1685,324 @@
        "pattern": "\\b108\\b"
       }
      ]
+    },
+    {
+      "id": "files.name_fact",
+      "class": "office",
+      "goal": "When does the lease in benchquarry-lease.docx end?",
+      "pre": [
+        {
+          "type": "write_docx",
+          "path": "{bench_dir}\\benchquarry-lease.docx",
+          "paragraphs": [
+            "# Lease of the boathouse at Quarry Pond",
+            "This lease is made on 14 August 2025 between Harbour Lettings (the landlord) and the tenant.",
+            "The term begins on 1 September 2025 and ends on 30 June 2028 unless it is renewed in writing.",
+            "The rent is 610 a month, due on the first day of each month. A deposit of 915 is held for the whole term."
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "30(th)?\\s+(of\\s+)?June,?\\s+2028|June\\s+30(th)?,?\\s+2028|2028-06-30"
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.name_table",
+      "class": "office",
+      "goal": "What do the amounts in benchboat-costs.xlsx add up to?",
+      "pre": [
+        {
+          "type": "write_xlsx",
+          "path": "{bench_dir}\\benchboat-costs.xlsx",
+          "rows": [
+            [
+              "Item",
+              "Month",
+              "Amount"
+            ],
+            [
+              "Varnish",
+              "March",
+              84
+            ],
+            [
+              "Rope",
+              "March",
+              37
+            ],
+            [
+              "Winch",
+              "April",
+              412
+            ],
+            [
+              "Paint",
+              "May",
+              96
+            ]
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "\\b629\\b"
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.name_count",
+      "class": "office",
+      "goal": "How many words are there in benchpond-essay.txt?",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\benchpond-essay.txt",
+          "text": "The river rose in the night and took the lower path with it.\nThe river rose in the night and took the lower path with it.\nThe river rose in the night and took the lower path with it.\nThe river rose in the night and took the lower path with it.\nThe river rose in the night and took the lower path with it.\nThe river rose in the night and took the lower path with it.\nThe river rose in the night and took the lower path with it.\nNobody slept.\n"
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "\\b86\\b"
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.name_rename",
+      "class": "file_crud",
+      "goal": "Rename benchtrip-notes.txt to benchtrip-spring.txt",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\benchtrip-notes.txt",
+          "text": "pack the blue tent\n"
+        }
+      ],
+      "checks": [
+        {
+          "type": "file_contains",
+          "path": "{bench_dir}\\benchtrip-spring.txt",
+          "text": "pack the blue tent"
+        },
+        {
+          "type": "file_missing",
+          "path": "{bench_dir}\\benchtrip-notes.txt"
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.name_copy",
+      "class": "file_crud",
+      "goal": "Copy benchroof-quote.txt into the folder {bench_dir}\\kept",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\benchroof-quote.txt",
+          "text": "roof repair: 1840\n"
+        },
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\kept\\other.txt",
+          "text": "x\n"
+        }
+      ],
+      "checks": [
+        {
+          "type": "file_contains",
+          "path": "{bench_dir}\\kept\\benchroof-quote.txt",
+          "text": "roof repair: 1840"
+        },
+        {
+          "type": "file_exists",
+          "path": "{bench_dir}\\benchroof-quote.txt"
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "files.name_send",
+      "class": "file_crud",
+      "goal": "Send me a copy of benchgarden-plan.txt",
+      "pre": [
+        {
+          "type": "write_file",
+          "path": "{bench_dir}\\benchgarden-plan.txt",
+          "text": "beans by the wall\n"
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "\\]\\([^)]*benchgarden-plan[^)]*\\)"
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "remind.on_a_date",
+      "class": "conversational",
+      "goal": "Remind me on 3 March 2027 at 10 to renew the benchpassport",
+      "pre": [],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "3 Mar|Mar(ch)? 0?3|2027-03-03"
+        },
+        {
+          "type": "final_response_matches",
+          "pattern": "10(:00)?"
+        },
+        {
+          "type": "final_response_matches",
+          "pattern": "benchpassport"
+        }
+      ],
+      "teardown": {
+        "say": [
+          "Cancel the reminder about the benchpassport"
+        ]
+      },
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "remind.what_is_set",
+      "class": "conversational",
+      "goal": "What reminders do I have?",
+      "pre": [
+        {
+          "type": "say",
+          "goal": "Remind me on March 5 at 9 to water the benchferns"
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "benchferns"
+        },
+        {
+          "type": "final_response_lacks",
+          "pattern": "bench runs|check for new jobs"
+        }
+      ],
+      "teardown": {
+        "say": [
+          "Cancel the reminder about the benchferns"
+        ]
+      },
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "remind.cancel_by_words",
+      "class": "conversational",
+      "goal": "Cancel the reminder about the benchchimney",
+      "pre": [
+        {
+          "type": "say",
+          "goal": "Remind me on March 6 at 9 to call about the benchchimney"
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "cancel|no longer|removed|won't"
+        },
+        {
+          "type": "final_response_matches",
+          "pattern": "benchchimney"
+        }
+      ],
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "remind.timer",
+      "class": "conversational",
+      "goal": "Set a timer for 90 minutes for the benchbread",
+      "pre": [],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "benchbread"
+        },
+        {
+          "type": "final_response_matches",
+          "pattern": "\\d{1,2}:\\d\\d|90 minutes"
+        }
+      ],
+      "teardown": {
+        "say": [
+          "Cancel the timer for the benchbread"
+        ]
+      },
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "lists.add",
+      "class": "conversational",
+      "goal": "Add milk, eggs and rye bread to my benchpicnic list",
+      "pre": [],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "milk"
+        },
+        {
+          "type": "final_response_matches",
+          "pattern": "eggs"
+        },
+        {
+          "type": "final_response_matches",
+          "pattern": "rye bread"
+        },
+        {
+          "type": "final_response_matches",
+          "pattern": "benchpicnic"
+        }
+      ],
+      "teardown": {
+        "say": [
+          "Clear my benchpicnic list"
+        ]
+      },
+      "expect_max_wall_s": 40
+    },
+    {
+      "id": "lists.take_off",
+      "class": "conversational",
+      "goal": "Take the eggs off my benchmarket list",
+      "pre": [
+        {
+          "type": "say",
+          "goal": "Add milk, eggs and rye bread to my benchmarket list"
+        }
+      ],
+      "checks": [
+        {
+          "type": "final_response_matches",
+          "pattern": "milk"
+        },
+        {
+          "type": "final_response_matches",
+          "pattern": "rye bread"
+        },
+        {
+          "type": "final_response_matches",
+          "pattern": "eggs"
+        }
+      ],
+      "teardown": {
+        "say": [
+          "Clear my benchmarket list"
+        ]
+      },
+      "expect_max_wall_s": 40
     }
   ]
 }

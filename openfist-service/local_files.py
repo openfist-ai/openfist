@@ -51,6 +51,8 @@ _FIND_VERB_REGEX = re.compile(
     r"(?:find|locate|look\s+for|search\s+for|search|get|fetch|grab|send|copy|give|show|open|where\s+is|where's|pull\s+up)\b",
     re.IGNORECASE,
 )
+NEAR_ROOTS = ("documents", "desktop", "downloads", "pictures", "videos", "music", "host-files")     # his own, and OpenFist's folder
+_WHOLE_NAME_REGEX = re.compile(r"[\w)-]\.(?:[a-z]{2,5}|mp[34]|m4[av]|7z)\b", re.IGNORECASE)
 _DELIVER_REGEX = re.compile(
     r"(?:\bsend\s+(?:me|it|a\s+copy|the\s+file|the\s+pdf)\b|\bcopy\s+(?:of\s+it\s+)?to\s+me\b|\ba\s+copy\b|"
     r"\bgive\s+(?:it\s+to\s+)?me\b|\battach\b|\bdownload\b|\bshare\s+it\b|\bget\s+me\b)",
@@ -238,6 +240,10 @@ def compile_local_file_search(goal: str, host_tools_set: set,
         },
         "capture": {"read_back_key": "file_search"},
     }]
+    if parsed["deliver"] and parsed["query"] and not parsed["roots"] and _WHOLE_NAME_REGEX.search(goal):
+        # 10bg CAP4 N3: a copy of one file told by its whole name: his own folders first (3 s), everywhere (18 s) only when it is not there
+        near = dict(steps[0], args={**steps[0]["args"], "roots": list(NEAR_ROOTS)})
+        steps = [near, dict(steps[0], when={"context_empty": "file_search.matches"})]
     if parsed["deliver"] and "file_fetch" in host_tools_set:
         steps.append({
             "tool": "__deliver_host_file__",

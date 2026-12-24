@@ -48,6 +48,8 @@ install update upgrade remove delete move copy rename edit fix debug test deploy
 what why how when where who which whose whom is are does do can could would should will
 help please remember forget learn teach remind schedule set turn enable disable change
 """.split())
+# 10bg CAP4 N3 (run 1914): "Cancel the reminder about the chimney" was small talk, and answered "Done". An order opens with its verb.
+_ORDER_WORDS = frozenset("cancel add put take clear empty cross tick unschedule snooze zip sort merge combine join split order buy book call pay reply mute unmute lock restore undo".split())
 _INTERROGATIVES = frozenset("what why how when where who which whose whom is are does do can could would should will".split())
 _SMALL_TALK_MAX_WORDS = 6
 
@@ -88,7 +90,7 @@ def detect_conversational_goal(goal: str) -> bool:
         return False
     # An interrogative in the middle of a statement ("so that's how it goes") is not a question;
     # one that opens the sentence ("how do I ...") is.
-    if words[0] in _INTERROGATIVES:
+    if words[0] in _INTERROGATIVES or (words[0] in _ORDER_WORDS and words[1:2] not in (["care"], ["it"], ["your"], ["that"])):
         return False
     if any(w in _ACTION_WORDS and w not in _INTERROGATIVES for w in words):
         return False
