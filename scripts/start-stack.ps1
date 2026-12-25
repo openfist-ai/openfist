@@ -9,7 +9,8 @@ param(
     [switch]$Native,
     [switch]$NoNativeFallback,
     # 11bq: force the native service + runner to restart even when their build is current
-    # (a stale build restarts on its own). Compose always re-creates, so this is native-only.
+    # (a stale build restarts on its own). Compose re-creates at any other hour; inside the night
+    # window (OPENFIST_QUEUE_QUIET_HOURS) it only starts what is down, unless this asks for it all.
     [switch]$Restart
 )
 
@@ -585,7 +586,13 @@ function Ensure-NativeLlm {
         if (-not (Wait-Http -Url "http://127.0.0.1:11434/api/version" -Seconds 60 -Label "native ollama")) { return }
     }
     $model = Get-EnvValueFromFile -Key "OLLAMA_MODEL" -Default "gemma4"
-    $listed = @(& $script:nativeLlm list 2>$null | Select-Object -Skip 1 | ForEach-Object { ($_ -split '\s+')[0] })
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"      # a line on ollama's stderr is not a failure here
+    try {
+        $listed = @(& $script:nativeLlm list 2>$null | Select-Object -Skip 1 | ForEach-Object { ($_ -split '\s+')[0] })
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
     if (-not ($listed -contains $model -or $listed -contains "$($model):latest")) {
         Write-Host "[llm] pulling $model into this PC's Ollama in the background (log: evaluation\native-ollama-pull.log)"
         Start-Hidden -Exe $script:nativeLlm -Arguments @("pull", $model) -Environment @{} -LogName "native-ollama-pull" -WorkDir $rootDir
@@ -1412,6 +1419,40 @@ if (-not $composeMode) {
 
 $gpuComposeIncluded = ($composeFileArgs -contains "docker-compose.gpu.yml") -or ($composeFileArgs -contains "docker-compose.wsl2-gpu.yml")
 
+function Invoke-Compose {
+    # Docker writes its normal progress to stderr. With this script's output sent to a file (the daily task's `*>`),
+    # Windows PowerShell turns each stderr line into an error record, and "Stop" ended the start at the first one:
+    # "[build] Building images", exit 1, every night (found 2026-12-24). So compose runs under "Continue", both streams
+    # are written as plain lines, and the exit code alone says how it went. Nothing but that code is returned: compose's
+    # own stdout in the caller's return value would make a failed build count as a success.
+    param([string]$Exe, [string[]]$Arguments)
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Exe @Arguments 2>&1 | ForEach-Object {
+            if ($_ -is [System.Management.Automation.ErrorRecord]) { Write-Host "$($_.TargetObject)" } else { Write-Host "$_" }
+        }
+        return [int]$LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+}
+
+function Test-NightWindow {
+    # The hours OpenFist's own night works in: the same setting, default and rules as host-control-agent/queue_runs.py.
+    param([datetime]$Now = (Get-Date))
+    $pattern = '^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$'
+    $spec = "$(Get-EnvValueFromFile -Key "OPENFIST_QUEUE_QUIET_HOURS" -Default "01:30-06:30")".Trim()
+    if ($spec -eq "off") { return $false }
+    if ($spec -notmatch $pattern) { $spec = "01:30-06:30" }
+    $null = $spec -match $pattern
+    $from = [int]$Matches[1] * 60 + [int]$Matches[2]
+    $to = [int]$Matches[3] * 60 + [int]$Matches[4]
+    $at = $Now.Hour * 60 + $Now.Minute
+    if ($from -le $to) { return ($at -ge $from -and $at -lt $to) }
+    return ($at -ge $from -or $at -lt $to)
+}
+
 function Invoke-ComposeBuild {
     param(
         [string[]]$FileArgs,
@@ -1422,8 +1463,7 @@ function Invoke-ComposeBuild {
     $buildStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
     if ($composeMode -eq "plugin") {
-        docker compose @FileArgs @BuildArgs
-        if ($LASTEXITCODE -eq 0) {
+        if ((Invoke-Compose -Exe "docker" -Arguments (@("compose") + $FileArgs + $BuildArgs)) -eq 0) {
             Write-Host "[build] All images built in $([int]$buildStopwatch.Elapsed.TotalSeconds)s."
             return $true
         }
@@ -1431,16 +1471,14 @@ function Invoke-ComposeBuild {
         $dockerComposeCmd = Get-Command docker-compose -ErrorAction SilentlyContinue
         if ($dockerComposeCmd) {
             Write-Host "[warn] 'docker compose' build failed; retrying with 'docker-compose'..."
-            docker-compose @FileArgs @BuildArgs
-            if ($LASTEXITCODE -eq 0) {
+            if ((Invoke-Compose -Exe "docker-compose" -Arguments ($FileArgs + $BuildArgs)) -eq 0) {
                 Write-Host "[build] All images built in $([int]$buildStopwatch.Elapsed.TotalSeconds)s."
                 return $true
             }
         }
         return $false
     } else {
-        docker-compose @FileArgs @BuildArgs
-        if ($LASTEXITCODE -eq 0) {
+        if ((Invoke-Compose -Exe "docker-compose" -Arguments ($FileArgs + $BuildArgs)) -eq 0) {
             Write-Host "[build] All images built in $([int]$buildStopwatch.Elapsed.TotalSeconds)s."
             return $true
         }
@@ -1455,24 +1493,30 @@ function Invoke-ComposeUp {
     )
 
     if ($composeMode -eq "plugin") {
-        docker compose @FileArgs @UpArgs
-        if ($LASTEXITCODE -eq 0) { return $true }
+        if ((Invoke-Compose -Exe "docker" -Arguments (@("compose") + $FileArgs + $UpArgs)) -eq 0) { return $true }
 
         $dockerComposeCmd = Get-Command docker-compose -ErrorAction SilentlyContinue
         if ($dockerComposeCmd) {
             Write-Host "[warn] 'docker compose' failed; retrying with 'docker-compose'..."
-            docker-compose @FileArgs @UpArgs
-            if ($LASTEXITCODE -eq 0) { return $true }
+            if ((Invoke-Compose -Exe "docker-compose" -Arguments ($FileArgs + $UpArgs)) -eq 0) { return $true }
         }
         return $false
     } else {
-        docker-compose @FileArgs @UpArgs
-        return ($LASTEXITCODE -eq 0)
+        return ((Invoke-Compose -Exe "docker-compose" -Arguments ($FileArgs + $UpArgs)) -eq 0)
     }
 }
 
-# Build images first with streaming progress, then start containers
-$buildSuccess = Invoke-ComposeBuild -FileArgs $composeFileArgs -BuildArgs $composeBuildArgs
+# A start inside the night window (the daily 2:00 task) brings up what is down and leaves what runs alone: a rebuild
+# there would recreate the containers under OpenFist's own night. -Restart asks for the full start at any hour.
+$nightStart = (Test-NightWindow) -and -not $Restart
+if ($nightStart) {
+    Write-Host "[info] the night window: no rebuild, and running containers are left alone (-Restart does the full start)"
+    $composeUpArgs = @("up", "-d", "--no-recreate")
+    $buildSuccess = $true
+} else {
+    # Build images first with streaming progress, then start containers
+    $buildSuccess = Invoke-ComposeBuild -FileArgs $composeFileArgs -BuildArgs $composeBuildArgs
+}
 
 if (-not $buildSuccess -and $gpuComposeIncluded) {
     Write-Host "[warn] GPU compose build failed. Retrying without GPU overlay..."
@@ -1510,9 +1554,15 @@ if (-not $success) {
 
 # 11dn: switched off, a metasearch container left from when it was on does not keep running.
 if (-not (@(Get-SearchProfileArgs) -contains "search")) {
-    if (docker ps -a --filter "name=^openfist-search$" --format "{{.Names}}" 2>$null) {
-        Write-Host "[search] OPENFIST_SEARCH_BACKEND is off -> removing the metasearch container"
-        docker rm -f openfist-search 2>&1 | Out-Null
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"      # a warning on docker's stderr is not a failure here
+    try {
+        if (docker ps -a --filter "name=^openfist-search$" --format "{{.Names}}" 2>$null) {
+            Write-Host "[search] OPENFIST_SEARCH_BACKEND is off -> removing the metasearch container"
+            docker rm -f openfist-search 2>&1 | Out-Null
+        }
+    } finally {
+        $ErrorActionPreference = $previousPreference
     }
 }
 
