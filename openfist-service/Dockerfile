@@ -1,6 +1,6 @@
 # 11ga PU4: an exact patch, like a lock pins a package; the night moves it only after the images rebuilt from it
 # pass the bench (scripts/pybase.py)
-FROM python:3.11.18-slim
+FROM python:3.13.18-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
