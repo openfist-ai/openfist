@@ -144,6 +144,19 @@ def test_a_guard_refusal_is_not_reported_as_a_planner_problem():
     assert triage.classify(row)["category"] == "guard_blocked"
 
 
+def test_a_right_answer_that_came_late_is_nobodys_mistake():
+    """12-25: 44 s of 40 allowed was read as the verifier's mistake, and the night raised a verifier setting for it."""
+    late = {"ok": False, "detail": "wall 44.6s > expected max 40s"}
+    row = _row(verifier={"accepted": True}, checks=[{"ok": True, "detail": "x"}, late], trace=[{"action": "run_tool", "tool": "named_files"}])
+    assert triage.classify(row)["category"] == "too_slow"
+    row["checks"].append({"ok": False, "detail": "file report.txt missing"})
+    assert triage.classify(row)["category"] == "verifier_miscall"
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "openfist-service"))
+    import self_improve as si
+    late_only = [{"task": "t", "category": "too_slow", "determinism": "always"}]
+    assert si.propose(late_only, si.current_settings({})) == [] and si.unanswered(late_only, []) == []
+
+
 def test_wrong_argument_names_are_their_own_category():
     row = _row(trace=[{"action": "run_tool", "tool": "file_update",
                        "tool_result": {"ok": False, "error": "path is required"}}])
@@ -207,7 +220,7 @@ def test_every_category_carries_a_meaning_and_a_place_to_look():
         assert isinstance(rank, int) and meaning and where
     used = {"server_error", "host_agent_error", "guard_blocked", "tool_arg_shape", "timeout",
             "planner_loop", "perception_gap", "verifier_miscall", "skill_regression",
-            "no_action_taken", "wrong_content", "unknown", "other_lane"}   # 10au D3R: a run that left the local road
+            "no_action_taken", "wrong_content", "unknown", "too_slow", "other_lane"}   # 10au D3R: a run that left the local road
     assert used == set(triage.CATEGORIES)
 
 

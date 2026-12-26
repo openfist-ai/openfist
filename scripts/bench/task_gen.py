@@ -40,6 +40,7 @@ CHECK_VOCAB = {
     "open_document_contains",          # 10bh LU5 (e1): the document that is open, unsaved changes too
     "final_response_lacks", "file_under", "pdf_text_contains",      # 10bg CAP4 N2
     "picture", "pdf_pages", "pdf_folder_words",                      # 10bg CAP4 N4
+    "sheet_rows", "sheet_chart", "office_text_lacks",                 # 10bg CAP4 N5
 }
 TEXT_BEARING = {
     "active_window_text_contains", "file_contains", "final_response_contains",

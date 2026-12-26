@@ -139,6 +139,7 @@ import verdict_logprob  # 11fj.3 (P6): one verdict call that reads P(PASS) from 
 import prompt_reuse  # 11fj.2 (G1): how much of each task step's prompt is the previous step's, measured
 import own_files  # 10bg CAP4 N1: everyday work on the files he names; a route that does not touch them is not taken
 import own_media  # 10bg CAP4 N4: his pictures and PDFs, changed into new files by code
+import own_sheets  # 10bg CAP4 N5: his spreadsheets and Word files, changed on a copy that is read back first
 import own_docs  # 10bg CAP4 N2: a question about a document he names, answered from words that are in it
 import date_sums  # 10bg CAP4 N2: days between dates, by the calendar
 import named_files  # 10bg CAP4 N3: a file told by its name, found and then worked on
@@ -2954,7 +2955,7 @@ def owner_ports(tool_timeout_seconds: int = 60) -> "credential_gate.Ports":
         execute_owner_tool=owner_lane_execute_tool, execute_on_machine=fleet_execute_tool, is_sign_in=detect_sign_in_challenge)
 
 
-DELEGATED_STEPS = {"__clauses__": _desktop_clauses.run_step, browser_clauses.STEP: browser_clauses.run_step, "__permissions__": permissions.run_step, "__everyday__": everyday.run_step, "__office__": office_docs.run_step, own_files.STEP: own_files.run_step, own_docs.STEP: own_docs.run_step, own_media.STEP: own_media.run_step, date_sums.STEP: date_sums.run_step, named_files.STEP: named_files.run_step, own_lists.STEP: own_lists.run_step, reminders.STEP: reminders.run_step, "__kill_switch__": kill_switch.run_step, "__corrections__": corrections.run_step, "__prompt_reuse__": prompt_reuse.run_step, "__model_pins__": model_pins.run_step, "__lessons__": lessons.run_step, "__screen_text__": screen_reading.run_step, "__watch__": watching.run_step, "__forge__": forge_worker.run_step, "__distill__": distill.run_step, "__content_find__": content_find.run_step, "__doc_memory__": doc_memory.run_step, "__remote_restart__": credential_gate.run_step, "__job_apply__": job_apply.run_step, "__job_assist__": job_assist.run_step, "__job_outcomes__": job_outcomes.run_step,
+DELEGATED_STEPS = {"__clauses__": _desktop_clauses.run_step, browser_clauses.STEP: browser_clauses.run_step, "__permissions__": permissions.run_step, "__everyday__": everyday.run_step, "__office__": office_docs.run_step, own_files.STEP: own_files.run_step, own_docs.STEP: own_docs.run_step, own_media.STEP: own_media.run_step, own_sheets.STEP: own_sheets.run_step, date_sums.STEP: date_sums.run_step, named_files.STEP: named_files.run_step, own_lists.STEP: own_lists.run_step, reminders.STEP: reminders.run_step, "__kill_switch__": kill_switch.run_step, "__corrections__": corrections.run_step, "__prompt_reuse__": prompt_reuse.run_step, "__model_pins__": model_pins.run_step, "__lessons__": lessons.run_step, "__screen_text__": screen_reading.run_step, "__watch__": watching.run_step, "__forge__": forge_worker.run_step, "__distill__": distill.run_step, "__content_find__": content_find.run_step, "__doc_memory__": doc_memory.run_step, "__remote_restart__": credential_gate.run_step, "__job_apply__": job_apply.run_step, "__job_assist__": job_assist.run_step, "__job_outcomes__": job_outcomes.run_step,
                    "__job_mail__": job_mail.run_step, "__schedule__": scheduler.run_step, "__ledger__": ledger.run_step, "__brief__": brief.run_step, "__janitor__": janitor.run_step, "__triggers__": triggers.run_step, "__netdiag__": netdiag.run_step, "__gpu__": gpu_courtesy.run_step, "__gpu_fit__": gpu_fit.run_step, "__selfperf__": selfperf.run_step, "__self_loop__": self_loop.run_step, "__flightlog__": flightlog.run_step, "__reliability__": reliability.run_step, "__mod_watch__": mod_watch.run_step, "__recorder__": recorder.run_step, "__semantic__": semantic_index.run_step, "__channel__": channel.run_step, "__cloud__": cloud_lane.run_step, "__discord__": community_discord.run_step, "__compose__": deliverable.run_step, "__feeds__": feeds.run_step, "__fleet__": fleet.run_step, "__tasks__": tasks.run_step, "__catalog_refresh__": catalog_refresh.run_step, "__activity__": activity.run_step, "__job_queue__": lambda step, wf, **kw: job_discovery.run_step(step, wf, apply_one=job_apply.apply_to_job, **kw)}
 SCHEDULED_ACTIONS = {"job.discover": job_discovery.discover_scheduled, "job.mail_sync": job_mail.sync_scheduled, "brief.daily": brief.brief_scheduled, "janitor.plan": janitor.plan_action, "notify": triggers.notify_action, "bench.nightly": reliability.bench_scheduled, "mod.watch": mod_watch.watch_scheduled, "feed.poll": feeds.poll_scheduled, "task.start": tasks.start_scheduled, "remind": scheduler.remind_scheduled, "perf.review": selfperf.review_scheduled, "improve.nightly": self_loop.improve_scheduled}   # 11bz..11cf: the only things a schedule or a trigger can run
 _SCHEDULER: Dict[str, Any] = {"stop": None, "task": None}   # the Event is made at start-up: no loop at import (py3.9)
@@ -13562,6 +13563,9 @@ async def verify_agent_completion(
 
     _tool_steps = [t for t in trace if isinstance(t, dict) and t.get("action") in {"run_tool", "run_command", "run_tools_parallel", "operator", "host_fast_path"}]
 
+    if own_machine.false_limit(final_response, goal, trace):   # 10bm NL1: the preflight said the opposite
+        return {"accepted": False, "confidence": 0.0, "completion_criteria_met": False, "critique": own_machine.LIMIT_CRITIQUE, "revised_response": "",
+                "source": "false_limit", "task_class": safe_task_class, "min_confidence_required": min_confidence}
     # A promise to act is not a result, and no number of model votes can turn one into one. Run 156
     # spent six gemma verdict votes on two narrations before the task-class gate rejected them
     # anyway -- the gate was already unmeetable the moment the answer said "I will". Reject it
@@ -18736,6 +18740,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
 
     def build_response() -> Dict[str, Any]:
         nonlocal final_response
+        final_response = own_machine.last_word(final_response, goal, trace, verifier_result)   # 10bm NL1: no return says "I can't reach your PC"
         attach_trace_alignment_metadata(trace, run_context_token, contract_id)
         response_evidence_blocks = trace_evidence_blocks or build_trace_evidence_blocks(trace)
         response_criteria_mapping = completion_criteria_mapping or build_completion_criteria_mapping(
@@ -19080,15 +19085,17 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                 final_response = str(_conv_data.get("message", {}).get("content", "") or "").strip()
             except Exception:
                 final_response = "Hello! I'm ready to help. What can I do for you?"
-            trace.append({"step": 1, "action": "respond", "response": final_response})
-            append_memory("agent_final_response", final_response)
-            emit_agent_event(
-                run_id=run_id,
-                event_type="run_complete",
-                text="Conversational fast-path completed.",
-                metadata={"response_preview": final_response[:100]},
-            )
-            return build_response()
+            if not own_machine.false_limit(final_response, goal, reachable=bool(agent_host_tools())):   # 10bm NL1: else the pipeline and its tools take it
+                trace.append({"step": 1, "action": "respond", "response": final_response})
+                append_memory("agent_final_response", final_response)
+                emit_agent_event(
+                    run_id=run_id,
+                    event_type="run_complete",
+                    text="Conversational fast-path completed.",
+                    metadata={"response_preview": final_response[:100]},
+                )
+                return build_response()
+            final_response = ""
 
         # --- 11fs D3: a code change on Claude, in one of his projects: Claude Code in a worktree, never merged ---
         if not resume_source_state and not _owner_phrase and claude_code_lane.wanted(get_observability_context(), goal):
@@ -19457,8 +19464,8 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             render_learned=_skills.render_workflow,
             host_tools=host_tools_set,
             metrics=metrics_increment,
-            uncovered=lambda wf: own_files.untouched(wf, _route_goal) or own_docs.taken_short(wf, _route_goal, host_tools_set) or own_media.taken_short(wf, _route_goal, host_tools_set) or named_files.taken_short(wf, _route_goal, host_tools_set) or _desktop_clauses.uncovered(wf, _route_goal, resolve_app_alias),   # 10bg CAP4 N1, CAP2 C2
-            compile_clauses=(lambda: own_files.compile_goal(_route_goal, host_tools_set, _host_platform) or own_media.compile_goal(_route_goal, host_tools_set, _host_platform) or own_docs.compile_goal(_route_goal, host_tools_set, _host_platform) or named_files.compile_goal(_route_goal, host_tools_set, _host_platform) or _desktop_clauses.compile_goal(_route_goal, host_tools_set, resolve_app_alias, _host_platform) or browser_clauses.compile_goal(_route_goal, host_tools_set)) if DEFAULT_AGENT_FAST_PATHS_ENABLED else None,
+            uncovered=lambda wf: own_files.untouched(wf, _route_goal) or own_sheets.taken_short(wf, _route_goal, host_tools_set) or own_docs.taken_short(wf, _route_goal, host_tools_set) or own_media.taken_short(wf, _route_goal, host_tools_set) or named_files.taken_short(wf, _route_goal, host_tools_set) or _desktop_clauses.uncovered(wf, _route_goal, resolve_app_alias),   # 10bg CAP4 N1, CAP2 C2
+            compile_clauses=(lambda: own_files.compile_goal(_route_goal, host_tools_set, _host_platform) or own_sheets.compile_goal(_route_goal, host_tools_set, _host_platform) or own_media.compile_goal(_route_goal, host_tools_set, _host_platform) or own_docs.compile_goal(_route_goal, host_tools_set, _host_platform) or named_files.compile_goal(_route_goal, host_tools_set, _host_platform) or _desktop_clauses.compile_goal(_route_goal, host_tools_set, resolve_app_alias, _host_platform) or browser_clauses.compile_goal(_route_goal, host_tools_set)) if DEFAULT_AGENT_FAST_PATHS_ENABLED else None,
         )
         _route = await _fast_path_stage.route_workflow(_route_ports, trace)
         host_fast_path_workflow = _dictated.fill(_route.workflow) if _dictated and _route.lane != "learned" else _route.workflow
@@ -22308,7 +22315,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                     "browser_type", "browser_find_element", "browser_close", "browser_screenshot", "screenshot",
                 })
                 _candidate_text = decision_response_text(decision, assistant_text)
-                _is_refusal = detect_refusal(_candidate_text)
+                _is_refusal = detect_refusal(_candidate_text) or own_machine.false_limit(_candidate_text, goal, trace)
                 _is_narration = detect_intent_narration(_candidate_text)
                 # A refusal or a promise-to-act is never final while steps remain, even after a tool
                 # succeeded (run 1, second attempt: browser_navigate worked, observe_state 500'd,
@@ -22402,7 +22409,9 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
                     isinstance(t, dict) and t.get("action") in {"run_tool", "run_command", "run_tools_parallel", "run_command_coerced", "host_fast_path", "operator", "generic_operator_execution", "workspace_write"}
                     for t in trace
                 )
-                if detect_refusal(final_response) and step < effective_max_steps and not _trace_has_tool_runs:
+                # 10bm NL1: a question about this PC is never re-answered from the model alone: it would invent the PC
+                if detect_refusal(final_response) and step < effective_max_steps and not _trace_has_tool_runs \
+                        and not own_machine.asks_about_this_pc(goal) and not own_machine.false_limit(final_response, goal, trace):
                     emit_agent_event(
                         run_id=run_id,
                         event_type="recovery",

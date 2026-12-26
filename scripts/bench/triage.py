@@ -30,6 +30,7 @@ CATEGORIES: Dict[str, Tuple[int, str, str]] = {
     "guard_blocked":       (2, "the typing or document guard refused the action (409)", "guard args: target_process / editor_new_document"),
     "tool_arg_shape":      (3, "the model called a real tool with the wrong argument names", "normalize_host_tool_args + tool docs in the prompt"),
     "timeout":             (4, "the run hit the agent timeout or the wall-clock budget", "step budget, tool timeouts, or a loop"),
+    "too_slow":            (5, "every answer and every check was right; only the time allowed was passed", "the slow step: disk, a cold model, another job (never a setting)"),
     "planner_loop":        (5, "dead ends, repeated identical actions, or unmet expectations piling up", "planner prompt / expectations / dedup"),
     "perception_gap":      (6, "the agent acted but could not read the result back", "ui_automation: tree types, max_nodes, focus"),
     "verifier_miscall":    (7, "the verifier's verdict disagreed with the programmatic checks", "verify_agent_completion, evidence summary"),
@@ -44,6 +45,7 @@ _ARG_RE = re.compile(r"\b(is required|missing (?:required )?(?:arg|argument|para
 # 10au D3R: a bench run that left the local road (the Claude Code lane's reply, or the unattended net's refusal) is
 # never a finding a setting can answer -- the first night proposed turning fast paths off from exactly such a run.
 _OTHER_LANE_RE = re.compile(r'"reason":\s*"(?:claude_code|cloud)"|refused: unattended work|Claude Code is working on this', re.I)
+_SLOW_RE = re.compile(r"^wall [\d.]+s > expected max ")
 _HOST_5XX_RE = re.compile(r"HTTP 5\d\d|Runner unavailable|Connection refused|host agent", re.I)
 
 
@@ -86,6 +88,11 @@ def classify(row: Dict[str, Any]) -> Dict[str, Any]:
         return {"category": "tool_arg_shape", "evidence": _first_match(_ARG_RE, blob)}
     if row.get("timed_out"):
         return {"category": "timeout", "evidence": f"timed out after {row.get('wall_s')}s at {row.get('steps')} steps"}
+
+    # 12-25: a right answer on a busy disk (44 s of 40 allowed) was read as the verifier's mistake, and the night raised a
+    # verifier setting for it.
+    if failed and all(_SLOW_RE.match(f) for f in failed):
+        return {"category": "too_slow", "evidence": "; ".join(failed[:2])}
 
     dead_ends = actions.count("dead_end_detected")
     unmet = actions.count("expectation_unmet")

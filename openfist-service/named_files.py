@@ -20,6 +20,7 @@ import local_files
 import own_docs as D
 import own_files as F
 import own_media as V
+import own_sheets as S
 import sqlite_conn
 
 WORKFLOW, STEP = "files.named", "__named_files__"
@@ -93,7 +94,7 @@ def _read(goal: str, tools: Any, platform: str) -> Tuple[str, Optional[Dict[str,
     one = parse_one(goal)
     if one:
         return "one", {**one, "platform": platform}
-    for who, mod in (("files", F), ("media", V), ("docs", D)):
+    for who, mod in (("files", F), ("sheets", S), ("media", V), ("docs", D)):
         flow = mod.compile_goal(goal, tools, platform)
         if flow:
             return who, flow["steps"][0]["args"]
@@ -121,7 +122,7 @@ def compile_goal(goal: Any, host_tools_set: Any, platform: str = "") -> Optional
         return None
     if not named:
         kinded = None if F.local_paths(text) else _kinded(text)
-        if kinded is None or _read(_put(text, [{**kinded, "path": _THERE + kinded["name"]}]), tools, platform)[0] not in ("files", "docs", "media"):
+        if kinded is None or _read(_put(text, [{**kinded, "path": _THERE + kinded["name"]}]), tools, platform)[0] not in ("files", "docs", "media", "sheets"):
             return None
         named = [kinded]
     else:
@@ -277,7 +278,7 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
     if not work:
         workflow["terminal"] = False
         return _out(False, "I found " + ", ".join(s["path"] for s in names) + ", but could not read the request as one of the things I do with a file.")
-    changes = work["op"] in ("rename", "move", "replace")          # the others leave the file he named as it was
+    changes = work["op"] in ("rename", "move", "replace") or who == "sheets" and S.in_place(work)          # the others leave the file he named as it was
     for s in names:
         if s.get("others"):
             if changes:
@@ -286,5 +287,5 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
                          else f"I took {s['path']}, the newest. These have the words in their name too:\n" + F._names(s["others"], 5))
         elif work["op"] in ("answer", "summary", "ask", "count", "pull"):
             notes.append(f"File: {s['path']}")
-    did = await (_one(work, ports) if who == "one" else {"files": F, "docs": D, "media": V}[who].run_step({"args": work}, workflow, run_id=run_id, ports=ports))
+    did = await (_one(work, ports) if who == "one" else {"files": F, "docs": D, "media": V, "sheets": S}[who].run_step({"args": work}, workflow, run_id=run_id, ports=ports))
     return {**did, "key": "named_files", "summary": did["summary"] + ("\n\n" + "\n".join(notes) if notes and did["ok"] else "")}

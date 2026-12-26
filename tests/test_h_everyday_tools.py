@@ -28,6 +28,7 @@ import office_files as O  # noqa: E402
 import office_live  # noqa: E402,F401
 import office_edit  # noqa: E402,F401
 import pc_admin as A  # noqa: E402
+import pc_devices  # noqa: E402,F401
 import reach_tools  # noqa: E402,F401 -- 11fj: ssh_run, wake_on_lan, job_connections register here
 import secret_vault  # noqa: E402,F401 -- 11fj: vault_list registers here
 import screen_reader  # noqa: E402,F401 -- 11fj.18: screen_text
@@ -55,7 +56,7 @@ def test_every_tool_is_typed_registered_and_in_the_profiles():
     for name in E.EVERYDAY_HOST_TOOLS:
         assert tool_specs.has(name), name
         assert f'"{name}"' in HOST, name
-    assert {"installed_apps", "drivers", "disk_health", "office_read", "office_open", "job_connections", "vault_list", "screen_text", "contact_sheet", "forge_list", "file_contains"} == \
+    assert {"installed_apps", "drivers", "disk_health", "pc_devices", "office_read", "office_open", "job_connections", "vault_list", "screen_text", "contact_sheet", "forge_list", "file_contains"} == \
         {n for n in E.EVERYDAY_HOST_TOOLS if tool_specs.REGISTRY[n].read_only}      # 11fj: W6's two readers ride along
     assert 'TRUST_PROFILE_TOOLSETS["desktop_assist"] |= EVERYDAY_READ_TOOLS | EVERYDAY_ACT_TOOLS' in HOST
     assert HOST.index("EVERYDAY_ACT_TOOLS = ") < HOST.index('TRUST_PROFILE_TOOLSETS["admin_destructive"] = ')

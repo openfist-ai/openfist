@@ -254,7 +254,7 @@ def test_skill_output_is_evidence_and_the_model_verifier_may_not_rewrite_it():
     stage = (REPO / "openfist-service" / "fast_path_stage.py").read_text(encoding="utf-8")
     assert '"source": "skill_evidence"' in stage
     block = stage[stage.index("if bool(result.get(\"ok\", False)):"):]
-    block = block[:block.index("return StageOutcome(")]
+    block = block[:block.index('return StageOutcome(kind="completed"')]
     assert "if is_evidence_backed(workflow):" in block and "skill_evidence_verdict(" in block
     # The evidence path is chosen INSTEAD of calling the model verifier, not in addition to it.
     assert "else:" in block and "await ports.verify(" in block

@@ -18,7 +18,7 @@ office_files.py). This module:
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-EVERYDAY_HOST_TOOLS = ("win_service", "scheduled_task", "firewall_rule", "installed_apps", "drivers", "disk_health", "package",
+EVERYDAY_HOST_TOOLS = ("win_service", "scheduled_task", "firewall_rule", "installed_apps", "drivers", "disk_health", "pc_devices", "package",
                        "container", "media", "office_read", "office_open", "office_write", "office_edit", "ssh_run", "wake_on_lan", "job_connections", "vault_list",
                        "screen_text", "contact_sheet",   # 11fj.18-19 (D3, D2): the screen read as text; a run watched
                        "forge_list", "forge_write", "forge_test", "forge_enable", "forge_disable", "forge_run",   # 11fj.20 (T1)
@@ -28,7 +28,7 @@ EVERYDAY_TOOL_GUIDE = (
     "set_startup, name, startup, filter}; scheduled_task {action: list|info|run|end|enable|disable|create|delete, name, command, "
     "arguments, schedule: 'daily 07:30'|'weekly mon,thu 18:00'|'once 2026-12-01 09:00'|'every 30 minutes'|'at logon'|'at startup'}; "
     "firewall_rule {action: list|add|remove|enable|disable, name, port, protocol, direction, program, allow}; installed_apps {query}; "
-    "drivers {query, problems_only}; disk_health {}; package {manager: auto|winget|choco|scoop|pip|npm|dotnet|brew|apt, action: "
+    "drivers {query, problems_only}; disk_health {}; pc_devices {kind: all|computer|graphics|monitor|disk|network|audio|camera|input|bluetooth|printer|usb} (the hardware of this PC); package {manager: auto|winget|choco|scoop|pip|npm|dotnet|brew|apt, action: "
     "search|list|show|install|uninstall|upgrade|upgrade_all|outdated, name, version}; container {action: ps|images|logs|start|stop|"
     "restart|rm|run|pull|inspect|stats|compose_ps|compose_up|compose_down|compose_logs|compose_restart, name, image, args, command, "
     "project_dir, tail}; media {preset: info|cut|encode|shrink|extract_audio|frames|gif|thumbnail|concat|resize|mute|speed|rotate, "
@@ -114,6 +114,28 @@ def _clean_name(text: str) -> str:
     return t.strip().strip("'\".,!?")
 
 
+# 10bm NL1: "list out the devices on this computer". Every word has to be one of these, so "devices on my network", "what is
+# a device driver" and "which devices support Miracast" are never taken for it. A kind with its own skill (GPU, CPU, USB,
+# printers, disks) is left to that skill.
+_DEVICE_NOUN = {"device", "devices", "hardware", "peripheral", "peripherals", "components", "specs", "specifications"}
+_DEVICE_KIND = {"monitor": "monitor", "monitors": "monitor", "display": "monitor", "displays": "monitor", "camera": "camera", "cameras": "camera", "webcam": "camera", "webcams": "camera",
+                "scanner": "camera", "audio": "audio", "sound": "audio", "microphone": "audio", "microphones": "audio", "speakers": "audio", "headphones": "audio",
+                "keyboard": "input", "keyboards": "input", "mouse": "input", "mice": "input", "input": "input", "controllers": "input", "bluetooth": "bluetooth"}
+_DEVICE_HERE = {"my", "i", "this", "pc", "pc's", "computer", "computer's", "machine", "laptop", "connected", "attached", "plugged", "here"}
+_DEVICE_WORDS = _DEVICE_HERE | set("""can could you please list out show me tell give a of name what what's whats which kind kinds sort is are do does have has got all the
+    every on in to into inside installed there currently right now and full see see? about system desktop card""".split())
+
+
+def _device_request(low: str) -> Optional[str]:
+    words = low.replace(",", " ").split()
+    kinds = {_DEVICE_KIND[w] for w in words if w in _DEVICE_KIND}
+    if len(words) > 16 or len(kinds) > 1 or any(w not in _DEVICE_WORDS and w not in _DEVICE_NOUN and w not in _DEVICE_KIND for w in words):
+        return None
+    if not (kinds or _DEVICE_NOUN & set(words)) or not (_DEVICE_HERE & set(words) or words[0] in ("list", "show")) or words[:2] in (["is", "my"], ["are", "my"]):
+        return None
+    return kinds.pop() if kinds else "all"
+
+
 def parse_request(goal: str) -> Optional[Dict[str, Any]]:
     """{"tool", "args", "say"} for an everyday request, else None."""
     t = re.sub(r"\s+", " ", str(goal or "")).strip()
@@ -167,6 +189,9 @@ def parse_request(goal: str) -> Optional[Dict[str, Any]]:
     if re.search(r"\b(?:disk|disks|drive|drives|ssd|hard drive)\b", low) and re.search(r"\b(?:health|healthy|smart|how are|dying|failing|wear|space|free)\b", low) \
             and not re.search(r"\bfiles?\b|\bfolder\b|\bclean\b", low):
         return {"tool": "disk_health", "args": {}}
+    kind = _device_request(low)
+    if kind:
+        return {"tool": "pc_devices", "args": {"kind": kind}}
     # ---- packages
     m = re.match(r"^(install|uninstall|remove|update|upgrade)\s+(.+?)$", low)
     if m and not re.search(r"\b(?:service|container|driver|drivers|windows|task)\b", m.group(2)) and not _PATH_RE.search(t):
@@ -310,6 +335,15 @@ def render(parsed: Dict[str, Any], reply: Any) -> Tuple[bool, str]:
         what = f" {args.get('query')}" if args.get("query") else ""
         return True, (f"{len(rows)}{what} driver(s):\n\n" + _table(rows, ("DeviceName", "DeviceClass", "DriverVersion", "DriverDate", "Manufacturer"))
                       if rows else f"No{what} drivers found.") + ("\n\n" + said if probs else "")
+    if tool == "pc_devices":
+        groups = [g for g in r.get("groups") or [] if g.get("devices")]
+        if not groups:
+            return True, "I looked at this PC and found none" + (f" of that kind ({args.get('kind')})." if args.get("kind", "all") != "all" else ".")
+        said = "\n\n".join(f"**{g.get('label')}**\n" + "\n".join(f"- {d}" for d in g["devices"]) for g in groups)
+        probs = r.get("problems") or []
+        return True, (f"{r.get('count', 0)} devices on this PC:\n\n" + said
+                      + (f"\n\nTurned off, or reporting a problem: {', '.join(probs[:8])}." if probs else "")
+                      + (f"\n\n({r.get('plumbing')} more entries are the system's own parts, such as USB hubs.)" if r.get("plumbing") and args.get("kind", "all") == "all" else ""))
     if tool == "disk_health":
         att = r.get("attention") or {}
         lines = [_table(r.get("disks") or [], ("Name", "MediaType", "Health", "TemperatureC", "WearPercent", "PowerOnHours")),

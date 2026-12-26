@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
+import own_machine  # 10bm NL1: "I cannot reach your computer" is never the answer while the host agent answers
 import reliability  # 11ce.1: a host refusal is final
 
 
@@ -230,6 +231,11 @@ async def run_stage(workflow: Dict[str, Any], ports: StagePorts, trace: List[Dic
     # --- completed: the answer, and who vouches for it
     if bool(result.get("ok", False)):
         final_response = ports.summarize(result)
+        if own_machine.from_the_model_alone(workflow) and own_machine.false_limit(final_response, str((workflow.get("inputs") or {}).get("question") or ""), trace):
+            trace.append({"step": len(trace) + 1, "action": "false_limit", "workflow": workflow.get("workflow"), "response": final_response[:400]})
+            ports.metrics("agent_false_limit_blocks_total", 1)
+            note = f"{workflow.get('workflow')} answered from the model alone, and wrongly: {own_machine.LIMIT_CRITIQUE}."
+            return StageOutcome(kind="failed", workflow=workflow, fast_path_result=result, failure_note=note, scratch_notes=scratch_notes + [note])
         if learned_skill_match is not None and ports.read_answer is not None:
             final_response = (await ports.read_answer(final_response)) or final_response
         if is_evidence_backed(workflow):

@@ -334,8 +334,8 @@ def propose(findings: Sequence[Dict[str, Any]], settings: Optional[Dict[str, Any
 
 
 # 11fr SI4: a failure in these categories never becomes a change request -- another lane's run says nothing about the
-# local code (D3R), and "unknown" is a trace nobody has read yet.
-NO_CHANGE_REQUEST: Tuple[str, ...] = ("other_lane", "unknown")
+# local code (D3R), "unknown" is a trace nobody has read yet, and a right answer that came late says the PC was busy.
+NO_CHANGE_REQUEST: Tuple[str, ...] = ("other_lane", "unknown", "too_slow")
 
 
 def unanswered(findings: Sequence[Dict[str, Any]], proposals: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:

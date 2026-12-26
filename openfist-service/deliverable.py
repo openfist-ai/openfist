@@ -196,7 +196,7 @@ TEXT_RUN_TOOLS = frozenset({
     "window_list", "window_bounds", "process_list", "active_window_read", "focused_document", "clipboard_read", "ocr_read",
     "ui_tree", "ui_find", "ui_wait_change",
     "file_read", "file_fetch", "file_search", "file_contains", "file_tail", "file_get", "read_range", "grep", "folder_list",
-    "folder_scan", "office_read", "office_open", "vault_list", "installed_apps", "drivers", "disk_health", "gpu_status", "fleet_browse",
+    "folder_scan", "office_read", "office_open", "vault_list", "installed_apps", "drivers", "disk_health", "pc_devices", "gpu_status", "fleet_browse",
     "record_status", "job_connections", "forge_list",
     "notification_send",     # OpenFist telling its owner something ("needs you", "done") changes nothing of his
 })

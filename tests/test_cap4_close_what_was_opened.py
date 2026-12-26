@@ -179,3 +179,28 @@ def test_a_task_that_passed_some_repeats_before_is_no_reason_to_keep_a_change():
     got = si.gate(_report(broken=[0, 0], race=[0, 1]), _report(broken=[1, 1], race=[1, 1]))
     assert got["keep"] and got["fixed"] == ["broken"]
     assert si.gate_upkeep(before, after)["keep"], "upkeep needs no gain"
+
+
+def test_a_notepad_that_was_there_before_the_task_is_not_the_tasks_to_close(monkeypatch):
+    """12-25: one Notepad left open made gen.open_close fail in every bench of the night, whatever OpenFist did."""
+    check = {"type": "process_not_running", "name": "notepad"}
+    before = {"_before": {"processes": {7: "notepad"}, "windows": {70}}}
+    rows, pids = [win(70, 7)], {7: "notepad"}
+    monkeypatch.setattr(RB, "_tasklist", lambda: dict(pids))
+    monkeypatch.setattr(RB, "window_rows", lambda: list(rows))
+    assert RB.run_check(check, Path("."), before)[0]
+    rows.append(win(71, 7))                                   # its own window, in the process that was there
+    assert not RB.run_check(check, Path("."), before)[0]
+    rows.pop()
+    pids[8] = "notepad"
+    assert not RB.run_check(check, Path("."), before)[0]
+
+
+def test_a_new_program_with_a_dead_ones_number_is_still_the_benchs(monkeypatch):
+    """12-25: a PowerPoint the bench had opened stayed open for hours, and that task was skipped from then on."""
+    ended = []
+    monkeypatch.setattr(RB.os, "name", "nt")
+    monkeypatch.setattr(RB, "_tasklist", lambda: {5: "powerpnt", 6: "powerpnt"})
+    monkeypatch.setattr(RB.leftovers, "_kill", lambda pid: ended.append(pid) or True)
+    RB.kill_new_processes({5: "conhost", 6: "powerpnt"}, only=("powerpnt",))
+    assert ended == [5]

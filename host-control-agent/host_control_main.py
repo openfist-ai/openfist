@@ -78,6 +78,7 @@ import digest_tools      # 11fq CC1: log_digest / file_digest -- read here, verb
 import claude_context    # 11fq CC2-CC5: Claude Code's context manager -- hooks, store, connect, measure
 import shells            # W3.5 (A3): shells and REPLs that persist between calls (pipes; a Job Object each)
 import pc_admin          # H1-H3 (11fc): services, scheduled tasks, firewall, apps, drivers, disks, packages, containers
+import pc_devices        # 10bm NL1 (11gk): the devices of this PC, read-only
 import media_tools       # H5 (11fc): ffmpeg presets -- cut, gif, shrink, audio, frames, thumbnail
 import office_files      # H6 (11fc): read and write .docx, .xlsx and .pptx natively
 import office_live       # noqa: F401 -- 10bh LU5 (d): the Word, Excel or PowerPoint document open now (registers office_open)
@@ -446,7 +447,7 @@ TRUST_PROFILE_TOOLSETS["observe_only"] |= W2_READ_TOOLS
 TRUST_PROFILE_TOOLSETS["desktop_assist"] |= W2_READ_TOOLS | W2_ACT_TOOLS
 # H1-H6 (11fc): "anything the user can do". Reading the PC is observation; changing it is the run_script level, and the
 # service's permission door (11fa) asks before a stop, a removal or an install the owner's words did not name.
-EVERYDAY_READ_TOOLS = {"installed_apps", "drivers", "disk_health", "office_read", "office_open"}
+EVERYDAY_READ_TOOLS = {"installed_apps", "drivers", "disk_health", "pc_devices", "office_read", "office_open"}
 EVERYDAY_ACT_TOOLS = {"win_service", "scheduled_task", "firewall_rule", "package", "container", "media", "office_write", "office_edit"}
 TRUST_PROFILE_TOOLSETS["observe_only"] |= EVERYDAY_READ_TOOLS
 TRUST_PROFILE_TOOLSETS["desktop_assist"] |= EVERYDAY_READ_TOOLS | EVERYDAY_ACT_TOOLS

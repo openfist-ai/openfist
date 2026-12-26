@@ -241,7 +241,7 @@ def kill_new_processes(before: Dict[int, str], only: "tuple[str, ...]" = BENCH_A
     if os.name != "nt":
         return killed
     for pid, name in _tasklist().items():
-        if pid in before or name not in only:
+        if before.get(pid) == name or name not in only:      # the name too: Windows gives a dead program's number to a new one
             continue
         if leftovers._kill(pid):        # 10bk NT2: one door, and only what really ended is called killed
             killed.append(f"{name}:{pid}")
@@ -352,6 +352,66 @@ def office_text(path: Path) -> str:
         return ""
     xml = re.sub(r"</(?:w:p|a:p|row|c|si|w:tc)>", " ", xml)
     return " ".join(html.unescape(re.sub(r"<[^>]+>", "", xml)).split())
+
+
+def sheet_cells(path: Path) -> List[List[Any]]:
+    """10bg CAP4 N5: the first sheet's rows as a reader sees them (numbers as numbers, a formula by the value kept with it),
+    empty rows and empty ends left out."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    out: List[List[Any]] = []
+    with zipfile.ZipFile(path) as z:
+        texts = [] if "xl/sharedStrings.xml" not in z.namelist() else [
+            "".join(t.text or "" for t in si.iter(f"{{{ns['m']}}}t")) for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall("m:si", ns)]
+        for row in ET.fromstring(z.read("xl/worksheets/sheet1.xml")).iter(f"{{{ns['m']}}}row"):
+            cells: List[Any] = []
+            for c in row.findall("m:c", ns):
+                at = 0
+                for ch in re.match(r"[A-Z]*", c.get("r") or "").group():
+                    at = at * 26 + ord(ch) - 64
+                cells += [""] * (at - 1 - len(cells))
+                kind, v = c.get("t") or "n", c.findtext("m:v", None, ns)
+                if kind == "inlineStr":
+                    cells.append("".join(t.text or "" for t in c.iter(f"{{{ns['m']}}}t")))
+                elif kind == "s":
+                    cells.append(texts[int(v)] if v is not None else "")
+                else:
+                    cells.append(float(v) if kind == "n" and v is not None else v or "")
+            while cells and cells[-1] == "":
+                cells.pop()
+            out += [cells] if cells else []
+    return out
+
+
+def same_rows(got: List[List[Any]], want: List[List[Any]]) -> bool:
+    """The same cells in the same places. A day may be kept as Excel's own number for it."""
+    from datetime import date
+
+    def same(a: Any, b: Any) -> bool:
+        if isinstance(b, (int, float)):
+            return isinstance(a, float) and abs(a - b) < 1e-6
+        if isinstance(a, float) and re.fullmatch(r"\d{4}-\d\d-\d\d", str(b)):
+            return a == (date.fromisoformat(b) - date(1899, 12, 30)).days
+        return str(a).strip() == str(b)
+    return len(got) == len(want) and all(len(g) == len(w) and all(map(same, g, w)) for g, w in zip(got, want))
+
+
+def chart_says(path: Path, check: Dict[str, Any]) -> "tuple[bool, str]":
+    """A chart of that kind in the workbook, drawn from those values and labels in their order."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+    c = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
+    seen = []
+    with zipfile.ZipFile(path) as z:
+        for name in [n for n in z.namelist() if re.fullmatch(r"xl/charts/chart\d+\.xml", n)]:
+            for plot in ET.fromstring(z.read(name)).iter(c + check["kind"]):
+                for ser in plot.iter(c + "ser"):
+                    values = [float(v.text or "nan") for part in ser.findall(c + "val") for v in part.iter(c + "v")]
+                    labels = [v.text or "" for part in ser.findall(c + "cat") for v in part.iter(c + "v")]
+                    seen.append((values, labels))
+    ok = any(v == [float(x) for x in check["values"]] and labels == check["labels"] for v, labels in seen)
+    return ok, f"{path.name} has a {check['kind']} of {check['values']} by {check['labels']}={ok} (charts: {seen[:2]})"
 
 
 def xlsx_minimal(rows: List[List[Any]]) -> bytes:
@@ -559,8 +619,16 @@ def run_check(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) 
         ok = process_running(check["name"])
         return ok, f"process {check['name']} running={ok}"
     if t == "process_not_running":
-        ok = not process_running(check["name"])
-        return ok, f"process {check['name']} absent={ok}"
+        # 12-25: a Notepad that was there before the task is not the task's to close; its own processes and windows are
+        name, before, there = str(check["name"]).lower().removesuffix(".exe"), response.get("_before"), []
+        if before is None:
+            there = [name] if process_running(check["name"]) else []
+        else:
+            there = [f"pid {pid}" for pid, n in _tasklist().items() if n == name and before["processes"].get(pid) != name]
+            if name in before["processes"].values():
+                there += [f"window {w.get('title')}" for w in window_rows() if str(w.get("process") or "").lower().removesuffix(".exe") == name
+                          and int(w.get("window_handle") or 0) not in before["windows"]]
+        return not there, f"process {check['name']} absent={not there}" + (f" ({', '.join(there)[:120]})" if there else "")
     if t == "active_window_text_contains":
         # focus the app the task is about first: after the run returns, the foreground window is often the
         # console the bench runs in, not the app (baseline #2/#3 read the wrong window)
@@ -691,6 +759,25 @@ def run_check(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) 
             return False, f"{p} missing"
         ok = " ".join(str(check["text"]).split()).lower() in office_text(p).lower()
         return ok, f"{p.name} text contains {check['text']!r}={ok}"
+    if t == "office_text_lacks":                                          # CAP4 N5
+        p = Path(sub(check["path"], bench_dir))
+        said = office_text(p)
+        ok = bool(said) and str(check["text"]).lower() not in said.lower()
+        return ok, f"{p.name} lacks {check['text']!r}={ok}" + ("" if said else " (no text read)")
+    if t == "sheet_chart":                                                # CAP4 N5
+        p = Path(sub(check["path"], bench_dir))
+        try:
+            return chart_says(p, check)
+        except Exception as exc:  # noqa: BLE001
+            return False, f"{p.name} is no readable workbook: {str(exc)[:120]}"
+    if t == "sheet_rows":                                                 # CAP4 N5
+        p = Path(sub(check["path"], bench_dir))
+        try:
+            got = sheet_cells(p)
+        except Exception as exc:  # noqa: BLE001
+            return False, f"{p.name} is no readable workbook: {str(exc)[:120]}"
+        ok = same_rows(got, check["rows"])
+        return ok, f"{p.name} holds the rows wanted={ok}" + ("" if ok else f" (it holds {str(got)[:400]})")
     if t == "open_document_contains":
         # 10bh LU5 (e1): the open document itself, unsaved changes too, read by the host; lines and cells as `office_open` gives them
         got = host_tool("office_open", {"document": sub(check["document"], bench_dir)}, timeout=40).get("result") or {}
@@ -982,7 +1069,7 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                 # before the task's own setup: what its `pre` opens is the bench's to close too (10bh LU5 (d))
                 mark = ledger.begin(task["id"], window_s=agent_timeout + leftovers.MARGIN_S)
                 procs_before = _tasklist()
-                windows_before: Set[int] = {int(w.get("window_handle") or 0) for w in window_rows()} if (task.get("teardown") or {}).get("close_windows") else set()
+                windows_before: Set[int] = {int(w.get("window_handle") or 0) for w in window_rows()} if (task.get("teardown") or {}).get("close_windows") or any(c.get("type") == "process_not_running" for c in task.get("checks", [])) else set()
                 unready = prepared(task.get("pre", []), bench_dir)
                 goal = sub(task["goal"], bench_dir)
                 print(f"[{task['id']} #{rep}] {goal[:80]}", flush=True)
@@ -1002,6 +1089,7 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                 else:
                     response, wall, timed_out = run_agent(goal, agent_timeout, confirm_answer=str(task.get("confirm_answer") or "abort"))
                 time.sleep(1.0)  # let the desktop settle before checking
+                response["_before"] = {"processes": procs_before, "windows": windows_before}
                 checks = [(False, unready)] if unready else [checked(c, bench_dir, response) for c in task.get("checks", [])]
                 passed = all(ok for ok, _ in checks) and not timed_out
                 trace = response.get("trace") or []
