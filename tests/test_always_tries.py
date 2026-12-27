@@ -170,3 +170,76 @@ def test_the_answer_reads_like_a_person_wrote_it(monkeypatch):
     assert ok and "**Graphics**\n- Good GPU" in said and "{" not in said and "Wired Card" in said
     one = D.pc_devices(D.PcDevicesArgs(kind="monitor"))
     assert [g["kind"] for g in one["groups"]] == ["monitor"]
+
+
+# ------------------------------------------------------------------------------ NL2: "is <program> running"
+@pytest.mark.parametrize("goal,name", [
+    ("is Blender running?", "blender"), ("is blender running right now", "blender"), ("is the Steam app running", "steam"),
+    ("Is Marvel Rivals still running on this PC?", "marvel rivals"), ("is openfist running", "openfist")])
+def test_a_program_is_not_asked_of_windows_services(goal, name):
+    got = everyday.parse_request(goal)
+    assert got and (got["tool"], got["name"], got["say"]) == ("process_list", name, "running")
+
+
+@pytest.mark.parametrize("goal", ["is the backup running", "is my game running", "is it running", "are my servers running", "is the train running late",
+                                  "is my computer running", "is everything running", "is the build still running", "is chrome and steam running"])
+def test_a_name_that_is_no_program_is_left_to_the_planner(goal):
+    assert everyday.parse_request(goal) is None
+
+
+@pytest.mark.parametrize("goal", ["is the print spooler running", "is the foo service running", "is windows update still running", "is bluetooth running"])
+def test_a_service_still_is(goal):
+    assert everyday.parse_request(goal)["tool"] == "win_service"
+
+
+class _Host:
+    def __init__(self, programs=None, services=(), containers=()):
+        self.programs, self.services, self.containers, self.asked = programs, services, containers, []
+
+    async def execute_tool(self, tool, args, timeout_seconds=60):
+        self.asked.append(tool)
+        if tool == "process_list":
+            if self.programs is None:
+                raise RuntimeError("the agent timed out")
+            return {"ok": True, "result": {"ok": True, "processes": [{"pid": i, "name": n, "title": t} for i, (n, t) in enumerate(self.programs, 4)]}}
+        if tool == "win_service":
+            if args["name"] not in self.services:
+                raise RuntimeError(f"Cannot find any service with name {args['name']}")
+            return {"ok": True, "result": {"ok": True, "service": {"Name": args["name"], "DisplayName": args["name"], "State": "Stopped"}}}
+        assert tool == "container" and args == {"action": "ps", "all": False}, "it only looks"
+        return {"ok": True, "result": {"ok": True, "items": [{"Names": n, "Image": f"x/{n}:1", "Status": "Up 2 hours"} for n in self.containers]}}
+
+
+def _running(goal, host):
+    wf = everyday.compile_everyday(goal, {"process_list", "win_service", "container"})
+    out = asyncio.run(everyday.run_step(wf["steps"][0], wf, run_id="1", ports=host))
+    return out["ok"], out["summary"]
+
+
+@pytest.mark.parametrize("goal,programs,said", [
+    ("is steam running", [("steam", ""), ("steamwebhelper", "Steam")], "Yes"),
+    ("is word running", [("wordpad", "")], "No"),
+    ("is word running", [("WINWORD", "a.docx - Word")], "Yes"),
+    ("is vs code running", [("Code", "x.py - Visual Studio Code")], "Yes"),
+    ("is blender running", [("chrome", "Blender tutorial - Google Chrome")], "No"),
+    ("is marvel rivals running", [("Marvel-Win64-Shipping", "Marvel Rivals")], "Yes")])
+def test_the_programs_are_read(goal, programs, said):
+    ok, summary = _running(goal, _Host(programs))
+    assert ok and summary.startswith(said), summary
+
+
+def test_no_is_said_only_after_looking_in_all_three():
+    host = _Host([("chrome", "")])
+    ok, summary = _running("is blender running", host)
+    assert ok and host.asked == ["process_list", "win_service", "container"]
+    assert summary == "No, blender is not running (I looked through the running programs, Windows services and containers)."
+
+
+def test_a_service_or_a_container_by_its_bare_name():
+    assert "**Stopped**" in _running("is mysql80 running", _Host([("chrome", "")], services=("mysql80",)))[1]
+    assert _running("is openfist running", _Host([("chrome", "")], containers=("openfist", "openfist-runner")))[1] == "Yes, openfist is running, as a container: openfist (Up 2 hours)."
+
+
+def test_a_list_it_could_not_read_is_never_a_no():
+    ok, summary = _running("is blender running", _Host(None))
+    assert not ok and "could not read" in summary and "timed out" in summary

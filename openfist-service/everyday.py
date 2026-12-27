@@ -136,6 +136,40 @@ def _device_request(low: str) -> Optional[str]:
     return kinds.pop() if kinds else "all"
 
 
+# 10bm NL2: "is Blender running" went to Windows services, so an ordinary program came back as a failed look-up. Only a
+# name he calls a service, or one known to be one, goes straight there; any other is looked for among the programs, then
+# the services, then the containers (`_whether_running`), and "No" names where it looked.
+_RUNNING_RE = re.compile(r"^(?:is|are)\s+(?:the\s+)?(.+?)\s+(service\s+)?(?:still\s+|currently\s+|already\s+)?running"
+                         r"(?:\s+(?:right\s+now|now|currently|at\s+the\s+moment|here|on\s+(?:this|my|the)\s+(?:pc|computer|machine|laptop)))*$")
+_NOT_A_PROGRAM = set("""it that this these those they you we he she i everything anything something nothing all any pc computer machine laptop system server servers
+    game games build job jobs test tests backup backups night queue update updates download downloads script scripts process processes programs apps applications
+    services tasks fan fans water engine car train trains bus buses business on at in for to of from with and or late low out""".split())
+_PROGRAM_PROCESS = {"chrome": "chrome", "google chrome": "chrome", "edge": "msedge", "microsoft edge": "msedge", "word": "winword", "microsoft word": "winword",
+                    "powerpoint": "powerpnt", "microsoft powerpoint": "powerpnt", "microsoft excel": "excel", "outlook": "outlook", "vs code": "code", "vscode": "code",
+                    "visual studio code": "code", "visual studio": "devenv", "file explorer": "explorer", "windows explorer": "explorer", "task manager": "taskmgr",
+                    "calculator": "calculatorapp", "command prompt": "cmd", "obs": "obs64", "obs studio": "obs64", "paint": "mspaint", "after effects": "afterfx"}
+
+
+def _plain(text: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", re.sub(r"\.exe$", "", str(text or "").strip().lower()))
+
+
+def _programs_named(name: str, rows: Any) -> List[Dict[str, Any]]:
+    """The running programs his word names: by process name, or by the program's own part of a window title (after the last dash)."""
+    alias = _PROGRAM_PROCESS.get(name.strip().lower())
+    want = _plain(alias or name)
+    if not want:
+        return []
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        proc = _plain(row.get("name"))
+        ends = _plain(re.split(r"\s[-\u2013\u2014]\s", str(row.get("title") or ""))[-1])
+        # "steam" is steam and steamwebhelper; a short or a known name must match whole ("word" is never "wordpad", "code" never "codehelper")
+        if proc == want or (not alias and len(want) >= 4 and proc.startswith(want)) or (ends and ends == _plain(name)):
+            out.append(row)
+    return out
+
+
 def parse_request(goal: str) -> Optional[Dict[str, Any]]:
     """{"tool", "args", "say"} for an everyday request, else None."""
     t = re.sub(r"\s+", " ", str(goal or "")).strip()
@@ -143,9 +177,15 @@ def parse_request(goal: str) -> Optional[Dict[str, Any]]:
         return None
     low = t.lower().rstrip(" ?.!")
     # ---- services
-    m = re.match(r"^(?:is|are)\s+(?:the\s+)?(.+?)\s+(?:service\s+)?running$", low)
-    if m and not re.search(r"\b(?:container|docker|task|program|app)\b", m.group(1)):
-        return {"tool": "win_service", "args": {"action": "status", "name": _svc(m.group(1))}}
+    m = _RUNNING_RE.match(low)
+    if m and not re.search(r"\b(?:container|docker|task)\b", m.group(1)):
+        named = re.sub(r"\s+", " ", m.group(1)).strip(" '\"")
+        if m.group(2) or named in _SERVICE_ALIASES:
+            return {"tool": "win_service", "args": {"action": "status", "name": _svc(named)}}
+        program = re.sub(r"^(?:my\s+)|\s+(?:app|program|application)$", "", named)
+        if not program or len(program.split()) > 4 or set(program.split()) & _NOT_A_PROGRAM:
+            return None                       # "is the backup running": the planner finds out what he means
+        return {"tool": "process_list", "args": {}, "say": "running", "name": program}
     m = re.match(r"^(start|stop|restart)\s+(?:the\s+)?(.+?)\s+service$", low) or re.match(r"^(start|stop|restart)\s+the\s+service\s+(.+)$", low)
     if m:
         return {"tool": "win_service", "args": {"action": m.group(1), "name": _svc(m.group(2))}}
@@ -379,9 +419,52 @@ def render(parsed: Dict[str, Any], reply: Any) -> Tuple[bool, str]:
     return True, "Done."
 
 
+async def _whether_running(name: str, ask: Any) -> Tuple[bool, str]:
+    """10bm NL2: yes or no, from the PC. `ask(tool, args)` returns the host's reply. A place it could not look is said, never counted as a no."""
+    looked: List[str] = []
+    unread: List[str] = []
+    reply = await ask("process_list", {})
+    r = _inner(reply)
+    if isinstance(r.get("processes"), list) and r["processes"]:
+        looked.append("programs")
+        found = _programs_named(name, r["processes"])
+        if found:
+            names = sorted({str(p.get("name")) for p in found}, key=str.lower)
+            title = next((str(p.get("title")) for p in found if p.get("title")), "")
+            return True, (f"Yes, {name} is running: " + ", ".join(names[:5]) + (f" ({len(found)} processes)" if len(found) > 1 else f" (process {found[0].get('pid')})")
+                          + (f", with the window \u201c{title[:100]}\u201d" if title else "") + ".")
+    else:
+        unread.append(_error(reply))
+    reply = await ask("win_service", {"action": "status", "name": _svc(name)})
+    svc = _inner(reply).get("service") or {}
+    if svc.get("State"):
+        return True, render({"tool": "win_service", "args": {"action": "status", "name": name}}, reply)[1]
+    if re.search(r"cannot find any service", _error(reply), re.I):
+        looked.append("Windows services")
+    reply = await ask("container", {"action": "ps", "all": False})
+    r = _inner(reply)
+    if isinstance(r.get("items"), list):
+        looked.append("containers")
+        hit = [c for c in r["items"] if _plain(name) in {_plain(c.get("Names")), _plain(str(c.get("Image") or "").split("/")[-1].split(":")[0])}]
+        if hit:
+            return True, f"Yes, {name} is running, as a container: " + "; ".join(f"{c.get('Names')} ({c.get('Status')})" for c in hit[:5]) + "."
+    if unread:
+        return False, f"I could not read the list of running programs, so I can't say whether {name} is running: {unread[0]}"
+    return True, f"No, {name} is not running (I looked through the running {', '.join(looked[:-1]) + ' and ' + looked[-1] if len(looked) > 1 else looked[0]})."
+
+
 async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id: str, ports: Any) -> Dict[str, Any]:
     parsed = raw_step.get("args") if isinstance(raw_step.get("args"), dict) else {}
     tool, args = str(parsed.get("tool") or ""), dict(parsed.get("args") or {})
+    if parsed.get("say") == "running":
+        async def ask(t: str, a: Dict[str, Any]) -> Dict[str, Any]:
+            try:
+                return await ports.execute_tool(tool=t, args=a, timeout_seconds=60)
+            except Exception as exc:  # noqa: BLE001 -- one place that will not answer must not hide the others
+                return {"ok": False, "error": str(getattr(exc, "detail", "") or exc)[:300]}
+        ok, summary = await _whether_running(str(parsed.get("name") or ""), ask)
+        public = {"tool": tool, "args": {"name": parsed.get("name")}, "ok": ok}
+        return {"key": "everyday", "ok": ok, "result": public, "public": public, "summary": summary}
     slow = tool in ("package", "media") or (tool == "container" and args.get("action") in ("run", "pull", "compose_up"))
     try:
         reply = await ports.execute_tool(tool=tool, args=args, timeout_seconds=1500 if slow else 180)
