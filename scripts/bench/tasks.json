@@ -618,13 +618,13 @@
       "_note": "10bm NL1: runs 3188 and 3191 (2026-12-25) said OpenFist has no access to his hardware"
     },
     {
-      "id": "info.pc_monitor_count",
+      "id": "info.pc_board",
       "class": "information_lookup",
-      "goal": "How many monitors are plugged into this computer?",
+      "goal": "Which BIOS version is this computer on, and from what date?",
       "checks": [
         {
           "type": "final_response_matches",
-          "pattern": "(?i)\\b([0-9]|one|two|three|four|five|six|no)\\b"
+          "pattern": "\\b(19|20)[0-9]{2}\\b"
         },
         {
           "type": "final_response_lacks",

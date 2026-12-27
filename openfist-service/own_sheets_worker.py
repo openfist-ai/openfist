@@ -26,7 +26,8 @@ def is_open(p):
         if os.path.exists(os.path.join(folder, lock)):
             return True
     try:
-        with open(p, "r+b"):
+        with open(p, "r+b") as f:
+            f.read(1)                                               # a lock on its bytes shows only when they are read
             return False
     except OSError:
         return True
@@ -161,7 +162,7 @@ class Page:
             self.table.ShowTotals = True
             for c in range(self.wide):
                 self.table.ListColumns.Item(c + 1).TotalsCalculation = 1 if c in a["cols"] else 0
-            self.table.ListColumns.Item(a["label"] + 1).TotalsRowLabel = "Total"
+            self.ref(a["label"], at).Value2 = "Total"             # a column has no label of its own in Excel's model
             return
         self.ref(a["label"], at).Value2 = "Total"
         for c in a["cols"]:

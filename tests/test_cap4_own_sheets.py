@@ -292,6 +292,11 @@ def test_a_word_changed_everywhere_but_not_inside_another():
     assert S.swapped("a.b aXb", "a.b", "c") == ("c aXb", 1, 0)
 
 
+def test_the_total_row_of_a_table_object_is_labelled_in_its_cell():
+    """Real Excel, 2026-12-26: "Name TotalsRowLabel not found": a ListColumn has no such property, so the row failed."""
+    assert "TotalsRowLabel" not in S.WORKER and 'self.table.ShowTotals = True' in S.WORKER
+
+
 def test_the_worker_is_a_script_python_reads():
     compile(S.worker_script("sheet", {"path": "a'\"\\b"}), "worker", "exec")
 
