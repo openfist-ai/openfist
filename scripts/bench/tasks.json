@@ -2620,6 +2620,130 @@
       "expect_max_wall_s": 60
     },
     {
+      "id": "sheets.raise_percent",
+      "class": "office",
+      "goal": "Raise all the prices in {bench_dir}\\stock.xlsx by 10%",
+      "pre": [
+        {
+          "type": "write_xlsx",
+          "path": "{bench_dir}\\stock.xlsx",
+          "rows": [
+            [
+              "Item",
+              "Price",
+              "Stock"
+            ],
+            [
+              "Desk",
+              210,
+              4
+            ],
+            [
+              "Lamp",
+              23.75,
+              11
+            ],
+            [
+              "Chair",
+              89,
+              6
+            ]
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "sheet_rows",
+          "path": "{bench_dir}\\stock.xlsx",
+          "rows": [
+            [
+              "Item",
+              "Price",
+              "Stock"
+            ],
+            [
+              "Desk",
+              231,
+              4
+            ],
+            [
+              "Lamp",
+              26.13,
+              11
+            ],
+            [
+              "Chair",
+              97.9,
+              6
+            ]
+          ]
+        }
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
+      "id": "sheets.double_value",
+      "class": "office",
+      "goal": "Double the price of the Lamp in {bench_dir}\\stock.xlsx",
+      "pre": [
+        {
+          "type": "write_xlsx",
+          "path": "{bench_dir}\\stock.xlsx",
+          "rows": [
+            [
+              "Item",
+              "Price",
+              "Stock"
+            ],
+            [
+              "Desk",
+              210,
+              4
+            ],
+            [
+              "Lamp",
+              23.75,
+              11
+            ],
+            [
+              "Chair",
+              89,
+              6
+            ]
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "sheet_rows",
+          "path": "{bench_dir}\\stock.xlsx",
+          "rows": [
+            [
+              "Item",
+              "Price",
+              "Stock"
+            ],
+            [
+              "Desk",
+              210,
+              4
+            ],
+            [
+              "Lamp",
+              47.5,
+              11
+            ],
+            [
+              "Chair",
+              89,
+              6
+            ]
+          ]
+        }
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
       "id": "sheets.sort",
       "class": "office",
       "goal": "Sort {bench_dir}\\sales.xlsx by Amount, highest first",

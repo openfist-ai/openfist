@@ -126,7 +126,9 @@ def test_advice_files_and_concepts_stay_where_they_were(goal):
 @pytest.mark.parametrize("goal,kind", [
     ("List out the devices on this computer", "all"), ("list the devices", "all"), ("what hardware do I have?", "all"), ("What devices are connected to my PC?", "all"),
     ("show me all the hardware in this machine", "all"), ("what are my computer's specs", "all"), ("which monitors do I have", "monitor"),
-    ("what bluetooth devices are connected", "bluetooth"), ("list my audio devices", "audio"), ("what webcam do I have", "camera")])
+    ("what bluetooth devices are connected", "bluetooth"), ("list my audio devices", "audio"), ("what webcam do I have", "camera"),
+    ("what network cards are in this machine", "network"), ("which wifi adapter is in my laptop", "network"), ("who made the motherboard in this thing", "computer"),
+    ("what motherboard do I have", "computer")])
 def test_his_words_become_one_call(goal, kind):
     assert everyday.parse_request(goal) == {"tool": "pc_devices", "args": {"kind": kind}}
 
@@ -238,6 +240,29 @@ def test_no_is_said_only_after_looking_in_all_three():
 def test_a_service_or_a_container_by_its_bare_name():
     assert "**Stopped**" in _running("is mysql80 running", _Host([("chrome", "")], services=("mysql80",)))[1]
     assert _running("is openfist running", _Host([("chrome", "")], containers=("openfist", "openfist-runner")))[1] == "Yes, openfist is running, as a container: openfist (Up 2 hours)."
+
+
+@pytest.mark.parametrize("name,service,display,same", [
+    ("chrome", "chromoting", "Chrome Remote Desktop Service", False), ("steam", "Steam Client Service", "Steam Client Service", False),
+    ("mysql", "MySQL80", "MySQL80", True), ("docker", "com.docker.service", "Docker Desktop Service", False),
+    ("ssh-agent", "ssh-agent", "OpenSSH Authentication Agent", True), ("the print spooler", "Spooler", "Print Spooler", True),
+    ("windows search", "WSearch", "Windows Search", True), ("postgresql", "postgresql-x64-16", "postgresql-x64-16 - PostgreSQL Server 16", True)])
+def test_a_service_answers_only_for_its_whole_name(name, service, display, same):
+    # 10bm, found 12-27: "is chrome running" with Chrome closed was answered with the service "Chrome Remote Desktop"
+    class Near(_Host):
+        async def execute_tool(self, tool, args, timeout_seconds=60):
+            if tool != "win_service":
+                return await super().execute_tool(tool, args, timeout_seconds)
+            return {"ok": True, "result": {"ok": True, "service": {"Name": service, "DisplayName": display, "State": "Running"}}}
+    ok, said = asyncio.run(_ask_running(name, Near([("explorer", "")])))
+    assert ok and said.startswith("No, ") != same, said
+    assert same or "Windows services" in said
+
+
+async def _ask_running(name, host):
+    async def ask(tool, args):
+        return await host.execute_tool(tool=tool, args=args)
+    return await everyday._whether_running(name, ask)
 
 
 def test_a_list_it_could_not_read_is_never_a_no():

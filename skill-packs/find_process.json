@@ -2,13 +2,12 @@
   "name": "find_process",
   "description": "Check whether a named program/process is running and show its PIDs and memory.",
   "triggers": [
-    "\\bis\\s+(?!not\\b|it\\b|this\\b|that\\b)(?P<name>[A-Za-z0-9_.\\-]+)\\s+running\\b",
     "\\b(?:find|show|check)\\s+(?:the\\s+)?process\\s+(?:named\\s+|called\\s+)?(?!not\\b|it\\b|this\\b|that\\b)(?P<name>[A-Za-z0-9_.\\-]+)\\b",
     "\\b(?:is\\s+there\\s+a|any)\\s+(?!not\\b|it\\b|this\\b|that\\b)(?P<name>[A-Za-z0-9_.\\-]+)\\s+process\\b"
   ],
   "examples": [
-    "is chrome running",
     "find process ollama",
+    "check the process named chrome",
     "is there a docker process"
   ],
   "keywords": [

@@ -130,8 +130,8 @@ class Page:
         cells = [self.ref(a["col"], self.data[i]) for i in a["rows"]]
         if any(bool(c.HasFormula) for c in cells):
             raise No("%s is worked out by a formula there, and I don't write over one" % self.names[a["col"]])
-        for c in cells:
-            self.put(c, a["value"])
+        for c, value in zip(cells, a["values"] if "values" in a else [a["value"]] * len(cells)):
+            self.put(c, value)
 
     def do_delete(self, a):
         self.together()

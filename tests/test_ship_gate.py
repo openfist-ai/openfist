@@ -116,6 +116,7 @@ def gate(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(L, "DEFAULT_ENV", tmp_path / ".env.selfimprove")
     monkeypatch.setattr(L, "STATE_DIR", tmp_path / "evaluation" / "self-improve")
     monkeypatch.setattr(L, "_health", lambda timeout_s=180.0: True)
+    monkeypatch.setattr(L, "undeployed", lambda: False)
     monkeypatch.setattr(L, "git", lambda *a, timeout=120: state["git"](*a, timeout=timeout))
     monkeypatch.setattr(L, "rebuild", lambda log: state["rebuilds"].append(state["git"].head))
     monkeypatch.setattr(L, "restart", lambda candidate, log: state["restarts"].append(candidate))

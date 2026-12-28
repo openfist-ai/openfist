@@ -222,7 +222,7 @@ def test_platform_key_picks_by_shell_then_platform():
 def test_a_skill_that_needs_a_slot_does_not_run_without_it():
     skill = SKILLS["find_process"]
     assert sp.compile_skill_workflow(skill, "windows", {}) is None
-    hit = sp.match_skill("is ollama running", SKILLS)
+    hit = sp.match_skill("find process ollama", SKILLS)
     assert hit and hit["skill"].name == "find_process" and hit["slots"]["name"] == "ollama"
     wf = sp.compile_skill_workflow(skill, "windows", hit["slots"])
     assert wf and "ollama" in wf["steps"][0]["args"]["script"]
@@ -458,4 +458,4 @@ def test_close_app_takes_the_ensure_closed_phrasings_and_still_asks():
         assert hit and hit["skill"].name == "close_app", phrase
         wf = sp.compile_skill_workflow(hit["skill"], "windows", hit["slots"], resolvers=RESOLVERS)
         assert wf and wf["requires_confirmation"]
-    assert sp.match_skill("is ollama running", SKILLS)["skill"].name == "find_process"
+    assert sp.match_skill("is ollama running", SKILLS) is None      # 10bm NL2: a yes or a no, never a process listing (everyday)

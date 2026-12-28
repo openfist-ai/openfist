@@ -120,14 +120,15 @@ def _clean_name(text: str) -> str:
 _DEVICE_NOUN = {"device", "devices", "hardware", "peripheral", "peripherals", "components", "specs", "specifications"}
 _DEVICE_KIND = {"monitor": "monitor", "monitors": "monitor", "display": "monitor", "displays": "monitor", "camera": "camera", "cameras": "camera", "webcam": "camera", "webcams": "camera",
                 "scanner": "camera", "audio": "audio", "sound": "audio", "microphone": "audio", "microphones": "audio", "speakers": "audio", "headphones": "audio",
-                "keyboard": "input", "keyboards": "input", "mouse": "input", "mice": "input", "input": "input", "controllers": "input", "bluetooth": "bluetooth"}
-_DEVICE_HERE = {"my", "i", "this", "pc", "pc's", "computer", "computer's", "machine", "laptop", "connected", "attached", "plugged", "here"}
+                "keyboard": "input", "keyboards": "input", "mouse": "input", "mice": "input", "input": "input", "controllers": "input", "bluetooth": "bluetooth",
+                "nic": "network", "nics": "network", "motherboard": "computer", "mainboard": "computer"}
+_DEVICE_HERE = {"my", "i", "this", "pc", "pc's", "computer", "computer's", "machine", "laptop", "connected", "attached", "plugged", "here", "thing", "box", "rig"}
 _DEVICE_WORDS = _DEVICE_HERE | set("""can could you please list out show me tell give a of name what what's whats which kind kinds sort is are do does have has got all the
-    every on in to into inside installed there currently right now and full see see? about system desktop card""".split())
+    every on in to into inside installed there currently right now and full see see? about system desktop card cards who made makes maker manufacturer brand model""".split())
 
 
 def _device_request(low: str) -> Optional[str]:
-    words = low.replace(",", " ").split()
+    words = re.sub(r"\b(?:network|ethernet|lan|wi-?fi)\s+(?:interface\s+)?(card|adapter)(s?)\b", r"nic\2", low.replace(",", " ")).split()
     kinds = {_DEVICE_KIND[w] for w in words if w in _DEVICE_KIND}
     if len(words) > 16 or len(kinds) > 1 or any(w not in _DEVICE_WORDS and w not in _DEVICE_NOUN and w not in _DEVICE_KIND for w in words):
         return None
@@ -419,6 +420,14 @@ def render(parsed: Dict[str, Any], reply: Any) -> Tuple[bool, str]:
     return True, "Done."
 
 
+def _service_named(name: str, svc: Dict[str, Any]) -> bool:
+    """Is this service the one he named? The host also answers with a service whose name only contains his word (Chrome closed: "Chrome Remote
+    Desktop"), and that is another thing. The whole name, with or without a version ("mysql" is MySQL80)."""
+    want = {_plain(name), _plain(_svc(name))}
+    names = {re.sub(r"service$", "", _plain(svc.get(k))) or _plain(svc.get(k)) for k in ("Name", "DisplayName")} | {_plain(svc.get("Name"))}
+    return any(w and re.fullmatch(re.escape(w) + r"(?:x64|x86)?\d*", n) for w in want for n in names)
+
+
 async def _whether_running(name: str, ask: Any) -> Tuple[bool, str]:
     """10bm NL2: yes or no, from the PC. `ask(tool, args)` returns the host's reply. A place it could not look is said, never counted as a no."""
     looked: List[str] = []
@@ -437,9 +446,9 @@ async def _whether_running(name: str, ask: Any) -> Tuple[bool, str]:
         unread.append(_error(reply))
     reply = await ask("win_service", {"action": "status", "name": _svc(name)})
     svc = _inner(reply).get("service") or {}
-    if svc.get("State"):
+    if svc.get("State") and _service_named(name, svc):
         return True, render({"tool": "win_service", "args": {"action": "status", "name": name}}, reply)[1]
-    if re.search(r"cannot find any service", _error(reply), re.I):
+    if svc.get("State") or re.search(r"cannot find any service", _error(reply), re.I):
         looked.append("Windows services")
     reply = await ask("container", {"action": "ps", "all": False})
     r = _inner(reply)

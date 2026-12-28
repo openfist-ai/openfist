@@ -156,6 +156,7 @@ def night(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(L, "DEFAULT_ENV", tmp_path / ".env.selfimprove")
     monkeypatch.setattr(L, "STATE_DIR", tmp_path / "evaluation" / "self-improve")
     monkeypatch.setattr(L, "_health", lambda timeout_s=180.0: True)
+    monkeypatch.setattr(L, "undeployed", lambda: False)
     monkeypatch.setattr(L, "_host_call", lambda tool, args: {"ok": True, "jobs": [], "queue": []})
     monkeypatch.setattr(L, "_beat_state", lambda: {})   # 10bd GW3: never the live beat file
     world = types.SimpleNamespace(root=tmp_path, restarts=[], swaps=[], benches={}, asked=[],
@@ -204,6 +205,38 @@ def test_a_newer_model_on_this_pc_gets_the_night_to_itself_and_is_kept_when_it_w
     assert res["verdict"]["seconds"]["ratio"] == 0.75
     code, res = night.go("--rollback-reason", "real runs got worse")
     assert res["state"] == "rolled_back" and raw(night.root / ".env") == ENV, "undo puts his own line back byte for byte"
+
+
+def test_a_failure_of_work_not_deployed_yet_moves_no_setting(night, monkeypatch):
+    # 10bm, found 12-27: the night proposed a stricter verifier because the tests of undeployed work failed
+    night.benches.update({"si-base": rep({"a": False}), "si-heldout": rep({"h": True})})
+    monkeypatch.setattr(L, "model_plan", lambda ledger, settings: {"main": "gemma4:26b", "try": None, "waiting": [], "candidates": [], "why": ""})
+    monkeypatch.setattr(L, "undeployed", lambda: True)
+    code, res = night.go()
+    assert res["state"] == "nothing_to_try" and res["proposals"] == [] and res["unanswered"] == [] and night.restarts == []
+    assert "older code than the tests" in res["summary"]
+    monkeypatch.setattr(L, "undeployed", lambda: False)
+    code, res = night.go()
+    assert res["proposals"], "the same failure on the deployed code is the settings' to answer"
+
+
+def test_undeployed_compares_the_running_build_with_this_checkout(monkeypatch):
+    import io as _io
+    import json as _json
+    import urllib.request
+    spec = __import__("importlib.util").util.spec_from_file_location("wb", REPO / "scripts" / "which-build.py")
+    which = __import__("importlib.util").util.module_from_spec(spec)
+    spec.loader.exec_module(which)
+    build = which.repo_fingerprint()
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _io.BytesIO(_json.dumps({"build": build}).encode()))
+    assert L.undeployed() is False
+    build["modules"]["sha256"] = "0" * 64
+    assert L.undeployed() is True
+
+    def down(*a, **k):
+        raise OSError("down")
+    monkeypatch.setattr(urllib.request, "urlopen", down)
+    assert L.undeployed() is False, "could not tell: the night goes on"
 
 
 def test_the_night_gives_the_training_supply_its_fixed_bench_runs_and_never_the_held_out_ones(night):

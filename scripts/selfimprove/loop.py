@@ -391,6 +391,20 @@ def bench_task_ids(only: Sequence[str], skip: Sequence[str] = ()) -> List[str]:
     return [i for i in ids if any(fnmatch.fnmatch(i, g) for g in only) and not any(fnmatch.fnmatch(i, g) for g in skip)]
 
 
+def undeployed() -> bool:
+    """10bm: does the service run other code than this checkout, whose tests the bench reads? Then a test of work not deployed yet fails
+    whatever the settings are. Could not tell = False: the night goes on as before."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("which_build", ROOT / "scripts" / "which-build.py")
+        which = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(which)
+        live, disk = which.running_fingerprint(os.getenv("OPENFIST_URL", "http://127.0.0.1:8080")), which.repo_fingerprint()
+        return any((live.get(k) or {}).get("sha256") not in (None, "", disk[k]["sha256"]) for k in ("source", "modules"))
+    except Exception:  # noqa: BLE001 -- a check that cannot run never stops the night
+        return False
+
+
 def night_selection(now: Optional[datetime] = None, interactive: Optional[Callable[[], bool]] = None,
                     history: Optional[List[Tuple[datetime, Dict[str, Any]]]] = None) -> NightSelection:
     """The night's set (11gi): the hands-off classes plus the hard ones when the desktop takes input, minus the tasks
@@ -872,6 +886,9 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         state["outcomes"] = bench_outcomes(base_fixed)   # 11fr SI5: the training supply; the held-out bench is the judge's
         import triage  # scripts/bench, a protected path
         findings = triage.triage(base_fixed).get("findings") or []
+        state["undeployed"] = undeployed()
+        if state["undeployed"]:                                  # 10bm: a failure of work that waits for its deploy says nothing about a setting
+            findings = []
         settings = live_settings(_read(ROOT / ".env"), _read(ROOT / "docker-compose.yml"))
         tuned = si.propose(findings, settings, max_changes=args.max_changes, tried=ledger.recently_tried())   # 11fr SI3: a reverted guess waits; the next idea gets its turn
         state["unanswered"] = si.unanswered(findings, tuned)   # 11fr SI4: what no setting answers may become a change request
@@ -884,6 +901,7 @@ def cmd_cycle(args: argparse.Namespace) -> int:
         sel = state["selection"]                                 # 10bk NT1: the night says what it tested
         measured += (" with the desktop and browser tasks" if sel["hard"] else " (hands-off only: desktop locked)")
         measured += f", {sel['retired']} retired" if sel["retired"] else ""
+        measured += "; the service runs older code than the tests, so no failure was used" if state["undeployed"] else ""
         said = f"; model: {model['why']}" if args.dry_run and model.get("why") else ""
         if not proposals:
             state.update(state="nothing_to_try", summary=f"{measured}; nothing failed every repeat in a way a setting on the surface addresses{said}")

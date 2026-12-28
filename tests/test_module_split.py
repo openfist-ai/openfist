@@ -83,6 +83,7 @@ import own_docs  # noqa: E402
 import own_media  # noqa: E402
 import own_sheets  # noqa: E402
 import own_sheets_worker  # noqa: E402
+import sheet_amounts  # noqa: E402
 import date_sums  # noqa: E402
 import named_files  # noqa: E402
 import own_lists  # noqa: E402
@@ -172,6 +173,7 @@ EXTRACTED = {
     "own_media": [],
     "own_sheets": [],
     "own_sheets_worker": [],
+    "sheet_amounts": [],
     "date_sums": [],
     "named_files": [],
     "own_lists": [],

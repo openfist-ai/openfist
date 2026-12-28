@@ -302,10 +302,10 @@ def test_the_worker_is_a_script_python_reads():
 
 
 # ------------------------------------------------------------------ the bench and the wiring
-def test_the_bench_holds_the_twelve():
+def test_the_bench_holds_its_tasks():
     tasks = {t["id"]: t for t in json.loads((ROOT / "scripts" / "bench" / "tasks.json").read_text(encoding="utf-8"))["tasks"]}
     mine = [t for i, t in tasks.items() if i.startswith("sheets.")]
-    assert len(mine) == 12 and not [c for t in mine for c in t["checks"] if c["type"] not in task_gen.CHECK_VOCAB]
+    assert len(mine) == 14 and not [c for t in mine for c in t["checks"] if c["type"] not in task_gen.CHECK_VOCAB]
     for t in mine:
         assert S.parse(t["goal"].replace("{bench_dir}", "C:\\b")), t["goal"]
 
@@ -321,3 +321,79 @@ def test_the_bench_reads_cells_by_their_place(tmp_path):
 def test_wired_in():
     src = (ROOT / "openfist-service" / "openfist_main.py").read_text(encoding="utf-8")
     assert "own_sheets.STEP: own_sheets.run_step" in src and "own_sheets.compile_goal(_route_goal" in src and "own_sheets.taken_short(wf, _route_goal" in src
+
+
+# ------------------------------------------------------------------ a number changed by an amount
+@pytest.mark.parametrize("words, times, plus", [
+    ("raise all prices in this table by 10%", "1.1", "0"), ("increase the price of the Lamp in this table by 2.50", "1", "2.5"),
+    ("double the price of the Lamp in this table", "2", "0"), ("halve the stock in this table", "0.5", "0"), ("cut the prices in this table in half", "0.5", "0"),
+    ("add 5 to every price in this table", "1", "5"), ("take 20 percent off the prices in this table", "0.8", "0"), ("knock $3 off the price of the Desk in this table", "1", "-3"),
+    ("put the prices in this table up by 5%", "1.05", "0"), ("reduce the stock of the Lamp in this table by 2", "1", "-2"), ("multiply the prices in this table by 1.2", "1.2", "0"),
+    ("mark the prices down by 10% in this table", "0.9", "0"), ("lower the price by 1,000 in this table", "1", "-1000")])
+def test_the_amount_is_read_by_code(words, times, plus):
+    got = S.amount(words)
+    assert got and (got["times"], got["plus"]) == (Decimal(times), Decimal(plus))
+
+
+@pytest.mark.parametrize("words", [
+    "raise the price of the Lamp in this table to 30", "change the price of the Lamp in this table to 27.50", "sort this table by Price", "add 5 to this table",
+    "raise the Desk by 10% and the Lamp by 5% in this table", "double check this table", "add a row to this table: Lamp, 23.75", "put 5 rows in this table by hand",
+    "drop the rows in this table where Stock is 2", "remove the duplicate rows from this table by email", "double-check the prices in this table"])
+def test_what_is_no_amount(words):
+    assert S.amount(words) is None
+
+
+@pytest.mark.parametrize("goal", [rf"double the price of the Lamp in {X}", rf"In {X} raise all prices by 10%", rf"reduce the stock in {X} by 2", rf"take 10% off the prices in {X}"])
+def test_a_change_by_an_amount_is_taken(goal):
+    assert S.parse(goal)["op"] == "change"
+
+
+def test_other_double_and_cut_requests_are_left():
+    assert S.parse(rf"double check {X}") is None and S.parse(rf"double-click {X}") is None and S.parse(rf"cut {X}") is None and S.parse(rf"reduce the size of {X}") is None
+
+
+def test_numbers_changed_by_an_amount():
+    def work(words, where=(), lines=SALES):
+        t = table(lines)
+        got = S.settled([{"do": "change_by", "column": "Amount", "where": list(where)}], words, t)
+        assert not S.problems(t, got, words), S.problems(t, got, words)
+        return S.worked_out(t, lines, got)
+    s = work("raise all amounts by 10%")
+    assert [r["Amount"] for r in s.rows] == ["231.55", "49.5", "98.18", "218.9"] and "rounded to 2 decimals" in s.done[0]     # 98.175 goes up
+    assert s.acts[0]["do"] == "set" and s.acts[0]["values"] == [231.55, 49.5, 98.18, 218.9]
+    s = work("double the amount of the Lamp", [{"column": "Item", "op": "is", "value": "Lamp"}])
+    assert [r["Amount"] for r in s.rows] == ["210.5", "90", "89.25", "199"] and "Amount doubled in 1 row" in s.done[0]
+    s = work("take 20% off every amount", lines=[*SALES, ["2026-03-01", "East", "Rug", ""]])
+    assert s.rows[-1]["Amount"] == "" and "1 row left alone" in s.done[0]
+    with pytest.raises(S.No, match="below zero"):
+        work("lower all amounts by 50")
+
+
+def test_one_amount_changes_a_number_once():
+    """Live 2026-12-27: the model gave the step two and three times, and the price was doubled twice."""
+    t, words = table(), "double the amount of the Lamp"
+    lamp = {"do": "change_by", "column": "Amount", "where": [{"column": "Item", "op": "is", "value": "Lamp"}]}
+    got = S.settled([lamp, dict(lamp), dict(lamp)], words, t)
+    assert len(got) == 1 and S.worked_out(t, SALES, got).rows[1]["Amount"] == "90"
+    assert "once" in " ".join(S.problems(t, S.settled([lamp, {"do": "change_by", "column": "Amount", "where": []}], words, t), words))
+
+
+def test_the_rows_and_the_way_he_names_are_held_to():
+    t = table()
+    def wrong(step, words):
+        return " ".join(S.problems(t, S.settled([step], words, t), words))
+    assert "Lamp" in wrong({"do": "change_by", "column": "Amount", "where": []}, "double the amount of the Lamp")          # every row would have changed
+    assert "one amount" in wrong({"do": "change_by", "column": "Amount", "where": []}, "raise the amounts a little")
+    assert "not a number column" in wrong({"do": "change_by", "column": "Item", "where": []}, "double the items")
+    assert "change_by" in wrong({"do": "set", "column": "Amount", "value": "10", "where": [{"column": "Item", "op": "is", "value": "Lamp"}]}, "raise the amount of the Lamp by 10")
+
+
+def test_a_csv_keeps_the_way_its_numbers_are_written(tmp_path):
+    f = tmp_path / "items.csv"
+    was = 'Item,Price\nDesk,"$1,200.00"\nLamp,$23.75\nRug,$5\n'
+    f.write_bytes(was.encode("utf-8"))
+    host = Host(tmp_path, steps({"do": "change_by", "column": "Price", "where": []}))
+    got = do(f"raise all prices in {f} by 10%", host)
+    assert got["ok"], got["summary"]
+    assert f.read_bytes().decode("utf-8") == 'Item,Price\nDesk,"$1,320.00"\nLamp,$26.13\nRug,$5.50\n'
+    assert do(f"undo the change to {f}", host)["ok"] and f.read_bytes() == was.encode("utf-8")

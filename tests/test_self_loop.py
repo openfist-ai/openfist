@@ -170,6 +170,7 @@ def night(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(L, "DEFAULT_ENV", tmp_path / ".env.selfimprove")
     monkeypatch.setattr(L, "STATE_DIR", tmp_path / "evaluation" / "self-improve")
     monkeypatch.setattr(L, "_health", lambda timeout_s=180.0: True)
+    monkeypatch.setattr(L, "undeployed", lambda: False)
     restarts = []
     monkeypatch.setattr(L, "restart", lambda candidate, log: restarts.append((candidate, (tmp_path / ".env.selfimprove").is_file())))
     fake_triage = types.ModuleType("triage")
