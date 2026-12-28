@@ -12,8 +12,9 @@ for it. It starts only when every one of these holds, and says which one did not
 
 It takes the model runtime's models off the card, trains, and loads them back. His return or his game stops it at once
 (the worker ends when its stdin closes; then it is killed), and a game keeps the card: nothing is loaded back into it.
-The result is an adapter in training/grpo/runs/<stamp>/ with its held-out score beside the base model's. Each night holds
-out another fifth of the tests, and LU6 (c)'s gate (scripts/train/grpo_gate.py) judges what the nights measured together
+A night is up to five short rounds, one per fifth of the tests held out: a round is a couple of minutes, and one that ended
+is kept, so a game costs the round it interrupts and not the night (12-28: 6 steps of one long run, nothing kept).
+Each round leaves an adapter in training/grpo/runs/<stamp>/ with its held-out score beside the base model's, and LU6 (c)'s gate (scripts/train/grpo_gate.py) judges what the nights measured together
 (evaluation/self-improve/grpo-gate.json). NOTHING USES an adapter, whatever the gate says: serving one is the next step. The
 prompts are his own records and stay in the git-ignored training/ folder.
 """
@@ -40,13 +41,13 @@ HOME = ROOT / "training" / "grpo"
 STATE = "grpo.json"              # beside night.json: the last run, and the supply it learned from
 EVIDENCE = "grpo-gate.json"     # every night's held-out verdicts, and which fifth of the tests was held out when
 WORKER_MARK = "=== openfist grpo: "
-RUN_MINUTES = 60.0
-MIN_MINUTES = 25.0               # less than this before the window ends is not a run
+RUN_MINUTES = 60.0               # all the rounds of one night
+ROUND_MINUTES = 12.0             # one round's own limit
+MIN_MINUTES = ROUND_MINUTES      # less than this before the window ends is not a round
 END_SPARE_MINUTES = 10.0         # done, and the main model loaded back, before the window ends
 OVERRUN_MINUTES = 10.0           # past its own time limit by this much, the worker is stopped
-GENERATIONS = (8, 4)             # answers per prompt; the second only when the first does not fit on the card
 LOOK_S = 15.0
-KEEP_RUNS = 3
+KEEP_RUNS = 5                    # one night's rounds
 CONTAINER = "openfist"
 
 
@@ -153,12 +154,21 @@ def prune_runs(runs: Path, keep: int = KEEP_RUNS) -> List[str]:
     return [p.name for p in gone]
 
 
-def describe(res: Dict[str, Any]) -> str:
-    base, new = res.get("base") or {}, res.get("adapter") or {}
-    text = (f"practised on {res.get('train_prompts')} prompts for {round(float(res.get('train_seconds') or 0) / 60)} min; "
-            f"on {new.get('n')} from tests it never saw: {base.get('mean')} -> {new.get('mean')}")
-    each = [f"{a} {(base.get('answers') or {}).get(a)} -> {v}" for a, v in (new.get("answers") or {}).items()]
-    return text + (f" ({', '.join(each)})" if each else "")
+def describe(rounds: List[Dict[str, Any]]) -> str:
+    """The night in one sentence: every round's held-out scores together, each prompt judged by a model that never saw its test."""
+    spent = round(sum(float(r.get("train_seconds") or 0) for r in rounds) / 60)
+    n = sum(int((r.get("adapter") or {}).get("n") or 0) for r in rounds)
+
+    def pooled(who: str, answer: str = "") -> Any:
+        """The mean over the rounds, each weighted by its prompts; per answer from the rows, which carry the answer."""
+        if answer:
+            got = [float(x[who]) for r in rounds for x in r.get("rows") or [] if x.get("reference") == answer]
+            return round(sum(got) / len(got), 2) if got else None
+        parts = [((r.get(who) or {}).get("mean"), int((r.get(who) or {}).get("n") or 0)) for r in rounds]
+        return round(sum(m * k for m, k in parts if m is not None) / n, 2) if n else None
+    each = [f"{a} {pooled('base', a)} -> {pooled('adapter', a)}" for a in ("PASS", "FAIL") if pooled("base", a) is not None]
+    return (f"practised {len(rounds)} round(s), {spent} min; on {n} prompts from tests each round never saw: "
+            f"{pooled('base')} -> {pooled('adapter')}" + (f" ({', '.join(each)})" if each else ""))
 
 
 def night_step(loop: Any, log: Callable[[str], None], dry_run: bool = False, yield_to_owner: bool = True,
@@ -180,15 +190,24 @@ def night_step(loop: Any, log: Callable[[str], None], dry_run: bool = False, yie
     if minutes < MIN_MINUTES and not dry_run:
         return out("skipped", f"{minutes:.0f} minute(s) left of the night window; a run needs {MIN_MINUTES:.0f}")
     evidence = loop._read_json(str(loop.STATE_DIR / EVIDENCE)) if (loop.STATE_DIR / EVIDENCE).is_file() else {}
-    for fold in grpo_gate.fold_order(evidence):     # a fifth too small to hold out never blocks the others
-        supply = export_supply(HOME / "data", loop.quiet_run, fold)
-        if not supply.get("closed"):
-            break
+    order = grpo_gate.fold_order(evidence)
+
+    def next_fifth() -> Tuple[int, Dict[str, Any]]:
+        """The next fifth with something new to learn from; one too small to hold out never blocks the others."""
+        fold, supply = -1, {"ok": False, "closed": True, "why": "has no fifth left"}
+        while order:
+            fold = order.pop(0)
+            supply = export_supply(HOME / "data", loop.quiet_run, fold)
+            if supply.get("ok") and ((evidence.get("folds") or {}).get(str(fold)) or {}).get("supply") == supply["sha256"]:
+                supply = {"ok": False, "closed": True, "same": True, "why": "nothing new decided by the code since these tests were last held out"}
+            elif not supply.get("closed"):
+                break
+        return fold, supply
+
+    fold, supply = next_fifth()
     if not supply.get("ok"):
-        return out("skipped" if supply.get("closed") else "failed", ("the supply " if supply.get("closed") else "could not read the supply: ")
-                   + str(supply.get("why")))
-    if ((evidence.get("folds") or {}).get(str(fold)) or {}).get("supply") == supply["sha256"]:   # the oldest fifth: so all five
-        return out("skipped", "nothing new decided by the code since these tests were last held out")
+        return out("skipped" if supply.get("closed") else "failed", ("" if supply.get("same") else "the supply " if supply.get("closed")
+                   else "could not read the supply: ") + str(supply.get("why")))
     if dry_run:
         return out("dry_run", f"would train on {supply['train']} prompts and measure on {supply['holdout']}")
 
@@ -215,33 +234,58 @@ def night_step(loop: Any, log: Callable[[str], None], dry_run: bool = False, yie
     minutes = minutes_left(datetime.datetime.now(), engines.NIGHT) if now is None else minutes   # the wait took some
     if minutes < MIN_MINUTES:
         return out("skipped", "the night window ended while other work ran")
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
-    folder = HOME / "runs" / stamp
-    folder.mkdir(parents=True, exist_ok=True)
     res: Dict[str, Any] = {}
+    stamp = ""
+    rounds: List[Dict[str, Any]] = []
     loaded: List[Dict[str, Any]] = []
+    began = time.monotonic()
     try:
         loaded = engines.free_card(log)
-        began = time.monotonic()
-        for n in GENERATIONS:
-            left = minutes - (time.monotonic() - began) / 60
-            cmd = [str(trainer.env_python()), "-B", str(ROOT / "scripts" / "train" / "grpo.py"), "--data", str(HOME / "data"),
-                   "--model", str(engines.HOME / "models" / MODEL), "--out", str(folder), "--minutes", f"{left:.1f}",
-                   "--generations", str(n)]
-            res = run_worker(cmd, folder / "worker.log", left, stop, loop.quiet_popen, log)
-            if not res.get("oom") or left < MIN_MINUTES:
+        while supply.get("ok"):
+            stamp = _stamp(HOME / "runs")
+            res = _round(engines, trainer, loop, log, stop, stamp, lambda: minutes - (time.monotonic() - began) / 60)
+            if res.get("state") != "trained":
                 break
-            log(f"{n} answers a prompt do not fit on the card")
+            # kept at once: a game in the next round takes nothing back
+            evidence = grpo_gate.record(evidence, str(res.get("recipe") or ""), fold, supply["sha256"], stamp, res.get("rows") or [])
+            loop._write_state(evidence, EVIDENCE)
+            rounds.append(res)
+            loop._write_state({"supply": supply["sha256"], "run": stamp, "at": loop._now(), "gate": grpo_gate.judge(evidence), "rounds": [
+                {k: v for k, v in r.items() if k != "rows"} for r in rounds]}, STATE)
+            if minutes - (time.monotonic() - began) / 60 < MIN_MINUTES:
+                break
+            fold, supply = next_fifth()
     finally:
         if loaded and not str(res.get("why") or "").startswith("game: "):
             engines.give_back(loaded, log)
     prune_runs(HOME / "runs")
+    ended = ""
     if res.get("state") == "stopped":
-        return out("failed" if "time limit" in res["why"] else "yielded", f"stopped: {res['why']}; nothing kept", run=stamp)
-    if res.get("state") != "trained":
-        return out("failed", str(res.get("why") or "no result"), run=stamp)
-    evidence = grpo_gate.record(evidence, str(res.get("recipe") or ""), fold, supply["sha256"], stamp, res.pop("rows", None) or [])
-    loop._write_state(evidence, EVIDENCE)
-    res["gate"] = grpo_gate.judge(evidence)
-    loop._write_state({"supply": supply["sha256"], "run": stamp, "at": loop._now(), "result": res}, STATE)
-    return out("trained", describe(res) + "; " + grpo_gate.render(res["gate"]) + "; nothing uses it yet", run=stamp, result=res)
+        ended = f"stopped: {res['why']}"
+    elif res.get("state") != "trained":
+        ended = str(res.get("why") or "no result")
+    if not rounds:
+        late = "time limit" in str(res.get("why"))
+        return out("yielded" if res.get("state") == "stopped" and not late else "failed", ended + "; nothing kept", run=stamp)
+    text = describe(rounds) + "; " + grpo_gate.render(grpo_gate.judge(evidence)) + "; nothing uses it yet"
+    return out("trained", text + (f"; round {len(rounds) + 1} {ended}" if ended else ""), run=stamp,
+               rounds=[{k: v for k, v in r.items() if k != "rows"} for r in rounds], gate=grpo_gate.judge(evidence))
+
+
+def _stamp(runs: Path) -> str:
+    """This round's folder name; a second later when two rounds start in one second."""
+    at = datetime.datetime.now(datetime.timezone.utc)
+    while (runs / at.strftime("%Y%m%d-%H%M%S")).exists():
+        at += datetime.timedelta(seconds=1)
+    return at.strftime("%Y%m%d-%H%M%S")
+
+
+def _round(engines: Any, trainer: Any, loop: Any, log: Callable[[str], None], stop: Callable[[], str], stamp: str,
+           left: Callable[[], float]) -> Dict[str, Any]:
+    """One worker run on the exported fifth (the worker's own method: the code's answers taught directly)."""
+    folder = HOME / "runs" / stamp
+    folder.mkdir(parents=True, exist_ok=True)
+    limit = min(ROUND_MINUTES, left())
+    cmd = [str(trainer.env_python()), "-B", str(ROOT / "scripts" / "train" / "grpo.py"), "--data", str(HOME / "data"),
+           "--model", str(engines.HOME / "models" / MODEL), "--out", str(folder), "--minutes", f"{limit:.1f}"]
+    return run_worker(cmd, folder / "worker.log", limit, stop, loop.quiet_popen, log)

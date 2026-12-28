@@ -23,6 +23,10 @@ import trainer  # noqa: E402
 NIGHT = datetime.datetime(2026, 12, 22, 3, 0)
 
 
+TRAINED = {"state": "trained", "recipe": "r", "base": {"mean": 0.2, "n": 35}, "adapter": {"mean": 0.4, "n": 35},
+           "train_prompts": 109, "train_seconds": 60}
+
+
 class Yielded(Exception):
     pass
 
@@ -52,8 +56,7 @@ def ready(tmp_path, monkeypatch):
     """Everything in place for a run; each test takes one thing away."""
     Watch.level = ""
     monkeypatch.delenv(T.KEY, raising=False)
-    calls = {"cmds": [], "folds": [], "freed": 0, "back": 0, "answers": [{"state": "trained", "base": {"mean": 0.2, "n": 35, "answers": {}},
-                                                               "adapter": {"mean": 0.4, "n": 35, "answers": {}}, "train_prompts": 109}]}
+    calls = {"cmds": [], "folds": [], "freed": 0, "back": 0, "answers": [dict(TRAINED) for _ in range(5)]}
     monkeypatch.setattr(T, "HOME", tmp_path / "grpo")
     monkeypatch.setattr(trainer, "ready", lambda *a: {"state": "installed"})
     monkeypatch.setattr(engines, "status", lambda m, h=None: {"models": {T.MODEL: True}})
@@ -80,33 +83,53 @@ def step(loop, **kw):
 
 
 def test_a_night_trains_once_on_each_fifth_of_one_supply(tmp_path, ready):
-    ready["answers"] = [json.loads(json.dumps({**ready["answers"][0], "recipe": "r"})) for _ in range(5)]
     loop = fake_loop(tmp_path)
     got = step(loop)
-    assert got["state"] == "trained" and "0.2 -> 0.4" in got["summary"] and "nothing uses it" in got["summary"]
-    assert ready["freed"] == ready["back"] == 1
-    for _ in range(4):
-        assert step(loop)["state"] == "trained"
+    assert got["state"] == "trained" and "5 round(s), 5 min; on 175 prompts" in got["summary"] and "0.2 -> 0.4" in got["summary"]
+    assert "nothing uses it" in got["summary"] and ready["folds"] == [0, 1, 2, 3, 4]
+    assert ready["freed"] == ready["back"] == 1             # the main model is moved once, not once a round
+    assert len({c[c.index("--out") + 1] for c in ready["cmds"]}) == 5
     again = step(loop)
     assert again["state"] == "skipped" and "nothing new" in again["summary"] and len(ready["cmds"]) == 5
-    assert ready["folds"] == [0, 1, 2, 3, 4, 0]
+
+
+def test_a_game_costs_the_round_it_interrupts_and_keeps_the_ones_before(tmp_path, ready):
+    """12-28: a game came after 6 steps of one hour-long run, and the night kept nothing."""
+    looks = iter(["", "", "", "a game is using the graphics card"])
+    got = step(fake_loop(tmp_path, game=lambda: next(looks)))
+    assert got["state"] == "trained" and len(got["rounds"]) == 2 and "round 3 stopped: game: a game" in got["summary"]
+    assert ready["back"] == 0                               # the game keeps the card
+    kept = json.loads((tmp_path / "state" / T.EVIDENCE).read_text(encoding="utf-8"))
+    assert sorted(kept["folds"]) == ["0", "1"]              # the third fifth is first another night
+
+
+def test_a_round_starts_only_with_time_for_it(tmp_path, ready, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(T.time, "monotonic", lambda: clock[0])
+    worker = T.run_worker
+
+    def slow(*a):
+        clock[0] += 25 * 60
+        return worker(*a)
+    monkeypatch.setattr(T, "run_worker", slow)
+    assert len(step(fake_loop(tmp_path))["rounds"]) == 2    # 60 minutes: after two of 25, 10 are left
 
 
 def test_the_nights_scores_reach_the_gate_and_its_words_reach_the_note(tmp_path, ready):
     row = {"key": "k", "task": "desktop.a", "kind": "label", "profile": "verdict", "reference": "PASS", "live": 1.0, "base": 0.0, "adapter": 1.0}
     ready["answers"][0].update(recipe="r", rows=[row, {**row, "key": "s", "kind": "action", "live": None}])
-    ready["answers"][0]["adapter"]["answers"] = ready["answers"][0]["base"]["answers"] = {"FAIL": 0.1234, "PASS": 0.1234}
     loop = fake_loop(tmp_path)
     got = step(loop)
     kept = json.loads((tmp_path / "state" / T.EVIDENCE).read_text(encoding="utf-8"))
     assert list(kept["rows"]) == ["k"] and kept["folds"]["0"]["supply"] == "s1-0"
-    assert got["result"]["gate"]["state"] == "collecting" and "rows" not in got["result"]
+    assert got["gate"]["state"] == "collecting" and "rows" not in json.dumps(got["rounds"])
+    assert "(PASS 0.0 -> 1.0)" in got["summary"]
     assert "the gate: not judged yet" in got["summary"] and got["summary"].endswith("nothing uses it yet")   # never cut
 
 
 def test_a_fifth_too_small_to_hold_out_never_blocks_the_others(tmp_path, ready, monkeypatch):
     monkeypatch.setattr(T, "export_supply", lambda dest, run, fold: {"ok": False, "closed": True, "why": "has 1 held-out run"}
-                        if fold == 0 else {"ok": True, "sha256": "s", "train": 100, "holdout": 30})
+                        if fold == 0 else {"ok": True, "sha256": "s", "train": 100, "holdout": 30} if fold == 1 else {"ok": False, "closed": True, "why": "x"})
     loop = fake_loop(tmp_path)
     assert step(loop)["state"] == "trained"
     assert list(json.loads((tmp_path / "state" / T.EVIDENCE).read_text(encoding="utf-8"))["folds"]) == ["1"]
@@ -128,7 +151,7 @@ def test_the_fifth_reaches_the_export(tmp_path, monkeypatch):
     ("switch", "is off"), ("trainer", "not installed"), ("model", "engines.py fetch"), ("window", "night window"),
     ("late", "night window"), ("supply", "the supply")])
 def test_each_guard_alone_skips_and_leaves_the_card(tmp_path, ready, monkeypatch, take, words):
-    now = {"window": datetime.datetime(2026, 12, 22, 15, 0), "late": datetime.datetime(2026, 12, 22, 6, 0)}.get(take, NIGHT)
+    now = {"window": datetime.datetime(2026, 12, 22, 15, 0), "late": datetime.datetime(2026, 12, 22, 6, 10)}.get(take, NIGHT)
     if take == "trainer":
         monkeypatch.setattr(trainer, "ready", lambda *a: None)
     if take == "model":
@@ -172,12 +195,6 @@ def test_a_crash_still_gives_the_card_back(tmp_path, ready, monkeypatch):
     with pytest.raises(RuntimeError):
         step(fake_loop(tmp_path))
     assert ready["back"] == 1
-
-
-def test_fewer_answers_when_the_first_size_does_not_fit(tmp_path, ready):
-    ready["answers"].insert(0, {"state": "failed", "why": "out of memory", "oom": True})
-    assert step(fake_loop(tmp_path))["state"] == "trained"
-    assert [c[c.index("--generations") + 1] for c in ready["cmds"]] == ["8", "4"]
 
 
 def test_a_dry_run_touches_nothing(tmp_path, ready):
@@ -227,7 +244,7 @@ def test_the_watcher_never_holds_the_pipe(tmp_path):
 
 
 def test_only_its_own_old_runs_are_pruned(tmp_path):
-    for n in ("20261201-030000", "20261202-030000", "20261203-030000", "20261204-030000", "keep-me"):
+    for n in [f"2026120{d}-030000" for d in range(1, T.KEEP_RUNS + 2)] + ["keep-me"]:
         (tmp_path / n).mkdir()
     assert T.prune_runs(tmp_path) == ["20261201-030000"] and (tmp_path / "keep-me").is_dir()
 
@@ -260,6 +277,39 @@ def test_the_reward_reaches_the_trainer_as_code_wrote_it():
 def test_the_trend_reads_the_first_and_last_quarter():
     assert G.trend([{"reward": x} for x in (0, 0, 1, 1)] + [{"frac_reward_zero_std": 0.5}]) == {"steps": 4, "flat": 0.5, "first": 0.0, "last": 1.0}
     assert G.trend([]) == {"steps": 0}
+
+
+def test_the_night_teaches_the_codes_answer_directly():
+    """12-28: 66 prompts asked 8 times each, and not one split the untrained model's answers, so sampled rewards taught nothing."""
+    assert G.METHODS[0] == "labels" and G.recipe("m", 0.1, "labels") != G.recipe("m", 0.1, "grpo")
+    src = (REPO / "scripts" / "selfimprove" / "train_night.py").read_text(encoding="utf-8")
+    assert '"--method"' not in src and '"--probe"' not in src      # the worker's own default
+
+
+def test_a_round_ends_once_the_training_prompts_are_learned():
+    """12-28: the loss was 0.0007 at step 21 and the round went on to 40."""
+    def after(*losses):
+        return G.learned([{"loss": x} for x in losses])
+    assert after(3.5, 0.01, 0.01, 0.01) and not after(0.01, 0.01) and not after(0.5, 0.001, 0.001) and not after()
+
+
+def test_a_probe_is_asked_once_and_a_stop_keeps_what_it_measured(tmp_path):
+    rows = [{"key": k, "reference": "PASS", "profile": "verdict", "kind": kind, "prompt": [{"role": "user", "content": "x" * n}]}
+            for k, kind, n in (("plan", "action", 1), ("long", "label", 9), ("short", "label", 2))]
+    asked, now = [], [0]
+
+    def sample(r):
+        asked.append(r["key"])
+        now[0] += 1
+        return {"short": [1, 1], "long": [0, 1], "plan": [0.1, 0.1]}[r["key"]]
+    f = tmp_path / "p.jsonl"
+    G.probe(rows, f, "id", sample, until=1, clock=lambda: now[0])
+    assert asked == ["short", "long"]                       # the quick ones first, and the time limit holds
+    f.write_text(f.read_text(encoding="utf-8") + '\n{"id": "id", "key": "cut', encoding="utf-8")
+    known = G.probe(rows, f, "id", sample, until=99, clock=lambda: now[0])
+    assert asked == ["short", "long", "plan"] and len(G.read_probe(f, "id")) == 3 and G.read_probe(f, "other") == {}
+    assert G.supply_report(rows, known) == {"verdict/PASS": {"asked": 3, "always_right": 1, "never_right": 1, "teach": 1}}
+    assert not G.teaches([]) and not G.teaches([0.1, 0.1]) and G.teaches([0, 1])
 
 
 def test_a_recipe_is_what_the_nights_share():

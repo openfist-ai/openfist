@@ -44,7 +44,7 @@ fails) and pushed (the pre-push suite), the candidate activated, a `packages` le
 reverts the commit, puts the environment before it back and rebuilds the images it moved);
 OPENFIST_PACKAGE_UPDATE=false keeps the packages where they are.
 
-10bh LU6 (b): the same step ends with the training pass (train_night.py): GRPO on the prompts the code has scored, in
+10bh LU6 (b): the same step ends with the training pass (train_night.py): a small model taught the code's own verdicts, in
 the night window with the card free; OPENFIST_GRPO_NIGHT=false turns it off.
 
 10bl HK1/HK2 (REQUIREMENTS 11gj): each night starts by cleaning up (housekeeping.py: old scratch, unused models, Docker's
@@ -1432,7 +1432,7 @@ def cmd_python(args: argparse.Namespace) -> int:
 
 
 def training_step(log: Callable[[str], None], dry_run: bool, yield_to_owner: bool = True) -> Dict[str, Any]:
-    """10bh LU6 (b): one GRPO run on what the code has decided (train_night.py holds its guards). The adapter it leaves
+    """10bh LU6 (b): the training rounds on what the code has decided (train_night.py holds their guards). What they leave
     is used by nothing until LU6 (c)'s gate."""
     if os.environ.get("PYTEST_CURRENT_TEST"):      # 12-23: a fixture did this, and missed a test that imported this file itself; children inherit it
         return {"command": "training", "state": "skipped", "summary": "tests never train"}

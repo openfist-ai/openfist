@@ -1,4 +1,4 @@
-r"""LU6 (b) (PLAN 10bh, REQUIREMENTS 11gf, 11gi.3): the GRPO pass -- a LoRA adapter on a small model, rewarded by code only.
+r"""LU6 (b) (PLAN 10bh, REQUIREMENTS 11gf, 11gi.3): the training pass -- a LoRA adapter on a small model, taught by code only.
 
 This is the worker. It runs on the trainer's own Python (.venv-trainer), started by the night's step
 (scripts/selfimprove/train_night.py), which owns every guard: the night window, his games, his return, the card. The
@@ -8,7 +8,14 @@ prompts and the reward are LU6 (a)'s (`rewards.py`): nothing here scores an answ
     grpo.py ... --smoke       # the whole path on the CPU: a tiny random model with the real tokenizer, two steps
     grpo.py ... --smoke --card    # the same on the card (a few hundred MB, under a minute)
 
-One run: the base model's greedy answers on the held-out prompts are scored, then GRPO on the training prompts until its
+Two ways to learn (--method):
+  labels (the night's)  the verdict prompts, whose right answer the code knows: the model is moved straight toward that
+                        word, PASS and FAIL in equal turns. Seconds a step, and it stops once it has learned them.
+  grpo                  several sampled answers a prompt, moved toward the better scored. It learns only where one prompt's
+                        answers differ, and measured 12-28 none did (`--probe`: 66 prompts asked 8 times, 0 split; the
+                        untrained model says PASS to every file task). Kept for LU6 (d), where no right answer is known.
+
+One run: the base model's greedy answers on the held-out prompts are scored, then the training until its
 steps or its time are used up, then the adapter's answers on the same held-out prompts. The adapter is saved with both
 numbers and nothing uses it: LU6 (c)'s gate decides that. It never touches the network (the model is a local folder,
 fetched by scripts/engines.py from locks/engines.json; HF_HUB_OFFLINE is set before anything is imported).
@@ -35,8 +42,14 @@ MAX_PROMPT_TOKENS = 5000        # the longest captured prompt is about 3,500 (12
 MAX_ANSWER_TOKENS = 512
 PROMPTS_PER_STEP = 2            # gradient accumulation: one prompt's group of answers at a time on the card
 LEARNING_RATE = 5e-5
+TEMPERATURE = 1.0
 LORA = {"r": 16, "lora_alpha": 32, "lora_dropout": 0.0, "task_type": "CAUSAL_LM",
         "target_modules": ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]}
+METHODS = ("labels", "grpo")
+LABEL_STEPS = 40                # set before any held-out score was seen, and not tuned on them: the gate judges with those
+LABEL_PROMPTS = 8               # prompts a step
+LABEL_RATE = 1e-4
+LABEL_LEARNED = 0.02            # the training loss (mean of 3 steps) at which a round is done: more only memorises
 SPARE_BYTES = 1024 ** 3         # left on the card: past it Windows pages the card's memory to RAM instead of failing
 
 
@@ -67,6 +80,68 @@ def balanced(rows: Sequence[Dict[str, Any]], n: int, seed: int = 0) -> List[Dict
     return out
 
 
+def probe_id(model: str, format_reward: float, temperature: float, answers: int) -> str:
+    """What a kept probe was measured with: another model, reward, temperature or number of answers asks again."""
+    return hashlib.sha256(json.dumps([model, format_reward, temperature, answers, MAX_ANSWER_TOKENS]).encode("utf-8")).hexdigest()[:16]
+
+
+def read_probe(path: Path, pid: str) -> Dict[str, List[float]]:
+    """"<prompt key>:<right answer>" -> the untrained model's scores. A line cut off by a stop is skipped."""
+    got: Dict[str, List[float]] = {}
+    if not Path(path).is_file():
+        return got
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        try:
+            e = json.loads(line)
+            if e["id"] == pid:
+                got[e["key"]] = [float(x) for x in e["scores"]]
+        except (ValueError, KeyError, TypeError):
+            continue
+    return got
+
+
+def probe_key(row: Dict[str, Any]) -> str:
+    return f"{row['key']}:{row['reference']}"
+
+
+def probe(rows: Sequence[Dict[str, Any]], path: Path, pid: str, sample: Callable[[Dict[str, Any]], List[float]],
+          until: float, clock: Callable[[], float] = time.time) -> Dict[str, List[float]]:
+    """The untrained model's scores on each prompt, asked once ever: it never changes, so what a night measured is kept,
+    a prompt at a time (his game may stop it anywhere). Stops asking at `until`."""
+    known = read_probe(path, pid)
+    with open(path, "a", encoding="utf-8") as fh:
+        # the quick ones first (a verdict is one word, a second; a plan can be 30): a short pass still learns the most
+        for r in sorted(rows, key=lambda r: (r["kind"] != "label", sum(len(str(m["content"])) for m in r["prompt"]))):
+            if probe_key(r) in known:
+                continue
+            if clock() > until:
+                break
+            known[probe_key(r)] = scores = [float(x) for x in sample(r)]
+            fh.write("\n" + json.dumps({"id": pid, "key": probe_key(r), "scores": scores}))
+            fh.flush()
+    return known
+
+
+def teaches(scores: Optional[Sequence[float]]) -> bool:
+    """GRPO learns from the difference between one prompt's answers: all right, or all wrong, moves nothing."""
+    return bool(scores) and max(scores) - min(scores) > 1e-6
+
+
+def supply_report(rows: Sequence[Dict[str, Any]], known: Dict[str, List[float]]) -> Dict[str, Dict[str, int]]:
+    """Per profile and right answer: how many prompts were asked, already always right, never right, and teach."""
+    out: Dict[str, Dict[str, int]] = {}
+    for r in rows:
+        scores = known.get(probe_key(r))
+        if not scores:
+            continue
+        c = out.setdefault(f"{r['profile']}/{r['reference']}", {"asked": 0, "always_right": 0, "never_right": 0, "teach": 0})
+        c["asked"] += 1
+        c["always_right"] += min(scores) >= 1.0
+        c["never_right"] += max(scores) < 1.0
+        c["teach"] += teaches(scores)
+    return dict(sorted(out.items()))
+
+
 def text_of(completion: Any) -> str:
     """TRL hands a conversational answer as [{"role", "content"}]; a plain one as text."""
     if isinstance(completion, list):
@@ -81,9 +156,10 @@ def reward_function(score: Callable[[Any, Dict[str, Any]], float]) -> Callable[.
     return code_checked
 
 
-def recipe(model: str, format_reward: float) -> str:
+def recipe(model: str, format_reward: float, method: str = "grpo") -> str:
     """What the nights must share for their scores to be pooled (grpo_gate.py). How many answers fit on the card is not in it."""
-    parts = [model, format_reward, LORA, LEARNING_RATE, MAX_STEPS, PROMPTS_PER_STEP, MAX_PROMPT_TOKENS, MAX_ANSWER_TOKENS]
+    parts = [method, model, LORA, LABEL_RATE, LABEL_STEPS, LABEL_PROMPTS, LABEL_LEARNED, MAX_PROMPT_TOKENS] if method == "labels" else [
+        method, model, format_reward, LORA, LEARNING_RATE, MAX_STEPS, PROMPTS_PER_STEP, MAX_PROMPT_TOKENS, MAX_ANSWER_TOKENS]
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
@@ -160,6 +236,48 @@ def _reward_module() -> Any:
         sys.path[:] = before
 
 
+def learned(history: Sequence[Dict[str, Any]]) -> bool:
+    """Judged by the training loss alone: the held-out prompts are the gate's and never decide when to stop."""
+    last = [float(h["loss"]) for h in history[-3:]]
+    return len(last) == 3 and sum(last) / 3 < LABEL_LEARNED
+
+
+def learn_labels(torch: Any, peft: Any, model: Any, tok: Any, ids: Callable[..., Any], order: Sequence[Dict[str, Any]],
+                 deadline: float, cuda: bool) -> Tuple[Any, List[Dict[str, Any]]]:
+    """The LoRA adapter taught the code's own word for each prompt of `order`, LABEL_PROMPTS a step; stops at `deadline`."""
+    model = peft.get_peft_model(model, peft.LoraConfig(**LORA))
+    model.enable_input_require_grads()
+    model.gradient_checkpointing_enable()
+    model.config.use_cache = False
+    model.train()
+    weights = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(weights, lr=LABEL_RATE)
+    history: List[Dict[str, Any]] = []
+    t0 = time.time()
+    for at in range(0, len(order), LABEL_PROMPTS):
+        if time.time() > deadline or learned(history):
+            break
+        group, total = order[at:at + LABEL_PROMPTS], 0.0
+        for r in group:
+            asked = ids(r["prompt"])["input_ids"]
+            word = tok(str(r["reference"]) + tok.eos_token, return_tensors="pt", add_special_tokens=False)["input_ids"]
+            both, n = torch.cat([asked, word], dim=1).to(model.device), word.shape[1]
+            with torch.autocast("cuda" if cuda else "cpu", dtype=torch.bfloat16, enabled=cuda):
+                logits = model(input_ids=both, logits_to_keep=n + 1).logits[0, :-1]    # only the word's own places
+            loss = torch.nn.functional.cross_entropy(logits.float(), both[0, -n:])
+            (loss / len(group)).backward()
+            total += float(loss.detach())
+        torch.nn.utils.clip_grad_norm_(weights, 1.0)
+        opt.step()
+        opt.zero_grad(set_to_none=True)
+        history.append({"step": len(history) + 1, "loss": round(total / len(group), 4), "seconds": round(time.time() - t0, 1)})
+        if len(history) % 10 == 1:
+            _say(f"step {len(history)}: loss {history[-1]['loss']}, {history[-1]['seconds']:.0f} s")
+    model.gradient_checkpointing_disable()
+    model.config.use_cache = True
+    return model, history
+
+
 def run(a: argparse.Namespace) -> Dict[str, Any]:
     t0 = time.time()
     import torch
@@ -199,6 +317,8 @@ def run(a: argparse.Namespace) -> Dict[str, Any]:
 
     data = Path(a.data)
     every_train, every_hold = read_rows(data / "train.jsonl"), read_rows(data / "holdout.jsonl")
+    if a.method == "labels" and not a.probe:    # a step's rewarded action is the main model's own: the gate never judges it
+        every_train, every_hold = ([r for r in rows if r["kind"] == "label"] for rows in (every_train, every_hold))
     train, hold = fits(every_train), fits(every_hold)
     left_out = len(every_train) + len(every_hold) - len(train) - len(hold)
     if a.smoke:
@@ -219,7 +339,39 @@ def run(a: argparse.Namespace) -> Dict[str, Any]:
             return tok.decode(out[0, enc["input_ids"].shape[1]:], skip_special_tokens=True)
         return rewards.mean_reward(hold, predict, each)
 
+    pid = probe_id(Path(a.model).name + ("-smoke" if a.smoke else ""), rewards.FORMAT_REWARD, a.temperature, a.generations)
+
+    def sample(row: Dict[str, Any]) -> List[float]:
+        """The answers a training step would draw for this prompt, scored."""
+        model.eval()
+        enc = ids(row["prompt"]).to(model.device)
+        with torch.no_grad():
+            got = model.generate(**enc, max_new_tokens=answer_tokens, do_sample=True, temperature=a.temperature, top_p=1.0, top_k=0,
+                                 num_return_sequences=a.generations, use_cache=True, pad_token_id=tok.pad_token_id)
+        return [rewards.reward(t, row) for t in tok.batch_decode(got[:, enc["input_ids"].shape[1]:], skip_special_tokens=True)]
+
+    torch.manual_seed(a.seed)
+    probe_file = Path(a.probe_file or Path(a.out) / "probe.jsonl")
+    if a.probe:
+        known = probe(train + hold, probe_file, pid, sample, t0 + a.minutes * 60)
+        asked = sum(1 for r in train + hold if probe_key(r) in known)
+        return {"state": "probed", "asked": asked, "of": len(train) + len(hold), "supply": supply_report(train + hold, known),
+                "temperature": a.temperature, "seconds": round(time.time() - t0)}
+
     t1 = time.time()
+    out = Path(a.out)
+
+    def finish(history: List[Dict[str, Any]], done: int, moved: Dict[str, Any], after: Dict[str, Any], trained: float) -> Dict[str, Any]:
+        (out / "history.json").write_text(json.dumps(history, indent=1), encoding="utf-8")
+        res = {"state": "trained", "method": a.method, "smoke": bool(a.smoke), "base": base, "adapter": after, "training": moved,
+               "steps": done, "generations": a.generations, "train_prompts": len(train), "left_out": left_out,
+               "recipe": recipe(Path(a.model).name, rewards.FORMAT_REWARD, a.method), "rows": held_out_rows(hold, each_base, each_after),
+               "train_seconds": round(trained), "seconds": round(time.time() - t0)}
+        if cuda:
+            res["peak_gb"] = round(torch.cuda.max_memory_reserved() / 1e9, 1)
+        (out / "result.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+        return res
+
     each_base: List[float] = []
     each_after: List[float] = []
     base = measure(model, each_base)
@@ -227,7 +379,7 @@ def run(a: argparse.Namespace) -> Dict[str, Any]:
     _say(f"the base model on {len(hold)} held-out prompt(s): {json.dumps(base)} in {judged:.0f} s")
 
     deadline = t0 + a.minutes * 60 - 1.5 * judged - 30   # time kept for measuring the adapter the same way
-    steps = 2 if a.smoke else a.steps
+    steps = 2 if a.smoke else a.steps or (LABEL_STEPS if a.method == "labels" else MAX_STEPS)
 
     class Clock(transformers.TrainerCallback):
         def on_step_end(self, args: Any, state: Any, control: Any, **kw: Any) -> Any:
@@ -239,14 +391,22 @@ def run(a: argparse.Namespace) -> Dict[str, Any]:
             if logs and "reward" in logs:
                 _say(f"step {state.global_step}: reward {float(logs['reward']):.3f}, {time.time() - t0:.0f} s")
 
+    if a.method == "labels":
+        t2 = time.time()
+        model, history = learn_labels(torch, peft, model, tok, ids, balanced(train, steps * LABEL_PROMPTS, a.seed), deadline, cuda)
+        trained = time.time() - t2
+        after = measure(model, each_after)
+        _say(f"the adapter on the same prompts: {json.dumps(after)}")
+        model.save_pretrained(str(out / "adapter"))
+        return finish(history, len(history), {"steps": len(history), "first": history[0]["loss"], "last": history[-1]["loss"]} if history else {"steps": 0}, after, trained)
+
     order = balanced(train, steps * PROMPTS_PER_STEP, a.seed)
     dataset = Dataset.from_list([{"prompt": [{"role": str(m["role"]), "content": str(m["content"])} for m in r["prompt"]],
                                   "reference": r["reference"], "kind": r["kind"]} for r in order])
-    out = Path(a.out)
     args = trl.GRPOConfig(
         output_dir=str(out / "work"), max_steps=steps, per_device_train_batch_size=a.generations, num_generations=a.generations,
         gradient_accumulation_steps=PROMPTS_PER_STEP, max_completion_length=answer_tokens, learning_rate=LEARNING_RATE,
-        lr_scheduler_type="constant", max_grad_norm=0.2, temperature=1.0, logging_steps=1, save_strategy="no", report_to="none",
+        lr_scheduler_type="constant", max_grad_norm=0.2, temperature=a.temperature, logging_steps=1, save_strategy="no", report_to="none",
         bf16=cuda, use_cpu=not cuda, gradient_checkpointing=cuda, seed=a.seed, chat_template_kwargs=template,
         shuffle_dataset=False, disable_tqdm=True)
     trainer = trl.GRPOTrainer(model=model, reward_funcs=reward_function(rewards.reward), args=args, train_dataset=dataset,
@@ -257,26 +417,22 @@ def run(a: argparse.Namespace) -> Dict[str, Any]:
     after = measure(trainer.model, each_after)
     _say(f"the adapter on the same prompts: {json.dumps(after)}")
     trainer.save_model(str(out / "adapter"))
-    (out / "history.json").write_text(json.dumps(trainer.state.log_history, indent=1), encoding="utf-8")
-    res = {"state": "trained", "smoke": bool(a.smoke), "base": base, "adapter": after, "training": trend(trainer.state.log_history),
-           "steps": int(trainer.state.global_step), "generations": a.generations, "train_prompts": len(train), "left_out": left_out,
-           "recipe": recipe(Path(a.model).name, rewards.FORMAT_REWARD), "rows": held_out_rows(hold, each_base, each_after),
-           "train_seconds": round(trained), "seconds": round(time.time() - t0)}
-    if cuda:
-        res["peak_gb"] = round(torch.cuda.max_memory_reserved() / 1e9, 1)
-    (out / "result.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
-    return res
+    return finish(trainer.state.log_history, int(trainer.state.global_step), trend(trainer.state.log_history), after, trained)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="LU6 (b): one GRPO run (the night's worker)")
+    ap = argparse.ArgumentParser(description="LU6 (b): one training run (the night's worker)")
     ap.add_argument("--data", required=True)
     ap.add_argument("--model", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--minutes", type=float, default=60.0)
-    ap.add_argument("--steps", type=int, default=MAX_STEPS)
+    ap.add_argument("--steps", type=int, default=0, help="0 = the method's own")
+    ap.add_argument("--method", choices=METHODS, default=METHODS[0])
     ap.add_argument("--generations", type=int, default=8)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--temperature", type=float, default=TEMPERATURE)
+    ap.add_argument("--probe", action="store_true", help="only ask the untrained model which prompts split its answers; train nothing")
+    ap.add_argument("--probe-file", default="", help="where the probe's scores are kept between runs")
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--card", action="store_true", help="with --smoke: the tiny model on the card, as the night runs")
     a = ap.parse_args(list(argv) if argv is not None else None)
@@ -296,7 +452,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         traceback.print_exc()
         res = {"state": "failed", "why": f"{type(exc).__name__}: {exc}"[:400], "oom": type(exc).__name__ == "OutOfMemoryError"}
     print(RESULT_MARK + json.dumps(res), flush=True)
-    return 0 if res["state"] == "trained" else 1
+    return 0 if res["state"] in ("trained", "probed") else 1
 
 
 if __name__ == "__main__":
