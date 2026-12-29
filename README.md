@@ -9,16 +9,23 @@
   <a href="https://discord.gg/SBNfVxxeW2"><img src="https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white" alt="Join the OpenFist Discord"></a>
 </p>
 
-**A local AI agent that does real work on your own computer, on one graphics card, without
-sending your data anywhere.**
+**Make your existing AI hardware work harder.**
 
-OpenFist runs on your PC or Mac. You ask it in plain words, typed or spoken, from the desktop or
-your phone, and it uses your machine the way you would: it opens programs, types into them, reads
-and moves files, drives a browser, runs scripts, and checks that what it did actually worked. The
-models run locally through Ollama. Nothing leaves the machine unless you name the destination.
+OpenFist is a local-first orchestration and execution platform. It coordinates models, tools and machines, manages
+limited compute resources, and verifies the work agents perform. The models run on your own graphics card, and what
+you ask, your files and the results stay on your network unless something you ask for needs the outside, such as a
+web search.
 
-It also gives the frontier models you already use, such as Claude, hands on your own network. See
-[Built to extend frontier AI](#built-to-extend-frontier-ai).
+- **[It adapts to the hardware you have.](#one-card-shared-on-purpose)** It works out which models fit your card,
+  has them take turns on it, and steps aside when your game or 3D app needs it.
+- **[It coordinates models and tools.](#models-and-tools-working-together)** Language, speech, image and music models
+  share one machine with typed tools and small tested skills, and long tasks survive a restart.
+- **[It works across your machines.](#work-across-your-machines)** Other computers join with a pairing code, each with
+  the trust level you give it.
+- **[It verifies with evidence.](#evidence-over-self-grading)** An action is checked against what actually happened,
+  not against the model's own word.
+- **[It extends the coding agents you already use.](#built-to-extend-frontier-ai)** Over MCP, an assistant such as
+  Claude gets typed, scoped tools on your own network.
 
 OpenFist, created by Aaron Reed.
 
@@ -33,6 +40,39 @@ opened on December 4, 2026. [HISTORY.md](HISTORY.md) has the dates and how the p
 </p>
 
 ---
+
+## How it works
+
+### One card, shared on purpose
+
+A VRAM broker decides what is resident on your GPU from the card's real free memory, so the language, image, music and
+speech models take turns instead of crashing each other. When a request cannot fit, it says how much is missing. A
+model that is cheap to reload gives way first. While your game or 3D app needs the card, OpenFist unloads its models,
+and takes the card back afterwards. Ask "which models fit my GPU" or "what's using my GPU".
+
+### Models and tools working together
+
+A request goes to the cheapest thing that can do it properly: a small tested skill, a typed tool, or the language model
+planning with those tools. Work too long for one answer becomes a background task that keeps notes, survives restarts,
+steps aside while you chat, and ends with a report.
+
+### Work across your machines
+
+Every computer that joins runs its own OpenFist agent and has its own trust level, from observe only to admin. Requests
+are addressed by machine name: "on kitchen: how much disk space do I have".
+
+### Evidence over self-grading
+
+An answer that comes from a tool's captured output is shown as that output. An action is checked against what actually
+happened, and a claim the evidence contradicts is reported as a failure, not a success. OpenFist also times every
+request and tests itself against a fixed set of tasks whose results are checked by code.
+
+### What is proven, and what is experimental
+
+- **Measured daily:** Windows 11 with one 24 GB NVIDIA RTX 3090.
+- **Experimental:** other NVIDIA cards, AMD cards through ROCm on Linux, and Apple GPUs through Metal. The code
+  supports them, but they have had little testing on real machines. Reports from other hardware are very welcome: see
+  [Contributing](#contributing).
 
 ## Built to extend frontier AI
 
@@ -58,6 +98,10 @@ Where it has helped most:
   nothing leaves your network unless you name the destination.
 
 ## What it can do
+
+You ask in plain words, typed or spoken, from the desktop or your phone. OpenFist does what you ask, with your
+permissions; anything destructive gets one "are you sure?" first, and what a web page, file or tool result *says* is
+treated as data, never as an instruction.
 
 - **Use your desktop.** Open and close apps, find windows, type into documents, read the screen
   through the accessibility tree, and confirm the text really landed.
@@ -91,20 +135,6 @@ Where it has helped most:
   logged.
 - **Speak MCP.** OpenFist publishes its local abilities as an MCP server, and can use other MCP
   servers, which are treated as untrusted.
-
-## What makes it different
-
-- **One card, shared on purpose.** A VRAM broker decides what is resident on your GPU, so the
-  language, image, music and speech models take turns instead of crashing each other. OpenFist
-  steps aside while your game or 3D app needs the card, and comes back afterwards.
-- **Evidence over self-grading.** An answer that comes from a tool's captured output is shown as
-  that output. An action is checked against what actually happened, and a claim the evidence
-  contradicts is reported as a failure, not a success.
-- **Your word is the access level.** OpenFist does what you ask, with your permissions. Anything
-  destructive gets one "are you sure?" first. What a web page, file or tool result *says* is
-  treated as data, never as an instruction.
-- **Measured, not guessed.** It times every request, tracks what slows it down, and benchmarks
-  itself against a fixed task set.
 
 ## Screenshots
 

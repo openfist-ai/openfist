@@ -40,7 +40,7 @@ def test_the_readme_front_page_says_how_long_it_has_been_going():
 def test_the_discord_invite_is_on_the_front_page():
     """11fm.4: the owner wants the server's permanent invite placed professionally on the repository."""
     readme = (REPO / "README.md").read_text(encoding="utf-8")
-    top = readme[: readme.index("**A local AI agent")]
+    top = readme[: readme.index("**Make your existing AI hardware work harder.**")]
     assert '<a href="https://discord.gg/SBNfVxxeW2"><img src="https://img.shields.io/badge/Discord-' in top
     assert "## Community" in readme and "[OpenFist Discord](https://discord.gg/SBNfVxxeW2)" in readme
     assert "https://discord.gg/SBNfVxxeW2" in (REPO / "CONTRIBUTING.md").read_text(encoding="utf-8")
