@@ -516,6 +516,73 @@ def picture_says(path: Path, check: Dict[str, Any]) -> Tuple[bool, str]:
     return ok, f"{path.name}: {kind} {w}x{h}, {size} bytes, {'/'.join(seen)}={ok}"
 
 
+# 10bg CAP4 N6: a sound of plain tones and a film of plain colours, so that code can tell which seconds of it are there
+def make_media(path: Path, step: Dict[str, Any]) -> None:
+    """The tones one after the other ([hertz, seconds]), with one colour after the other ([colour, seconds]) for a film."""
+    argv, chain, n = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"], [], 0
+    for hz, secs in step["tones"]:
+        argv += ["-f", "lavfi", "-i", f"sine=frequency={hz}:duration={secs}:sample_rate=44100"]
+        n += 1
+    chain.append("".join(f"[{i}:a]" for i in range(n)) + f"concat=n={n}:v=0:a=1,volume={float(step.get('volume') or 1)}[a]")
+    colours = step.get("colours") or []
+    for name, secs in colours:
+        rgb = "0x%02x%02x%02x" % QUARTERS[name]
+        argv += ["-f", "lavfi", "-i", f"color=c={rgb}:s={step['width']}x{step['height']}:r=25:d={secs}"]
+    if colours:
+        chain.append("".join(f"[{n + i}:v]" for i in range(len(colours))) + f"concat=n={len(colours)}:v=1:a=0,format=yuv420p[v]")
+    argv += ["-filter_complex", ";".join(chain), "-map", "[a]"] + (["-map", "[v]"] if colours else []) + [str(path)]
+    subprocess.run(argv, check=True, stdin=subprocess.DEVNULL, timeout=60)
+
+
+def _tone_at(path: Path, at: float) -> Tuple[float, float]:
+    """(hertz, loudness 0-1) of the fifth of a second from *at*: a plain tone crosses zero twice in each wave."""
+    import array
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(path), "-ss", str(at), "-t", "0.2", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+                         capture_output=True, stdin=subprocess.DEVNULL, timeout=60).stdout
+    wave = array.array("h", raw[:len(raw) // 2 * 2])
+    if len(wave) < 800:
+        return 0.0, 0.0
+    turns = sum(1 for a, b in zip(wave, wave[1:]) if (a < 0) != (b < 0))
+    return turns / 2 / (len(wave) / 16000), (sum(x * x for x in wave) / len(wave)) ** 0.5 / 32768
+
+
+def media_says(path: Path, check: Dict[str, Any], bench_dir: Path) -> Tuple[bool, str]:
+    """What a sound or a film is: its length, streams, codec, frame size, the tone or colour at a second, louder than another."""
+    try:
+        shown = subprocess.run(["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", str(path)], capture_output=True, text=True,
+                               stdin=subprocess.DEVNULL, timeout=60, check=True)
+        found = json.loads(shown.stdout)
+        streams = {s["codec_type"]: s for s in reversed(found["streams"])}
+        wrong = []
+        long = float(found["format"].get("duration") or 0)
+        if "seconds" in check and abs(long - float(check["seconds"])) > 0.35:
+            wrong.append(f"{long:.2f} s long, not {check['seconds']}")
+        for kind in ("audio", "video"):
+            if kind in check and (kind in streams) != check[kind]:
+                wrong.append(f"{kind}: {kind in streams}")
+        if check.get("codec") and streams.get("audio", {}).get("codec_name") != check["codec"]:
+            wrong.append(f"codec {streams.get('audio', {}).get('codec_name')}")
+        if check.get("size") and [streams.get("video", {}).get(k) for k in ("width", "height")] != check["size"]:
+            wrong.append(f"frame {[streams.get('video', {}).get(k) for k in ('width', 'height')]}")
+        for at, hz in check.get("tones") or []:
+            heard = _tone_at(path, at)[0]
+            if abs(heard - hz) > hz * 0.05 + 5:
+                wrong.append(f"{heard:.0f} Hz at {at} s, not {hz}")
+        for at, colour in check.get("colours") or []:
+            raw = subprocess.run(["ffmpeg", "-loglevel", "error"] + (["-ss", str(at)] if at else []) + ["-i", str(path), "-frames:v", "1", "-vf", "scale=1:1", "-pix_fmt", "rgb24",
+                                  "-f", "rawvideo", "-"], capture_output=True, stdin=subprocess.DEVNULL, timeout=60).stdout[:3]
+            seen = min(QUARTERS, key=lambda n: sum((a - b) ** 2 for a, b in zip(QUARTERS[n], raw))) if len(raw) == 3 else "nothing"
+            if seen != colour:
+                wrong.append(f"{seen} at {at} s, not {colour}")
+        if check.get("louder_than"):
+            mine, first = _tone_at(path, 2)[1], _tone_at(Path(sub(check["louder_than"], bench_dir)), 2)[1]
+            if not 0 < first * 1.5 < mine:
+                wrong.append(f"loudness {mine:.3f} against {first:.3f}")
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        return False, f"{path.name} is no readable sound or film: {str(exc)[-120:]}"
+    return not wrong, f"{path.name}: " + ("; ".join(wrong) or "as asked")
+
+
 def _post_close(hwnd: int) -> bool:
     """WM_CLOSE to one window: the polite close a person's click on X sends. Never a kill. Windows drops it when the window's
     program runs elevated and the bench does not (the night, 2026-12-24: every Excel stayed): then the host agent is asked."""
@@ -713,6 +780,8 @@ def run_check(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) 
         return check["text"] in said, f"{p.name} says {check['text']!r}={check['text'] in said}"
     if t == "picture":                                                    # 10bg CAP4 N4
         return picture_says(Path(sub(check["path"], bench_dir)), check)
+    if t == "media":                                                      # 10bg CAP4 N6
+        return media_says(Path(sub(check["path"], bench_dir)), check, bench_dir)
     if t == "pdf_pages":                                                  # CAP4 N4: how many pages, and a word of each in its order
         p = Path(sub(check["path"], bench_dir))
         try:
@@ -872,6 +941,12 @@ def run_pre(step: Dict[str, Any], bench_dir: Path) -> None:
             raise SystemExit(f"refusing pre.write_picture outside the bench folder: {p}")
         p.parent.mkdir(parents=True, exist_ok=True)
         make_picture(p, int(step["width"]), int(step["height"]), bool(step.get("noise")))
+    elif step["type"] == "write_media":                                   # 10bg CAP4 N6
+        p = Path(sub(step["path"], bench_dir))
+        if not _bench_owned(p, bench_dir):
+            raise SystemExit(f"refusing pre.write_media outside the bench folder: {p}")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        make_media(p, step)
     elif step["type"] == "say":                                           # 10bg CAP4 N3: what he asked before (a reminder, a list)
         said, _wall, late = run_agent(sub(step["goal"], bench_dir), 60)
         if late or said.get("status") in ("error", "timeout"):

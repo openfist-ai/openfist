@@ -81,6 +81,7 @@ import office_docs  # noqa: E402
 import own_files  # noqa: E402
 import own_docs  # noqa: E402
 import own_media  # noqa: E402
+import own_sound  # noqa: E402
 import own_sheets  # noqa: E402
 import own_sheets_worker  # noqa: E402
 import sheet_amounts  # noqa: E402
@@ -171,6 +172,7 @@ EXTRACTED = {
     "own_files": [],
     "own_docs": [],
     "own_media": [],
+    "own_sound": [],
     "own_sheets": [],
     "own_sheets_worker": [],
     "sheet_amounts": [],

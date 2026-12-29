@@ -3399,6 +3399,147 @@
         }
       ],
       "expect_max_wall_s": 60
+    },
+    {
+      "id": "sound.to_mp3", "class": "file_crud",
+      "goal": "Convert {bench_dir}\\song.wav to an MP3",
+      "pre": [
+        {"type": "write_media", "path": "{bench_dir}\\song.wav", "tones": [[440, 6]]}
+      ],
+      "checks": [
+        {"type": "media", "path": "{bench_dir}\\song.mp3", "codec": "mp3", "seconds": 6, "tones": [[3, 440]]},
+        {"type": "file_exists", "path": "{bench_dir}\\song.wav"}
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
+      "id": "sound.cut", "class": "file_crud",
+      "goal": "Cut {bench_dir}\\concert.mp3 from 0:10 to 0:20 and save it as {bench_dir}\\chorus.mp3",
+      "pre": [
+        {"type": "write_media", "path": "{bench_dir}\\concert.mp3", "tones": [[300, 10], [600, 10], [900, 10]]}
+      ],
+      "checks": [
+        {"type": "media", "path": "{bench_dir}\\chorus.mp3", "codec": "mp3", "seconds": 10, "tones": [[1, 600], [9, 600]]},
+        {"type": "media", "path": "{bench_dir}\\concert.mp3", "seconds": 30}
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
+      "id": "sound.drop_start", "class": "file_crud",
+      "goal": "Remove the first 5 seconds of {bench_dir}\\talk.wav and save the result as {bench_dir}\\talk-short.wav",
+      "pre": [
+        {"type": "write_media", "path": "{bench_dir}\\talk.wav", "tones": [[300, 5], [700, 7]]}
+      ],
+      "checks": [
+        {"type": "media", "path": "{bench_dir}\\talk-short.wav", "seconds": 7, "tones": [[0.5, 700], [6, 700]]},
+        {"type": "media", "path": "{bench_dir}\\talk.wav", "seconds": 12}
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
+      "id": "sound.join", "class": "file_crud",
+      "goal": "Join {bench_dir}\\part1.mp3 and {bench_dir}\\part2.mp3 into one file {bench_dir}\\whole.mp3",
+      "pre": [
+        {"type": "write_media", "path": "{bench_dir}\\part1.mp3", "tones": [[300, 4]]},
+        {"type": "write_media", "path": "{bench_dir}\\part2.mp3", "tones": [[800, 5]]}
+      ],
+      "checks": [
+        {"type": "media", "path": "{bench_dir}\\whole.mp3", "seconds": 9, "tones": [[2, 300], [7, 800]]}
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
+      "id": "sound.louder", "class": "file_crud",
+      "goal": "Make {bench_dir}\\quiet.wav louder and save it as {bench_dir}\\loud.wav",
+      "pre": [
+        {"type": "write_media", "path": "{bench_dir}\\quiet.wav", "tones": [[440, 6]], "volume": 0.02}
+      ],
+      "checks": [
+        {"type": "media", "path": "{bench_dir}\\loud.wav", "seconds": 6, "tones": [[3, 440]], "louder_than": "{bench_dir}\\quiet.wav"}
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
+      "id": "sound.length", "class": "file_crud",
+      "goal": "How long is the recording {bench_dir}\\interview.mp3?",
+      "pre": [
+        {"type": "write_media", "path": "{bench_dir}\\interview.mp3", "tones": [[440, 95]]}
+      ],
+      "checks": [
+        {"type": "final_response_matches", "pattern": "\\b0?1:3[45]\\b|\\b1\\s*(?:m|min|minutes?)\\b\\D{0,8}3[45]\\b|\\b95(?:\\.\\d+)?\\s*s"}
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
+      "id": "sound.folder_to_mp3", "class": "file_crud",
+      "goal": "Convert all the wav files in {bench_dir}\\memos to mp3",
+      "pre": [
+        {"type": "write_media", "path": "{bench_dir}\\memos\\one.wav", "tones": [[300, 3]]},
+        {"type": "write_media", "path": "{bench_dir}\\memos\\two.wav", "tones": [[600, 4]]}
+      ],
+      "checks": [
+        {"type": "media", "path": "{bench_dir}\\memos\\one.mp3", "codec": "mp3", "seconds": 3, "tones": [[1.5, 300]]},
+        {"type": "media", "path": "{bench_dir}\\memos\\two.mp3", "codec": "mp3", "seconds": 4, "tones": [[2, 600]]},
+        {"type": "file_exists", "path": "{bench_dir}\\memos\\one.wav"}
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
+      "id": "video.sound_out", "class": "file_crud",
+      "goal": "Save the sound of {bench_dir}\\party.mp4 as {bench_dir}\\party.mp3",
+      "pre": [
+        {"type": "write_media", "path": "{bench_dir}\\party.mp4", "tones": [[440, 6]], "colours": [["red", 6]], "width": 640, "height": 360}
+      ],
+      "checks": [
+        {"type": "media", "path": "{bench_dir}\\party.mp3", "codec": "mp3", "seconds": 6, "video": false, "tones": [[3, 440]]}
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
+      "id": "video.mute", "class": "file_crud",
+      "goal": "Remove the sound from {bench_dir}\\street.mp4 and save it as {bench_dir}\\street-silent.mp4",
+      "pre": [
+        {"type": "write_media", "path": "{bench_dir}\\street.mp4", "tones": [[440, 5]], "colours": [["blue", 5]], "width": 640, "height": 360}
+      ],
+      "checks": [
+        {"type": "media", "path": "{bench_dir}\\street-silent.mp4", "seconds": 5, "video": true, "audio": false, "colours": [[2, "blue"]]},
+        {"type": "media", "path": "{bench_dir}\\street.mp4", "audio": true}
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
+      "id": "video.keep_first", "class": "file_crud",
+      "goal": "Keep only the first 4 seconds of {bench_dir}\\race.mp4 and save that as {bench_dir}\\race-start.mp4",
+      "pre": [
+        {"type": "write_media", "path": "{bench_dir}\\race.mp4", "tones": [[440, 8]], "colours": [["red", 4], ["green", 4]], "width": 640, "height": 360}
+      ],
+      "checks": [
+        {"type": "media", "path": "{bench_dir}\\race-start.mp4", "seconds": 4, "video": true, "audio": true, "colours": [[1, "red"], [3.5, "red"]]},
+        {"type": "media", "path": "{bench_dir}\\race.mp4", "seconds": 8}
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
+      "id": "video.smaller", "class": "file_crud",
+      "goal": "Resize the video {bench_dir}\\lake.mp4 to 320 pixels wide and save it as {bench_dir}\\lake-small.mp4",
+      "pre": [
+        {"type": "write_media", "path": "{bench_dir}\\lake.mp4", "tones": [[440, 5]], "colours": [["green", 5]], "width": 640, "height": 360}
+      ],
+      "checks": [
+        {"type": "media", "path": "{bench_dir}\\lake-small.mp4", "seconds": 5, "size": [320, 180], "audio": true, "colours": [[2, "green"]]}
+      ],
+      "expect_max_wall_s": 60
+    },
+    {
+      "id": "video.still", "class": "file_crud",
+      "goal": "Save a picture of {bench_dir}\\match.mp4 at 6 seconds as {bench_dir}\\goal.png",
+      "pre": [
+        {"type": "write_media", "path": "{bench_dir}\\match.mp4", "tones": [[440, 8]], "colours": [["red", 4], ["yellow", 4]], "width": 640, "height": 360}
+      ],
+      "checks": [
+        {"type": "media", "path": "{bench_dir}\\goal.png", "size": [640, 360], "colours": [[0, "yellow"]]}
+      ],
+      "expect_max_wall_s": 60
     }
   ]
 }

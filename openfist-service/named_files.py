@@ -21,6 +21,7 @@ import own_docs as D
 import own_files as F
 import own_media as V
 import own_sheets as S
+import own_sound as A
 import sqlite_conn
 
 WORKFLOW, STEP = "files.named", "__named_files__"
@@ -33,7 +34,7 @@ _NAME_RE = re.compile(r"[\"“'](?P<q>[^\"”“'\\/:*?<>|\n]{1,120}\." + _EXT +
                       r"(?<![\w\\/:.@~-])(?P<w>\w[\w.()&+-]*\." + _EXT + r")(?![\w\\/@-])(?!\.\w)" + _PLACE.format("r2"), re.I)
 # "the boat costs spreadsheet": a kind of file and words of its name
 _KIND_EXTS = {"spreadsheet": ["xlsx", "xlsm", "csv"], "workbook": ["xlsx", "xlsm"], "excel file": ["xlsx", "xlsm"], "csv": ["csv"], "csv file": ["csv"], "pdf": ["pdf"],
-              "pdf file": ["pdf"], "word document": ["docx"], "word file": ["docx"], "text file": ["txt", "md"], "powerpoint": ["pptx"], **{k: ["jpg", "jpeg", "png", "webp"] for k in ("photo", "picture", "image")}}
+              "pdf file": ["pdf"], "word document": ["docx"], "word file": ["docx"], "text file": ["txt", "md"], "powerpoint": ["pptx"], **{k: ["mp4", "mov", "mkv", "avi", "webm", "m4v"] for k in ("video", "video file")}, **{k: ["mp3", "m4a", "wav", "flac", "ogg"] for k in ("recording", "song", "audio file", "voice memo")}, **{k: ["jpg", "jpeg", "png", "webp"] for k in ("photo", "picture", "image")}}
 _KINDED_RE = re.compile(r"\b(?:the|my)\s+(?P<w>[\w'&-]+(?:\s+[\w'&-]+){0,4}?)\s+(?P<k>" + "|".join(sorted(_KIND_EXTS, key=len, reverse=True)) + r")\b(?!\s*(?:called|named|@|[\"“']))"
                         + _PLACE.format("r1"), re.I)
 _NO_NAME = set("open current active attached uploaded this that latest last newest new first second same other others whole entire above following excel word old previous next best "
@@ -94,7 +95,7 @@ def _read(goal: str, tools: Any, platform: str) -> Tuple[str, Optional[Dict[str,
     one = parse_one(goal)
     if one:
         return "one", {**one, "platform": platform}
-    for who, mod in (("files", F), ("sheets", S), ("media", V), ("docs", D)):
+    for who, mod in (("files", F), ("sheets", S), ("media", V), ("sound", A), ("docs", D)):
         flow = mod.compile_goal(goal, tools, platform)
         if flow:
             return who, flow["steps"][0]["args"]
@@ -122,7 +123,7 @@ def compile_goal(goal: Any, host_tools_set: Any, platform: str = "") -> Optional
         return None
     if not named:
         kinded = None if F.local_paths(text) else _kinded(text)
-        if kinded is None or _read(_put(text, [{**kinded, "path": _THERE + kinded["name"]}]), tools, platform)[0] not in ("files", "docs", "media", "sheets"):
+        if kinded is None or _read(_put(text, [{**kinded, "path": _THERE + kinded["name"]}]), tools, platform)[0] not in ("files", "docs", "media", "sheets", "sound"):
             return None
         named = [kinded]
     else:
@@ -287,5 +288,5 @@ async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id
                          else f"I took {s['path']}, the newest. These have the words in their name too:\n" + F._names(s["others"], 5))
         elif work["op"] in ("answer", "summary", "ask", "count", "pull"):
             notes.append(f"File: {s['path']}")
-    did = await (_one(work, ports) if who == "one" else {"files": F, "docs": D, "media": V, "sheets": S}[who].run_step({"args": work}, workflow, run_id=run_id, ports=ports))
+    did = await (_one(work, ports) if who == "one" else {"files": F, "docs": D, "media": V, "sheets": S, "sound": A}[who].run_step({"args": work}, workflow, run_id=run_id, ports=ports))
     return {**did, "key": "named_files", "summary": did["summary"] + ("\n\n" + "\n".join(notes) if notes and did["ok"] else "")}
