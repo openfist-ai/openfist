@@ -362,6 +362,38 @@ def _parse_crud(goal: str) -> Optional[Dict[str, Any]]:
     return {"workflow": "filesystem.create_update_read_delete", "path": relative_path, "steps": steps, "initial_content": content}
 
 
+_DELETE_RE = re.compile(r"\bdelet(?:e|es|ing)\b", re.IGNORECASE)
+# Between "delete" and the path: a word that makes the thing deleted a part of the file, or several files.
+_PART_OF_RE = re.compile(r"\b(?:of|in|from|inside|within|about|on|for|to|under|with|without|where|which|containing|except|all|every|everything|"
+                         r"each|any|anything|both|files|folders|lines?|rows?|words?|columns?|paragraphs?|entry|entries|text(?!\s+file))\b", re.IGNORECASE)
+# After "delete", when the path came before it or there is none: "it", "the file", "that text file", "the file notes.txt".
+_THE_FILE_RE = re.compile(r"^\s*(?:it|this|that|(?:(?:the|this|that|my|a)\s+)?(?:(?:same|new|old|text|temp|temporary|test)\s+)*(?:file|script))"
+                          r"(?=\s*(?:$|[.,;:!?)]|[\"']|(?:and|then|again|after|afterwards|at the end|when|once|permanently|on|please|too|now|named|called|"
+                          r"from\s+(?:my|the|this))\b|[\w\-]+\.\w{1,6}\b))", re.IGNORECASE)
+
+
+def deletes_the_file(goal: str) -> bool:
+    """Every "delete" in his words is of the one file he named, not of something in it. Found 2026-12-30 by the bench's
+    fresh tasks: "Delete the last line of <file>" was read as "delete <file>", and "delete the empty files in <folder>"
+    as "delete <folder>". What this rule does not know goes to the agent, which reads the request; it never deletes on a guess."""
+    text = str(goal or "")
+    path = first_absolute_path(text)
+    bare = text
+    for quoted in re.findall(r'"[^"]*"|\'[^\']*\'', text):         # a "delete" inside the text he gave is his text
+        if not first_absolute_path(quoted):
+            bare = bare.replace(quoted, " " * len(quoted))
+    for m in _DELETE_RE.finditer(bare):
+        if path and path.start() <= m.start() < path.end():
+            continue
+        if path and m.end() <= path.start():
+            between = bare[m.end():path.start()]
+            if _PART_OF_RE.search(between):
+                return False
+        elif not _THE_FILE_RE.match(bare[m.end():]):
+            return False
+    return True
+
+
 def parse_host_file_crud_goal(goal: str) -> Optional[Dict[str, Any]]:
     """The one exit: a script, an append, a read, or the general rule -- and nothing that writes words he did not
     give (`writes_only_his_words`)."""
@@ -370,5 +402,7 @@ def parse_host_file_crud_goal(goal: str) -> Optional[Dict[str, Any]]:
     if flow is not None and office_docs.is_office_path(flow.get("path")) and any(s["tool"] not in ("file_read", "file_delete") for s in flow["steps"]):
         return None      # 10bh LU5: plain text under an Office name is a file Word will not open
     if flow is not None and (not writes_only_his_words(flow, goal) or names_another_file(flow, goal)):
+        return None
+    if flow is not None and any(s["tool"] == "file_delete" for s in flow["steps"]) and not deletes_the_file(goal):
         return None
     return flow

@@ -233,3 +233,30 @@ def test_the_intake_reads_his_permission_words_before_any_phrase_is_taken_off():
     for call in ("cloud_lane.split_request(goal)", "fleet.split_request(goal,", "corrections.fold(goal,"):
         at = src.index(call)
         assert guard < at < guard + 900, call
+
+
+# --------------------------------------------------------------------------- a delete is of the file, or not here
+# 2026-12-30 (10bn PS2's fresh tasks): "Delete the empty files in <folder>" was run as "delete <folder>", and "Delete the
+# last line of <file>" would have deleted the file.
+
+@pytest.mark.parametrize("goal", [
+    r"Delete the last line of D:\x\notes.txt", r"Delete the empty lines in D:\x\notes.txt", r"delete the word banana from D:\x\notes.txt",
+    r"Delete everything about June in the file D:\x\notes.txt", r"Delete the row for Sam in D:\x\people.csv", r"Delete line 3 D:\x\notes.txt",
+    r"Delete the empty files in D:\x\drop and keep the rest", r"Delete all the files in D:\x\drop", r"In D:\x\notes.txt delete the second paragraph",
+    r"Open the file D:\x\notes.txt and delete the last line", r"Read D:\x\notes.txt, delete the file header and save it",
+    "Delete the last line of the file notes.txt on my computer",
+])
+def test_deleting_something_in_a_file_never_deletes_the_file(goal):
+    flow = fr.parse_host_file_crud_goal(goal)
+    assert flow is None or "file_delete" not in [s["tool"] for s in flow["steps"]], goal
+
+
+@pytest.mark.parametrize("goal", [
+    r"Delete D:\x\notes.txt", r"Please delete the file D:\x\notes.txt", r"delete the file at D:\x\notes.txt", r"can you delete my old notes file D:\x\notes.txt",
+    r"Delete D:\x\notes.txt from my computer", r"Delete this file: D:\x\notes.txt", r'delete "D:\x\notes.txt"', r"Read D:\x\notes.txt and then delete the file",
+    r'Create D:\x\notes.txt containing "a", read it back, then delete it', r'Create D:\x\notes.txt with the text "delete the last line", read it, then delete it',
+    "delete the file notes.txt on my computer",
+])
+def test_deleting_the_file_he_named_still_does(goal):
+    flow = fr.parse_host_file_crud_goal(goal)
+    assert flow and flow["steps"][-1]["tool"] == "file_delete", goal
