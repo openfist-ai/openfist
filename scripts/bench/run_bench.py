@@ -43,6 +43,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import openclaw_agent  # noqa: E402  (10bg OC1: the head-to-head's one way to call OpenClaw)
+import plain_agent  # noqa: E402  (10bn PS2: the same model alone, in a plain tool loop)
 import leftovers  # noqa: E402  (10bk NT2: no test leaves a window or a tab behind)
 
 
@@ -1103,9 +1104,11 @@ def _trim_trace(trace: List[Dict[str, Any]], limit: int = 60) -> List[Dict[str, 
 
 def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, label: str, keep_processes: bool = False,
               away_only: bool = False, agent: str = "openfist", openclaw_model: str = "",
-              quiet_since: Optional[float] = None) -> Dict[str, Any]:
+              quiet_since: Optional[float] = None, outcome_only: bool = False) -> Dict[str, Any]:
     """agent="openclaw" (10bg OC1): the same tasks, checks and teardown, each goal run by OpenClaw from its own
-    folder on a local model (scripts/bench/openclaw_agent.py) instead of OpenFist's agent endpoint."""
+    folder on a local model (scripts/bench/openclaw_agent.py) instead of OpenFist's agent endpoint. agent="plain" (10bn
+    PS2): by the model alone. outcome_only: the result is judged, not the way there (outcome_checks)."""
+    plain = (*plain_agent.service_model(OPENFIST_URL), plain_agent.Host(HOST_URL, HOST_KEY)) if agent == "plain" else None
     results: List[Dict[str, Any]] = []
     suite_before = _tasklist()      # 11ce.2: whatever was running when the suite began is the owner's, never the bench's
     stopped = ""
@@ -1161,22 +1164,25 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                     response, wall, timed_out = openclaw_agent.run(goal, agent_timeout, bench_dir,
                                                                    model=openclaw_model or openclaw_agent.DEFAULT_MODEL,
                                                                    gateway=gw)
+                elif plain is not None:
+                    response, wall, timed_out = plain_agent.run(goal, agent_timeout, bench_dir, *plain)
                 else:
+                    asked_before = len(CONFIRMS_ANSWERED)
                     response, wall, timed_out = run_agent(goal, agent_timeout, confirm_answer=str(task.get("confirm_answer") or "abort"))
                 time.sleep(1.0)  # let the desktop settle before checking
                 response["_before"] = {"processes": procs_before, "windows": windows_before}
-                checks = [(False, unready)] if unready else [checked(c, bench_dir, response) for c in task.get("checks", [])]
+                checks = [(False, unready)] if unready else [checked(c, bench_dir, response) for c in (outcome_checks(task) if outcome_only else task.get("checks", []))]
                 passed = all(ok for ok, _ in checks) and not timed_out
                 trace = response.get("trace") or []
                 tool_calls = count_tool_calls(trace)
-                usage = {} if unready else openclaw_agent.usage(response) if agent == "openclaw" else fetch_usage(response.get("run_id"))
-                if task.get("expect_max_tool_calls") is not None and tool_calls > task["expect_max_tool_calls"]:
+                usage = {} if unready else openclaw_agent.usage(response) if agent == "openclaw" else plain_agent.usage(response) if agent == "plain" else fetch_usage(response.get("run_id"))
+                if not outcome_only and task.get("expect_max_tool_calls") is not None and tool_calls > task["expect_max_tool_calls"]:
                     passed = False
                     checks.append((False, f"tool calls {tool_calls} > expected max {task['expect_max_tool_calls']}"))
-                if task.get("expect_max_llm_calls") is not None and usage.get("calls", 0) > task["expect_max_llm_calls"]:
+                if not outcome_only and task.get("expect_max_llm_calls") is not None and usage.get("calls", 0) > task["expect_max_llm_calls"]:
                     passed = False
                     checks.append((False, f"llm calls {usage.get('calls')} > expected max {task['expect_max_llm_calls']}"))
-                if task.get("expect_max_wall_s") is not None and wall > float(task["expect_max_wall_s"]):
+                if not outcome_only and task.get("expect_max_wall_s") is not None and wall > float(task["expect_max_wall_s"]):
                     # a skill answer that takes 30 s is the planner path wearing a skill's name
                     passed = False
                     checks.append((False, f"wall {wall:.1f}s > expected max {task['expect_max_wall_s']}s"))
@@ -1191,6 +1197,9 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
                     "verifier": {k: (response.get("verifier") or {}).get(k) for k in ("accepted", "source", "votes", "critique")} if isinstance(response.get("verifier"), dict) else None,
                     "server_error": response.get("server_error"),
                     "trace": _trim_trace(trace),
+                    "failed_calls": sum(1 for t in trace if isinstance(t, dict) and isinstance(t.get("tool_result"), dict) and t["tool_result"].get("ok") is False),
+                    "asked": len(CONFIRMS_ANSWERED) - asked_before if agent == "openfist" and not unready else 0,
+                    "refused": usage.get("refused"),
                 }
                 _phases = ",".join(f"{k}:{v}" for k, v in sorted((usage.get("per_phase") or {}).items()) if v)
                 print(f"    -> {'PASS' if passed else 'FAIL'} {wall:.0f}s steps={len(trace)} tools={tool_calls} "
@@ -1233,6 +1242,11 @@ def run_suite(tasks: List[Dict[str, Any]], repeats: int, agent_timeout: float, l
     if stopped:
         report["stopped"] = stopped
     return report
+
+
+def outcome_checks(task: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """10bn PS2: what must be true afterwards, without which tool or skill did it: a rival may get there its own way."""
+    return [c for c in task.get("checks", []) if c.get("type") not in ("trace_contains_tool", "skill_used")]
 
 
 def summarize(report: Dict[str, Any]) -> str:
@@ -1288,8 +1302,13 @@ def main() -> None:
     ap.add_argument("--compare", nargs=2, metavar=("A.json", "B.json"))
     ap.add_argument("--allow-open-editors", action="store_true", help="run desktop tasks even if an editor with a user document is open")
     ap.add_argument("--keep-processes", action="store_true", help="do not kill the apps the agent launched after each task")
-    ap.add_argument("--agent", choices=("openfist", "openclaw"), default="openfist",
-                    help="10bg OC1: run the tasks through OpenClaw (its own folder, a local model) for a head-to-head")
+    ap.add_argument("--agent", choices=("openfist", "openclaw", "plain"), default="openfist",
+                    help="plain (10bn PS2): the same model alone, in a plain tool loop. openclaw: 10bg OC1: run the tasks through OpenClaw (its own folder, a local model) for a head-to-head")
+    ap.add_argument("--versus", action="store_true", help="10bn PS2: each task by the same model alone, then through OpenFist; writes docs/BENCHMARKS.md's numbers with --publish")
+    ap.add_argument("--publish", metavar="JSON", default="", help="10bn PS2: write docs/BENCHMARKS.md's tables and the raw rows from a --versus results file")
+    ap.add_argument("--resume", metavar="JSON", default="", help="--versus: finish a file an earlier run left unfinished; its pairs stay")
+    ap.add_argument("--max-minutes", type=float, default=0.0, help="--versus: start no new task after this long (the pairs so far are kept)")
+    ap.add_argument("--outcome-only", action="store_true", help="judge the result alone: no check on the tool used, no limit on calls or seconds")
     ap.add_argument("--openclaw-model", default="", help="OC1: an ollama/<model> for OpenClaw (default: openclaw_agent.DEFAULT_MODEL)")
     ap.add_argument("--quiet-since", type=float, default=None, help="10bk NT1: when the bench before this one last acted (epoch seconds): that input is not the owner's")
     ap.add_argument("--away-only", action="store_true", help="10bg CAP1: run only while the owner is away; stop before the next task when he is back or playing")
@@ -1298,9 +1317,16 @@ def main() -> None:
     if args.compare:
         print(compare(*args.compare))
         return
+    if args.publish:
+        import versus
+        print(versus.publish(Path(args.publish)))
+        return
 
     spec = json.loads(Path(args.tasks).read_text(encoding="utf-8"))
     tasks = spec["tasks"]
+    if args.versus:     # the tasks neither side had seen first, then the bench's own that a loop without a desktop can be asked
+        import versus
+        tasks = versus.tasks(tasks)
     if args.only:
         tasks = [t for t in tasks if any(fnmatch.fnmatch(t["id"], g) for g in args.only)]
     if args.skip:
@@ -1373,9 +1399,13 @@ def main() -> None:
             for row in hazards:
                 print(f"   {row}")
             sys.exit(7)
+    if args.versus:
+        out = versus.run(tasks, args.repeats, args.agent_timeout, args.away_only, args.max_minutes, sys.modules[__name__], args.resume)
+        print(f"\n{versus.table(out)}\n\nSaved {out['saved']}")
+        return
     report = run_suite(tasks, args.repeats, args.agent_timeout, args.label, keep_processes=args.keep_processes,
                        away_only=args.away_only, agent=args.agent, openclaw_model=args.openclaw_model,
-                       quiet_since=args.quiet_since)
+                       quiet_since=args.quiet_since, outcome_only=args.outcome_only)
     out_dir = HERE / "results"; out_dir.mkdir(exist_ok=True)
     stem = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{args.label}"
     (out_dir / f"{stem}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

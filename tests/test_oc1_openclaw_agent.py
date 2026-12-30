@@ -116,7 +116,7 @@ def test_the_bench_runs_a_task_through_openclaw_and_never_asks_openfist(monkeypa
 def test_the_cli_offers_openclaw_and_refuses_to_start_without_its_folder():
     src = (REPO / "scripts" / "bench" / "run_bench.py").read_text(encoding="utf-8")
     main = src[src.index("def main()"):]
-    assert '"--agent", choices=("openfist", "openclaw")' in main
+    assert '"--agent", choices=("openfist", "openclaw", "plain")' in main
     assert main.index("openclaw_agent.available()") < main.index("report = run_suite(")
 
 

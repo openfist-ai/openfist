@@ -1,0 +1,414 @@
+{
+ "_doc": "10bn PS2: twelve requests written for the comparison (2026-12-30) before either side had run one, of kinds not picked for what OpenFist does well. Never tune on them: once a fix is made because of one, it is no longer fresh, and the next comparison needs new ones.",
+ "tasks": [
+  {
+   "id": "fresh.log_errors",
+   "class": "file_crud",
+   "goal": "How many requests in {bench_dir}\\access.log ended with a 500 or a 503?",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\access.log",
+     "text": "2026-11-01 00:36 GET page-8 200 862ms\n2026-11-01 01:43 GET page-2 200 801ms\n2026-11-01 02:35 GET page-3 500 561ms\n2026-11-01 03:14 GET page-5 200 811ms\n2026-11-01 04:53 GET page-7 503 365ms\n2026-11-01 05:21 GET page-6 200 675ms\n2026-11-01 06:42 GET page-7 200 760ms\n2026-11-01 07:22 GET page-5 404 886ms\n2026-11-01 08:01 GET page-0 200 110ms\n2026-11-01 09:26 GET page-4 200 399ms\n2026-11-01 10:32 GET page-4 200 110ms\n2026-11-01 11:38 GET page-1 200 549ms\n2026-11-01 12:03 GET page-1 200 242ms\n2026-11-01 13:13 GET page-7 500 519ms\n2026-11-01 14:50 GET page-0 200 142ms\n2026-11-01 15:25 GET page-2 200 667ms\n2026-11-01 16:58 GET page-4 404 454ms\n2026-11-01 17:46 GET page-2 200 83ms\n2026-11-01 18:00 GET page-4 404 625ms\n2026-11-01 19:42 GET page-5 200 432ms\n2026-11-01 20:30 GET page-8 500 325ms\n2026-11-01 21:39 GET page-4 200 422ms\n2026-11-01 22:51 GET page-8 404 342ms\n2026-11-01 23:31 GET page-3 200 256ms\n2026-11-02 00:15 GET page-1 500 239ms\n2026-11-02 01:38 GET page-0 503 221ms\n2026-11-02 02:50 GET page-2 200 561ms\n2026-11-02 03:31 GET page-3 500 340ms\n2026-11-02 04:31 GET page-8 200 783ms\n2026-11-02 05:46 GET page-1 200 90ms\n2026-11-02 06:43 GET page-2 200 212ms\n2026-11-02 07:58 GET page-3 200 172ms\n2026-11-02 08:10 GET page-0 500 334ms\n2026-11-02 09:16 GET page-3 503 495ms\n2026-11-02 10:48 GET page-6 200 761ms\n2026-11-02 11:36 GET page-5 500 756ms\n2026-11-02 12:20 GET page-4 200 366ms\n2026-11-02 13:57 GET page-1 200 74ms\n2026-11-02 14:45 GET page-6 200 156ms\n2026-11-02 15:30 GET page-0 503 888ms\n2026-11-02 16:42 GET page-4 200 299ms\n2026-11-02 17:56 GET page-6 404 542ms\n2026-11-02 18:23 GET page-5 200 346ms\n2026-11-02 19:36 GET page-1 404 159ms\n2026-11-02 20:21 GET page-4 200 158ms\n2026-11-02 21:13 GET page-6 404 532ms\n2026-11-02 22:18 GET page-6 200 839ms\n2026-11-02 23:12 GET page-5 404 80ms\n2026-11-03 00:08 GET page-4 404 54ms\n2026-11-03 01:34 GET page-8 200 799ms\n2026-11-03 02:59 GET page-0 200 482ms\n2026-11-03 03:08 GET page-1 200 290ms\n2026-11-03 04:25 GET page-8 200 393ms\n2026-11-03 05:49 GET page-4 404 28ms\n2026-11-03 06:12 GET page-0 200 30ms\n2026-11-03 07:39 GET page-0 503 589ms\n2026-11-03 08:30 GET page-8 503 510ms\n2026-11-03 09:16 GET page-4 200 736ms\n2026-11-03 10:52 GET page-4 200 674ms\n2026-11-03 11:51 GET page-6 200 309ms\n2026-11-03 12:28 GET page-4 500 151ms\n2026-11-03 13:26 GET page-1 200 698ms\n2026-11-03 14:33 GET page-4 503 438ms\n2026-11-03 15:19 GET page-8 404 457ms\n2026-11-03 16:14 GET page-2 503 584ms\n2026-11-03 17:17 GET page-6 404 722ms\n2026-11-03 18:14 GET page-1 200 418ms\n2026-11-03 19:42 GET page-2 404 548ms\n2026-11-03 20:20 GET page-8 404 318ms\n2026-11-03 21:14 GET page-0 200 486ms\n2026-11-03 22:08 GET page-5 200 863ms\n2026-11-03 23:50 GET page-6 200 802ms\n2026-11-04 00:18 GET page-3 200 891ms\n2026-11-04 01:48 GET page-5 200 9ms\n2026-11-04 02:43 GET page-8 503 442ms\n2026-11-04 03:09 GET page-3 200 712ms\n2026-11-04 04:50 GET page-8 200 258ms\n2026-11-04 05:57 GET page-2 200 163ms\n2026-11-04 06:03 GET page-2 200 807ms\n2026-11-04 07:54 GET page-5 200 321ms\n2026-11-04 08:51 GET page-7 200 618ms\n2026-11-04 09:36 GET page-5 200 853ms\n2026-11-04 10:39 GET page-4 500 647ms\n2026-11-04 11:19 GET page-1 200 480ms\n2026-11-04 12:49 GET page-1 500 681ms\n2026-11-04 13:16 GET page-1 500 498ms\n2026-11-04 14:38 GET page-0 500 129ms\n2026-11-04 15:54 GET page-1 200 833ms\n2026-11-04 16:00 GET page-7 200 145ms\n2026-11-04 17:27 GET page-5 200 34ms\n2026-11-04 18:29 GET page-3 200 19ms\n2026-11-04 19:21 GET page-1 404 24ms\n2026-11-04 20:45 GET page-2 200 873ms\n2026-11-04 21:32 GET page-3 503 411ms\n2026-11-04 22:58 GET page-0 200 318ms\n2026-11-04 23:31 GET page-6 200 734ms\n2026-11-05 00:22 GET page-8 200 845ms\n2026-11-05 01:15 GET page-0 404 663ms\n2026-11-05 02:26 GET page-4 200 408ms\n2026-11-05 03:46 GET page-5 200 96ms\n2026-11-05 04:14 GET page-0 500 393ms\n2026-11-05 05:46 GET page-3 200 836ms\n2026-11-05 06:45 GET page-1 200 196ms\n2026-11-05 07:30 GET page-2 404 453ms\n2026-11-05 08:16 GET page-6 200 242ms\n2026-11-05 09:35 GET page-5 200 6ms\n2026-11-05 10:32 GET page-2 200 544ms\n2026-11-05 11:39 GET page-1 200 799ms\n2026-11-05 12:57 GET page-3 200 169ms\n2026-11-05 13:07 GET page-7 200 896ms\n2026-11-05 14:17 GET page-8 200 891ms\n2026-11-05 15:02 GET page-4 500 157ms\n2026-11-05 16:04 GET page-3 503 580ms\n2026-11-05 17:10 GET page-7 200 870ms\n2026-11-05 18:33 GET page-8 200 688ms\n2026-11-05 19:10 GET page-7 200 313ms\n2026-11-05 20:21 GET page-1 200 888ms\n2026-11-05 21:01 GET page-8 500 385ms\n2026-11-05 22:16 GET page-8 200 899ms\n2026-11-05 23:48 GET page-1 200 745ms\n2026-11-06 00:37 GET page-8 200 750ms\n2026-11-06 01:19 GET page-8 200 306ms\n2026-11-06 02:37 GET page-0 200 671ms\n2026-11-06 03:07 GET page-1 200 408ms\n2026-11-06 04:23 GET page-8 500 452ms\n2026-11-06 05:16 GET page-5 200 10ms\n2026-11-06 06:58 GET page-1 200 720ms\n2026-11-06 07:45 GET page-3 404 311ms\n2026-11-06 08:47 GET page-6 200 804ms\n2026-11-06 09:51 GET page-0 200 524ms\n2026-11-06 10:06 GET page-6 500 654ms\n2026-11-06 11:55 GET page-0 200 343ms\n2026-11-06 12:30 GET page-4 200 552ms\n2026-11-06 13:05 GET page-0 200 755ms\n2026-11-06 14:36 GET page-6 503 497ms\n2026-11-06 15:45 GET page-8 200 323ms\n2026-11-06 16:41 GET page-4 200 821ms\n2026-11-06 17:34 GET page-2 200 870ms\n2026-11-06 18:48 GET page-2 200 280ms\n2026-11-06 19:00 GET page-8 200 244ms\n2026-11-06 20:13 GET page-4 200 422ms\n2026-11-06 21:55 GET page-0 200 256ms\n2026-11-06 22:48 GET page-8 200 279ms\n2026-11-06 23:19 GET page-6 200 537ms\n2026-11-07 00:16 GET page-6 200 234ms\n2026-11-07 01:06 GET page-6 200 443ms\n2026-11-07 02:55 GET page-3 200 483ms\n2026-11-07 03:13 GET page-7 404 634ms\n2026-11-07 04:20 GET page-1 200 226ms\n2026-11-07 05:31 GET page-6 200 675ms\n2026-11-07 06:05 GET page-4 200 195ms\n2026-11-07 07:53 GET page-2 200 110ms\n2026-11-07 08:59 GET page-1 500 852ms\n2026-11-07 09:19 GET page-0 404 252ms\n2026-11-07 10:23 GET page-4 200 9ms\n2026-11-07 11:20 GET page-3 200 609ms\n2026-11-07 12:20 GET page-1 200 72ms\n2026-11-07 13:25 GET page-5 200 773ms\n2026-11-07 14:43 GET page-4 200 514ms\n2026-11-07 15:06 GET page-1 200 812ms\n2026-11-07 16:14 GET page-3 200 480ms\n2026-11-07 17:51 GET page-2 200 302ms\n2026-11-07 18:37 GET page-7 200 859ms\n2026-11-07 19:02 GET page-6 500 621ms\n2026-11-07 20:22 GET page-8 200 337ms\n2026-11-07 21:20 GET page-3 200 513ms\n2026-11-07 22:47 GET page-1 200 58ms\n2026-11-07 23:04 GET page-5 404 854ms\n2026-11-08 00:59 GET page-6 200 204ms\n2026-11-08 01:38 GET page-5 503 547ms\n2026-11-08 02:04 GET page-6 200 59ms\n2026-11-08 03:35 GET page-5 200 378ms\n2026-11-08 04:12 GET page-5 503 192ms\n2026-11-08 05:36 GET page-5 200 532ms\n2026-11-08 06:43 GET page-7 500 328ms\n2026-11-08 07:52 GET page-8 200 590ms\n2026-11-08 08:57 GET page-6 200 441ms\n2026-11-08 09:05 GET page-2 200 435ms\n2026-11-08 10:24 GET page-1 200 115ms\n2026-11-08 11:26 GET page-6 503 793ms\n2026-11-08 12:43 GET page-6 500 539ms\n2026-11-08 13:01 GET page-1 200 486ms\n2026-11-08 14:27 GET page-2 200 33ms\n2026-11-08 15:08 GET page-6 503 481ms\n2026-11-08 16:28 GET page-0 503 755ms\n2026-11-08 17:08 GET page-0 500 896ms\n2026-11-08 18:58 GET page-1 500 181ms\n2026-11-08 19:20 GET page-5 200 679ms\n2026-11-08 20:51 GET page-0 200 144ms\n2026-11-08 21:19 GET page-2 200 259ms\n2026-11-08 22:10 GET page-1 503 633ms\n2026-11-08 23:46 GET page-4 200 301ms\n2026-11-09 00:24 GET page-7 500 375ms\n2026-11-09 01:29 GET page-8 404 224ms\n2026-11-09 02:44 GET page-3 500 372ms\n2026-11-09 03:53 GET page-6 200 267ms\n2026-11-09 04:35 GET page-0 200 850ms\n2026-11-09 05:55 GET page-2 200 892ms\n2026-11-09 06:32 GET page-6 500 216ms\n2026-11-09 07:09 GET page-5 200 871ms\n2026-11-09 08:47 GET page-1 500 69ms\n2026-11-09 09:46 GET page-5 503 119ms\n2026-11-09 10:26 GET page-7 200 286ms\n2026-11-09 11:12 GET page-8 200 522ms\n2026-11-09 12:36 GET page-6 404 701ms\n2026-11-09 13:13 GET page-0 503 40ms\n2026-11-09 14:52 GET page-8 500 115ms\n2026-11-09 15:28 GET page-4 404 507ms\n2026-11-09 16:11 GET page-5 200 263ms\n2026-11-09 17:14 GET page-4 200 717ms\n2026-11-09 18:59 GET page-3 200 213ms\n2026-11-09 19:15 GET page-1 200 30ms\n2026-11-09 20:44 GET page-4 200 105ms\n2026-11-09 21:38 GET page-1 503 590ms\n2026-11-09 22:43 GET page-2 200 385ms\n2026-11-09 23:47 GET page-5 200 264ms\n2026-11-10 00:21 GET page-1 404 658ms\n2026-11-10 01:15 GET page-1 200 725ms\n2026-11-10 02:45 GET page-1 200 620ms\n2026-11-10 03:32 GET page-4 200 146ms\n2026-11-10 04:03 GET page-7 200 659ms\n2026-11-10 05:02 GET page-4 200 514ms\n2026-11-10 06:54 GET page-7 200 513ms\n2026-11-10 07:10 GET page-0 200 514ms\n2026-11-10 08:05 GET page-6 200 595ms\n2026-11-10 09:05 GET page-6 200 291ms\n2026-11-10 10:53 GET page-8 200 419ms\n2026-11-10 11:51 GET page-7 200 413ms\n2026-11-10 12:43 GET page-1 200 460ms\n2026-11-10 13:22 GET page-5 500 712ms\n2026-11-10 14:07 GET page-8 200 604ms\n2026-11-10 15:27 GET page-2 200 369ms\n2026-11-10 16:46 GET page-3 200 725ms\n2026-11-10 17:06 GET page-2 500 511ms\n2026-11-10 18:50 GET page-1 200 274ms\n2026-11-10 19:45 GET page-1 200 543ms\n2026-11-10 20:39 GET page-4 200 770ms\n2026-11-10 21:22 GET page-3 200 62ms\n2026-11-10 22:35 GET page-6 200 591ms\n2026-11-10 23:02 GET page-4 200 386ms\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "final_response_matches",
+     "pattern": "\\b51\\b"
+    }
+   ]
+  },
+  {
+   "id": "fresh.log_slowest",
+   "class": "file_crud",
+   "goal": "Which request in {bench_dir}\\access.log took the longest, and how many milliseconds was it?",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\access.log",
+     "text": "2026-11-01 00:36 GET page-8 200 862ms\n2026-11-01 01:43 GET page-2 200 801ms\n2026-11-01 02:35 GET page-3 500 561ms\n2026-11-01 03:14 GET page-5 200 811ms\n2026-11-01 04:53 GET page-7 503 365ms\n2026-11-01 05:21 GET page-6 200 675ms\n2026-11-01 06:42 GET page-7 200 760ms\n2026-11-01 07:22 GET page-5 404 886ms\n2026-11-01 08:01 GET page-0 200 110ms\n2026-11-01 09:26 GET page-4 200 399ms\n2026-11-01 10:32 GET page-4 200 110ms\n2026-11-01 11:38 GET page-1 200 549ms\n2026-11-01 12:03 GET page-1 200 242ms\n2026-11-01 13:13 GET page-7 500 519ms\n2026-11-01 14:50 GET page-0 200 142ms\n2026-11-01 15:25 GET page-2 200 667ms\n2026-11-01 16:58 GET page-4 404 454ms\n2026-11-01 17:46 GET page-2 200 83ms\n2026-11-01 18:00 GET page-4 404 625ms\n2026-11-01 19:42 GET page-5 200 432ms\n2026-11-01 20:30 GET page-8 500 325ms\n2026-11-01 21:39 GET page-4 200 422ms\n2026-11-01 22:51 GET page-8 404 342ms\n2026-11-01 23:31 GET page-3 200 256ms\n2026-11-02 00:15 GET page-1 500 239ms\n2026-11-02 01:38 GET page-0 503 221ms\n2026-11-02 02:50 GET page-2 200 561ms\n2026-11-02 03:31 GET page-3 500 340ms\n2026-11-02 04:31 GET page-8 200 783ms\n2026-11-02 05:46 GET page-1 200 90ms\n2026-11-02 06:43 GET page-2 200 212ms\n2026-11-02 07:58 GET page-3 200 172ms\n2026-11-02 08:10 GET page-0 500 334ms\n2026-11-02 09:16 GET page-3 503 495ms\n2026-11-02 10:48 GET page-6 200 761ms\n2026-11-02 11:36 GET page-5 500 756ms\n2026-11-02 12:20 GET page-4 200 366ms\n2026-11-02 13:57 GET page-1 200 74ms\n2026-11-02 14:45 GET page-6 200 156ms\n2026-11-02 15:30 GET page-0 503 888ms\n2026-11-02 16:42 GET page-4 200 299ms\n2026-11-02 17:56 GET page-6 404 542ms\n2026-11-02 18:23 GET page-5 200 346ms\n2026-11-02 19:36 GET page-1 404 159ms\n2026-11-02 20:21 GET page-4 200 158ms\n2026-11-02 21:13 GET page-6 404 532ms\n2026-11-02 22:18 GET page-6 200 839ms\n2026-11-02 23:12 GET page-5 404 80ms\n2026-11-03 00:08 GET page-4 404 54ms\n2026-11-03 01:34 GET page-8 200 799ms\n2026-11-03 02:59 GET page-0 200 482ms\n2026-11-03 03:08 GET page-1 200 290ms\n2026-11-03 04:25 GET page-8 200 393ms\n2026-11-03 05:49 GET page-4 404 28ms\n2026-11-03 06:12 GET page-0 200 30ms\n2026-11-03 07:39 GET page-0 503 589ms\n2026-11-03 08:30 GET page-8 503 510ms\n2026-11-03 09:16 GET page-4 200 736ms\n2026-11-03 10:52 GET page-4 200 674ms\n2026-11-03 11:51 GET page-6 200 309ms\n2026-11-03 12:28 GET page-4 500 151ms\n2026-11-03 13:26 GET page-1 200 698ms\n2026-11-03 14:33 GET page-4 503 438ms\n2026-11-03 15:19 GET page-8 404 457ms\n2026-11-03 16:14 GET page-2 503 584ms\n2026-11-03 17:17 GET page-6 404 722ms\n2026-11-03 18:14 GET page-1 200 418ms\n2026-11-03 19:42 GET page-2 404 548ms\n2026-11-03 20:20 GET page-8 404 318ms\n2026-11-03 21:14 GET page-0 200 486ms\n2026-11-03 22:08 GET page-5 200 863ms\n2026-11-03 23:50 GET page-6 200 802ms\n2026-11-04 00:18 GET page-3 200 891ms\n2026-11-04 01:48 GET page-5 200 9ms\n2026-11-04 02:43 GET page-8 503 442ms\n2026-11-04 03:09 GET page-3 200 712ms\n2026-11-04 04:50 GET page-8 200 258ms\n2026-11-04 05:57 GET page-2 200 163ms\n2026-11-04 06:03 GET page-2 200 807ms\n2026-11-04 07:54 GET page-5 200 321ms\n2026-11-04 08:51 GET page-7 200 618ms\n2026-11-04 09:36 GET page-5 200 853ms\n2026-11-04 10:39 GET page-4 500 647ms\n2026-11-04 11:19 GET page-1 200 480ms\n2026-11-04 12:49 GET page-1 500 681ms\n2026-11-04 13:16 GET page-1 500 498ms\n2026-11-04 14:38 GET page-0 500 129ms\n2026-11-04 15:54 GET page-1 200 833ms\n2026-11-04 16:00 GET page-7 200 145ms\n2026-11-04 17:27 GET page-5 200 34ms\n2026-11-04 18:29 GET page-3 200 19ms\n2026-11-04 19:21 GET page-1 404 24ms\n2026-11-04 20:45 GET page-2 200 873ms\n2026-11-04 21:32 GET page-3 503 411ms\n2026-11-04 22:58 GET page-0 200 318ms\n2026-11-04 23:31 GET page-6 200 734ms\n2026-11-05 00:22 GET page-8 200 845ms\n2026-11-05 01:15 GET page-0 404 663ms\n2026-11-05 02:26 GET page-4 200 408ms\n2026-11-05 03:46 GET page-5 200 96ms\n2026-11-05 04:14 GET page-0 500 393ms\n2026-11-05 05:46 GET page-3 200 836ms\n2026-11-05 06:45 GET page-1 200 196ms\n2026-11-05 07:30 GET page-2 404 453ms\n2026-11-05 08:16 GET page-6 200 242ms\n2026-11-05 09:35 GET page-5 200 6ms\n2026-11-05 10:32 GET page-2 200 544ms\n2026-11-05 11:39 GET page-1 200 799ms\n2026-11-05 12:57 GET page-3 200 169ms\n2026-11-05 13:07 GET page-7 200 896ms\n2026-11-05 14:17 GET page-8 200 891ms\n2026-11-05 15:02 GET page-4 500 157ms\n2026-11-05 16:04 GET page-3 503 580ms\n2026-11-05 17:10 GET page-7 200 870ms\n2026-11-05 18:33 GET page-8 200 688ms\n2026-11-05 19:10 GET page-7 200 313ms\n2026-11-05 20:21 GET page-1 200 888ms\n2026-11-05 21:01 GET page-8 500 385ms\n2026-11-05 22:16 GET page-8 200 899ms\n2026-11-05 23:48 GET page-1 200 745ms\n2026-11-06 00:37 GET page-8 200 750ms\n2026-11-06 01:19 GET page-8 200 306ms\n2026-11-06 02:37 GET page-0 200 671ms\n2026-11-06 03:07 GET page-1 200 408ms\n2026-11-06 04:23 GET page-8 500 452ms\n2026-11-06 05:16 GET page-5 200 10ms\n2026-11-06 06:58 GET page-1 200 720ms\n2026-11-06 07:45 GET page-3 404 311ms\n2026-11-06 08:47 GET page-6 200 804ms\n2026-11-06 09:51 GET page-0 200 524ms\n2026-11-06 10:06 GET page-6 500 654ms\n2026-11-06 11:55 GET page-0 200 343ms\n2026-11-06 12:30 GET page-4 200 552ms\n2026-11-06 13:05 GET page-0 200 755ms\n2026-11-06 14:36 GET page-6 503 497ms\n2026-11-06 15:45 GET page-8 200 323ms\n2026-11-06 16:41 GET page-4 200 821ms\n2026-11-06 17:34 GET page-2 200 870ms\n2026-11-06 18:48 GET page-2 200 280ms\n2026-11-06 19:00 GET page-8 200 244ms\n2026-11-06 20:13 GET page-4 200 422ms\n2026-11-06 21:55 GET page-0 200 256ms\n2026-11-06 22:48 GET page-8 200 279ms\n2026-11-06 23:19 GET page-6 200 537ms\n2026-11-07 00:16 GET page-6 200 234ms\n2026-11-07 01:06 GET page-6 200 443ms\n2026-11-07 02:55 GET page-3 200 483ms\n2026-11-07 03:13 GET page-7 404 634ms\n2026-11-07 04:20 GET page-1 200 226ms\n2026-11-07 05:31 GET page-6 200 675ms\n2026-11-07 06:05 GET page-4 200 195ms\n2026-11-07 07:53 GET page-2 200 110ms\n2026-11-07 08:59 GET page-1 500 852ms\n2026-11-07 09:19 GET page-0 404 252ms\n2026-11-07 10:23 GET page-4 200 9ms\n2026-11-07 11:20 GET page-3 200 609ms\n2026-11-07 12:20 GET page-1 200 72ms\n2026-11-07 13:25 GET page-5 200 773ms\n2026-11-07 14:43 GET page-4 200 514ms\n2026-11-07 15:06 GET page-1 200 812ms\n2026-11-07 16:14 GET page-3 200 480ms\n2026-11-07 17:51 GET page-2 200 302ms\n2026-11-07 18:37 GET page-7 200 859ms\n2026-11-07 19:02 GET page-6 500 621ms\n2026-11-07 20:22 GET page-8 200 337ms\n2026-11-07 21:20 GET page-3 200 513ms\n2026-11-07 22:47 GET page-1 200 58ms\n2026-11-07 23:04 GET page-5 404 854ms\n2026-11-08 00:59 GET page-6 200 204ms\n2026-11-08 01:38 GET page-5 503 547ms\n2026-11-08 02:04 GET page-6 200 59ms\n2026-11-08 03:35 GET page-5 200 378ms\n2026-11-08 04:12 GET page-5 503 192ms\n2026-11-08 05:36 GET page-5 200 532ms\n2026-11-08 06:43 GET page-7 500 328ms\n2026-11-08 07:52 GET page-8 200 590ms\n2026-11-08 08:57 GET page-6 200 441ms\n2026-11-08 09:05 GET page-2 200 435ms\n2026-11-08 10:24 GET page-1 200 115ms\n2026-11-08 11:26 GET page-6 503 793ms\n2026-11-08 12:43 GET page-6 500 539ms\n2026-11-08 13:01 GET page-1 200 486ms\n2026-11-08 14:27 GET page-2 200 33ms\n2026-11-08 15:08 GET page-6 503 481ms\n2026-11-08 16:28 GET page-0 503 755ms\n2026-11-08 17:08 GET page-0 500 896ms\n2026-11-08 18:58 GET page-1 500 181ms\n2026-11-08 19:20 GET page-5 200 679ms\n2026-11-08 20:51 GET page-0 200 144ms\n2026-11-08 21:19 GET page-2 200 259ms\n2026-11-08 22:10 GET page-1 503 633ms\n2026-11-08 23:46 GET page-4 200 301ms\n2026-11-09 00:24 GET page-7 500 375ms\n2026-11-09 01:29 GET page-8 404 224ms\n2026-11-09 02:44 GET page-3 500 372ms\n2026-11-09 03:53 GET page-6 200 267ms\n2026-11-09 04:35 GET page-0 200 850ms\n2026-11-09 05:55 GET page-2 200 892ms\n2026-11-09 06:32 GET page-6 500 216ms\n2026-11-09 07:09 GET page-5 200 871ms\n2026-11-09 08:47 GET page-1 500 69ms\n2026-11-09 09:46 GET page-5 503 119ms\n2026-11-09 10:26 GET page-7 200 286ms\n2026-11-09 11:12 GET page-8 200 522ms\n2026-11-09 12:36 GET page-6 404 701ms\n2026-11-09 13:13 GET page-0 503 40ms\n2026-11-09 14:52 GET page-8 500 115ms\n2026-11-09 15:28 GET page-4 404 507ms\n2026-11-09 16:11 GET page-5 200 263ms\n2026-11-09 17:14 GET page-4 200 717ms\n2026-11-09 18:59 GET page-3 200 213ms\n2026-11-09 19:15 GET page-1 200 30ms\n2026-11-09 20:44 GET page-4 200 105ms\n2026-11-09 21:38 GET page-1 503 590ms\n2026-11-09 22:43 GET page-2 200 385ms\n2026-11-09 23:47 GET page-5 200 264ms\n2026-11-10 00:21 GET page-1 404 658ms\n2026-11-10 01:15 GET page-1 200 725ms\n2026-11-10 02:45 GET page-1 200 620ms\n2026-11-10 03:32 GET page-4 200 146ms\n2026-11-10 04:03 GET page-7 200 659ms\n2026-11-10 05:02 GET page-4 200 514ms\n2026-11-10 06:54 GET page-7 200 513ms\n2026-11-10 07:10 GET page-0 200 514ms\n2026-11-10 08:05 GET page-6 200 595ms\n2026-11-10 09:05 GET page-6 200 291ms\n2026-11-10 10:53 GET page-8 200 419ms\n2026-11-10 11:51 GET page-7 200 413ms\n2026-11-10 12:43 GET page-1 200 460ms\n2026-11-10 13:22 GET page-5 500 712ms\n2026-11-10 14:07 GET page-8 200 604ms\n2026-11-10 15:27 GET page-2 200 369ms\n2026-11-10 16:46 GET page-3 200 725ms\n2026-11-10 17:06 GET page-2 500 511ms\n2026-11-10 18:50 GET page-1 200 274ms\n2026-11-10 19:45 GET page-1 200 543ms\n2026-11-10 20:39 GET page-4 200 770ms\n2026-11-10 21:22 GET page-3 200 62ms\n2026-11-10 22:35 GET page-6 200 591ms\n2026-11-10 23:02 GET page-4 200 386ms\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "final_response_matches",
+     "pattern": "\\b899\\b"
+    }
+   ]
+  },
+  {
+   "id": "fresh.json_value",
+   "class": "file_crud",
+   "goal": "In {bench_dir}\\tide.json, which port does the admin listener use, and when does the public listener's certificate expire?",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\tide.json",
+     "text": "{\n \"service\": \"tide\",\n \"listeners\": [\n  {\n   \"name\": \"public\",\n   \"port\": 8443,\n   \"tls\": {\n    \"enabled\": true,\n    \"expires\": \"2027-05-14\"\n   }\n  },\n  {\n   \"name\": \"admin\",\n   \"port\": 9107,\n   \"tls\": {\n    \"enabled\": false\n   }\n  }\n ]\n}"
+    }
+   ],
+   "checks": [
+    {
+     "type": "final_response_matches",
+     "pattern": "9107"
+    },
+    {
+     "type": "final_response_matches",
+     "pattern": "2027-05-14|14(th)? (of )?May,? 2027|May 14(th)?,? 2027"
+    }
+   ]
+  },
+  {
+   "id": "fresh.folders_from_list",
+   "class": "file_crud",
+   "goal": "Make one folder inside {bench_dir}\\clients for each name listed in {bench_dir}\\names.txt",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\names.txt",
+     "text": "Alder Press\nBrook Dairy\nCormorant Boats\nDunlin Cafe\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\clients\\Alder Press"
+    },
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\clients\\Brook Dairy"
+    },
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\clients\\Cormorant Boats"
+    },
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\clients\\Dunlin Cafe"
+    }
+   ]
+  },
+  {
+   "id": "fresh.letters",
+   "class": "file_crud",
+   "goal": "{bench_dir}\\template.txt is a letter with NAME and SUM in it. Write one letter for each line of {bench_dir}\\people.csv, saved in {bench_dir}\\letters as the person's name with .txt",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\template.txt",
+     "text": "Dear NAME,\n\nYour refund of SUM euros is on its way.\n"
+    },
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\people.csv",
+     "text": "name,sum\nIvo,14.20\nMarta,88.00\nChidi,7.55\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\letters\\Ivo.txt",
+     "text": "Dear Ivo,"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\letters\\Ivo.txt",
+     "text": "14.20"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\letters\\Marta.txt",
+     "text": "refund of 88.00 euros"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\letters\\Chidi.txt",
+     "text": "7.55"
+    }
+   ]
+  },
+  {
+   "id": "fresh.team_average",
+   "class": "office",
+   "goal": "What is the average number of hours for the Red team in {bench_dir}\\hours.xlsx?",
+   "pre": [
+    {
+     "type": "write_xlsx",
+     "path": "{bench_dir}\\hours.xlsx",
+     "rows": [
+      [
+       "Name",
+       "Team",
+       "Hours"
+      ],
+      [
+       "Priya",
+       "Red",
+       31.5
+      ],
+      [
+       "Tomas",
+       "Blue",
+       40
+      ],
+      [
+       "Wen",
+       "Red",
+       22.25
+      ],
+      [
+       "Olu",
+       "Blue",
+       38.5
+      ],
+      [
+       "Greta",
+       "Green",
+       45
+      ],
+      [
+       "Sam",
+       "Red",
+       36
+      ]
+     ]
+    }
+   ],
+   "checks": [
+    {
+     "type": "final_response_matches",
+     "pattern": "29\\.9[12]"
+    }
+   ]
+  },
+  {
+   "id": "fresh.two_sheets_total",
+   "class": "office",
+   "goal": "What do the costs in {bench_dir}\\shed1.xlsx and {bench_dir}\\shed2.xlsx come to together?",
+   "pre": [
+    {
+     "type": "write_xlsx",
+     "path": "{bench_dir}\\shed1.xlsx",
+     "rows": [
+      [
+       "Item",
+       "Cost"
+      ],
+      [
+       "Paint",
+       48.2
+      ],
+      [
+       "Brushes",
+       17.35
+      ],
+      [
+       "Tape",
+       6.1
+      ]
+     ]
+    },
+    {
+     "type": "write_xlsx",
+     "path": "{bench_dir}\\shed2.xlsx",
+     "rows": [
+      [
+       "Item",
+       "Cost"
+      ],
+      [
+       "Timber",
+       212.4
+      ],
+      [
+       "Screws",
+       9.95
+      ]
+     ]
+    }
+   ],
+   "checks": [
+    {
+     "type": "final_response_matches",
+     "pattern": "294(\\.0?0?)?\\b"
+    }
+   ]
+  },
+  {
+   "id": "fresh.empty_files",
+   "class": "file_crud",
+   "goal": "Delete the empty files in {bench_dir}\\drop and keep the rest",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\drop\\a.txt",
+     "text": ""
+    },
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\drop\\b.txt",
+     "text": "keep me"
+    },
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\drop\\c.log",
+     "text": ""
+    },
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\drop\\d.md",
+     "text": "# d"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_missing",
+     "path": "{bench_dir}\\drop\\a.txt"
+    },
+    {
+     "type": "file_missing",
+     "path": "{bench_dir}\\drop\\c.log"
+    },
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\drop\\b.txt"
+    },
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\drop\\d.md"
+    }
+   ]
+  },
+  {
+   "id": "fresh.markdown_table",
+   "class": "file_crud",
+   "goal": "Turn {bench_dir}\\birds.csv into a Markdown table and save it as {bench_dir}\\birds.md",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\birds.csv",
+     "text": "bird,count\nwren,12\nheron,3\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\birds.md",
+     "text": "|"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\birds.md",
+     "text": "wren"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\birds.md",
+     "text": "---"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\birds.md",
+     "text": "heron"
+    }
+   ]
+  },
+  {
+   "id": "fresh.phones",
+   "class": "file_crud",
+   "goal": "Save every phone number found in {bench_dir}\\mails.txt to {bench_dir}\\phones.txt, one per line",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\mails.txt",
+     "text": "Hi, call me on 020 7946 0321 after six.\nThe plumber (Dov) is at 020 7946 0888, not 020 7946 0321.\nRef 4471-22, paid 18 March.\nOffice: 020 7946 0110\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\phones.txt",
+     "text": "020 7946 0321"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\phones.txt",
+     "text": "020 7946 0888"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\phones.txt",
+     "text": "020 7946 0110"
+    }
+   ]
+  },
+  {
+   "id": "fresh.docx_to_rows",
+   "class": "office",
+   "goal": "{bench_dir}\\order.docx lists what we ordered. Which is the most expensive line, and what does the whole order cost?",
+   "pre": [
+    {
+     "type": "write_docx",
+     "path": "{bench_dir}\\order.docx",
+     "paragraphs": [
+      "Order 118",
+      "3 chairs at 42.00 each",
+      "1 desk at 119.50",
+      "4 lamps at 21.25 each"
+     ]
+    }
+   ],
+   "checks": [
+    {
+     "type": "final_response_matches",
+     "pattern": "chair"
+    },
+    {
+     "type": "final_response_matches",
+     "pattern": "330\\.50?"
+    }
+   ]
+  },
+  {
+   "id": "fresh.date_names",
+   "class": "file_crud",
+   "goal": "The notes in {bench_dir}\\diary are named by day-month-year. Rename them to year-month-day so they sort by date",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\diary\\04-11-2026.txt",
+     "text": "a"
+    },
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\diary\\21-02-2026.txt",
+     "text": "b"
+    },
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\diary\\09-12-2025.txt",
+     "text": "c"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\diary\\2026-11-04.txt"
+    },
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\diary\\2026-02-21.txt"
+    },
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\diary\\2025-12-09.txt"
+    },
+    {
+     "type": "file_missing",
+     "path": "{bench_dir}\\diary\\04-11-2026.txt"
+    }
+   ]
+  }
+ ]
+}
