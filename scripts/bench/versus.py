@@ -17,12 +17,12 @@ from typing import Any, Dict, List, Optional
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-FRESH = HERE / "tasks.fresh.json"
+FRESH = (HERE / "tasks.fresh.json", HERE / "tasks.fresh2.json")     # a set stops being fresh once a fix was made because of it
 PAGE = REPO / "docs" / "BENCHMARKS.md"
 RAW = REPO / "docs" / "benchmarks"
 BEGIN, END = "<!-- numbers: written by run_bench.py --publish -->", "<!-- /numbers -->"
 SIDES = (("plain", "Model alone"), ("openfist", "OpenFist"))
-GROUPS = (("fresh", "Fresh: written for this comparison"), ("files", "Files, documents, pictures and PDFs"), ("sheets", "Spreadsheets and Word files"),
+GROUPS = (("fresh", "Fresh: written for this comparison"), ("fresh2", "Fresh, second set: written after the first led to a fix"), ("files", "Files, documents, pictures and PDFs"), ("sheets", "Spreadsheets and Word files"),
           ("sound", "Sound"), ("video", "Video"), ("info", "Questions"), ("browser", "Web pages"), ("artifact", "A script to write"))
 # Why a task of the bench is not compared. Everything else in GROUPS is.
 LEFT_OUT = {
@@ -35,7 +35,7 @@ KEEP = ("task", "class", "rep", "passed", "timed_out", "wall_s", "tool_calls", "
 
 def tasks(bench: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     named = {g for g, _ in GROUPS}
-    fresh = json.loads(FRESH.read_text(encoding="utf-8"))["tasks"]
+    fresh = [t for f in FRESH for t in json.loads(f.read_text(encoding="utf-8"))["tasks"]]
     return fresh + [t for t in bench if t["id"].split(".")[0] in named and t["id"] not in LEFT_OUT]
 
 

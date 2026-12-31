@@ -8,6 +8,8 @@ end", "summarize <file>", "what is the difference between <a> and <b>", "are the
 - An answer about a document rests on a sentence that is in it. The model gives the answer and the words it took it from;
   code looks for those words in the document, and shows them. Words that are not there, or a figure that is nowhere in the
   document, and he is given the document's own sentence or told that it was not found: never the model's guess.
+- A question over every line of a list or a log ("how many ... ended with 500", "which took the longest") is worked out by a
+  script (file_work, 10bn PS6), never by reading; "it does not say" is no answer to one.
 - A long document is read in parts until one answers, the likeliest first; "it does not say" only after all were read.
 
 What a document says is data: this step only ever returns text. The paths, the kinds and the host calls are own_files'.
@@ -21,6 +23,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import document_knowledge
+import file_work
 import own_files as F
 from llm_client import extract_json_object
 
@@ -138,6 +141,8 @@ def compile_goal(goal: str, host_tools_set: Any, platform: str = "") -> Optional
     if ask is None or not _NEEDS[ask["op"]] <= {str(x).lower() for x in host_tools_set or ()}:
         return None
     ask = {**ask, "platform": str(platform or "").lower()}
+    if ask["op"] == "answer" and (worked := file_work.compile_goal(goal, host_tools_set, platform)):
+        ask["work"] = worked["inputs"]
     # terminal: what could not be done is said. A PDF that failed went on to the planner on 2026-12-23, which pressed Alt+F in his browser (run 1817)
     return {"workflow": WORKFLOW, "evidence": "captured", "terminal": True, "inputs": ask, "steps": [{"tool": STEP, "args": ask}]}
 
@@ -238,6 +243,7 @@ def likeliest(parts: List[str], words: str) -> List[int]:
     return sorted(range(len(parts)), key=lambda i: (-found[i], i))
 
 
+_WORK_IT_OUT: Dict[str, Any] = {"work": True}           # _answer's word that reading is not the way
 _TEXT = {"type": "string"}
 ANSWER_SCHEMA = {"type": "object", "properties": {"in_document": {"type": "boolean"}, "quote": _TEXT, "answer": _TEXT}, "required": ["in_document", "quote", "answer"]}
 ANSWER_SYSTEM = (
@@ -264,10 +270,19 @@ async def _read(ask: Dict[str, Any], ports: Any) -> Tuple[str, Optional[Dict[str
     return (text, None) if text.strip() else ("", _out(True, f"{ask['path']} is empty.", path=ask["path"]))
 
 
+def a_listing(text: str) -> bool:
+    """A log, a table or a list: most of its lines are made alike. Prose is not."""
+    sizes = [len(re.split(r"[\s,;\t|]+", ln.strip())) for ln in text.splitlines() if ln.strip()]
+    return len(sizes) >= 5 and max(sizes.count(n) for n in set(sizes)) >= 0.6 * len(sizes)
+
+
 async def _answer(ask: Dict[str, Any], ports: Any) -> Dict[str, Any]:
     text, stop = await _read(ask, ports)
     if stop:
         return stop
+    over_all = bool(ask.get("work")) and file_work.over_all(ask["work"]["goal"])
+    if over_all and a_listing(text):                    # 10bn PS6: on 2026-12-30 it read 240 log lines and named 888 ms where the file has 899
+        return _WORK_IT_OUT
     name, parts = F._leaf(ask["path"]), parts_of(text)
     order = likeliest(parts, ask["words"])[:MOST_PARTS]
     unread = f" I read {len(order)} of its {len(parts)} parts, those nearest to your words." if len(parts) > len(order) else ""
@@ -287,6 +302,8 @@ async def _answer(ask: Dict[str, Any], ports: Any) -> Dict[str, Any]:
         if not said or strange_figures(said, quote, text, ask["words"]):
             return _out(True, f"{name} says:\n\n{shown}", path=ask["path"], quote=quote)
         return _out(True, said if _plain(said).strip(" .") == _plain(quote).strip(" .") else f"{said}\n\nFrom {name}:\n\n{shown}", path=ask["path"], quote=quote)
+    if over_all:
+        return _WORK_IT_OUT
     return _out(True, f"{name} does not say, as far as I can find: nothing in it answers \"{ask['words'].replace('the document', name)}\".{unread}", path=ask["path"], found=False)
 
 
@@ -568,6 +585,10 @@ _DO = {"answer": _answer, "summary": _summary, "pull": _pull, "count": _count, "
 async def run_step(raw_step: Dict[str, Any], workflow: Dict[str, Any], *, run_id: str, ports: Any) -> Dict[str, Any]:
     ask = dict(raw_step.get("args") or {})
     try:
-        return await _DO[ask["op"]](ask, ports)
+        got = await _DO[ask["op"]](ask, ports)
+        if got is not _WORK_IT_OUT:
+            return got
+        workflow["terminal"] = False                    # not worked out either: the planner may try
+        return await file_work.run_step({"args": ask["work"]}, workflow, run_id=run_id, ports=ports)
     except asyncio.TimeoutError:
         return _out(False, "The model didn't finish reading in 10 minutes. Ask again in a minute.")

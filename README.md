@@ -65,7 +65,8 @@ are addressed by machine name: "on kitchen: how much disk space do I have".
 
 An answer that comes from a tool's captured output is shown as that output. An action is checked against what actually
 happened, and a claim the evidence contradicts is reported as a failure, not a success. OpenFist also times every
-request and tests itself against a fixed set of tasks whose results are checked by code.
+request and tests itself against a fixed set of tasks whose results are checked by code. [Benchmarks](docs/BENCHMARKS.md)
+has the same model alone against the same model through OpenFist, including where OpenFist loses.
 
 ### What is proven, and what is experimental
 

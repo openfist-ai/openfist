@@ -328,12 +328,13 @@ class RoutePorts:
     # 10bg CAP2 C2: what a route leaves undone of the goal ([] = all of it), and the goal compiled clause by clause
     uncovered: Optional[Callable[[Dict[str, Any]], List[str]]] = None
     compile_clauses: Optional[Callable[[], Optional[Dict[str, Any]]]] = None
+    work: Optional[Callable[[], Optional[Dict[str, Any]]]] = None   # 10bn PS6: his files, by the model's own tool calls; last in line
 
 
 @dataclass
 class RouteOutcome:
     workflow: Optional[Dict[str, Any]] = None
-    lane: str = "none"                       # regex | clauses | semantic | learned | none
+    lane: str = "none"                       # regex | clauses | semantic | learned | work | none
     learned_skill_match: Optional[Dict[str, Any]] = None
 
 
@@ -365,6 +366,19 @@ def _clauses(ports: RoutePorts, trace: List[Dict[str, Any]]) -> Optional[Dict[st
 
 
 async def route_workflow(ports: RoutePorts, trace: List[Dict[str, Any]]) -> RouteOutcome:
+    """The recipes, then (10bn PS6) file work for what none of them takes; what is left is the planner's."""
+    route = await _recipes(ports, trace)
+    if route.workflow or ports.work is None:
+        return route
+    try:
+        workflow = ports.work()
+    except Exception as exc:  # noqa: BLE001 -- never fatal: the planner takes it
+        trace.append({"step": 0, "action": "warning", "warning": f"file work route failed: {exc}"})
+        workflow = None
+    return RouteOutcome(workflow=workflow, lane="work") if workflow else route
+
+
+async def _recipes(ports: RoutePorts, trace: List[Dict[str, Any]]) -> RouteOutcome:
     """Regex first (deterministic, free), then the goal clause by clause (free, 10bg CAP2 C2), then meaning (one
     small call, only when vocabulary overlaps), then a learned replay (a verified earlier run of the same goal shape).
     The first lane that yields a workflow that does the whole goal wins; a lane that raises is recorded and skipped,

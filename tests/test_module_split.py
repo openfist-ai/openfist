@@ -80,6 +80,7 @@ import everyday  # noqa: E402
 import office_docs  # noqa: E402
 import own_files  # noqa: E402
 import own_docs  # noqa: E402
+import file_work  # noqa: E402
 import own_media  # noqa: E402
 import own_sound  # noqa: E402
 import own_sheets  # noqa: E402
@@ -171,6 +172,7 @@ EXTRACTED = {
     "office_docs": [],
     "own_files": [],
     "own_docs": [],
+    "file_work": [],
     "own_media": [],
     "own_sound": [],
     "own_sheets": [],

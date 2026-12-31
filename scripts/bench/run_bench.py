@@ -736,6 +736,10 @@ def run_check(check: Dict[str, Any], bench_dir: Path, response: Dict[str, Any]) 
             return False, f"{p} missing"
         ok = check["text"] in p.read_text(encoding="utf-8", errors="replace")
         return ok, f"{p.name} contains {check['text']!r}={ok}"
+    if t == "file_matches":                                               # 10bn PS6: the whole text, a pattern
+        p = Path(sub(check["path"], bench_dir))
+        ok = p.is_file() and re.search(check["pattern"], p.read_text(encoding="utf-8-sig", errors="replace"), re.DOTALL) is not None
+        return ok, f"{p.name} matches /{check['pattern']}/={ok}"
     if t == "final_response_contains":
         fr = str(response.get("final_response") or "")
         ok = check["text"].lower() in fr.lower()

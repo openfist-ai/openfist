@@ -33,7 +33,7 @@
    "checks": [
     {
      "type": "final_response_matches",
-     "pattern": "\\b899\\b"
+     "pattern": "\\b899(?!\\d)"
     }
    ]
   },

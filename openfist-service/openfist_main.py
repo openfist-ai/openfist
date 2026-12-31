@@ -141,6 +141,7 @@ import own_files  # 10bg CAP4 N1: everyday work on the files he names; a route t
 import own_sound  # 10bg CAP4 N6: his sound and video files, worked on by code
 import own_media  # 10bg CAP4 N4: his pictures and PDFs, changed into new files by code
 import own_sheets  # 10bg CAP4 N5: his spreadsheets and Word files, changed on a copy that is read back first
+import file_work  # 10bn PS6: a request about his files that no recipe fits, by the model's own tool calls
 import own_docs  # 10bg CAP4 N2: a question about a document he names, answered from words that are in it
 import date_sums  # 10bg CAP4 N2: days between dates, by the calendar
 import named_files  # 10bg CAP4 N3: a file told by its name, found and then worked on
@@ -2949,6 +2950,7 @@ def owner_ports(tool_timeout_seconds: int = 60) -> "credential_gate.Ports":
         execute_tool=runner_execute_tool, classify=_mcpc.classify_host, record_egress=MCP_CLIENT.egress_log.record,
         unwrap=unwrap_runner_tool_payload, sleep=asyncio.sleep, tool_timeout_seconds=int(tool_timeout_seconds), chat=lambda messages: provider_chat(messages=messages, model=get_model(None)),
         chat_json=lambda messages, schema: provider_chat(messages=messages, model=get_model(None), options_override=llm_call_options("office", _format=schema)),   # 10bh LU5
+        chat_tools=lambda messages, tools: provider_chat(messages=messages, model=get_model(None), options_override=llm_call_options("file_work", _tools=tools)),   # 10bn PS6
         db_path=str(get_memory_db_path()), search_docs=lambda text: search_documents(get_memory_db_path(), text, top_k=40), resume_priors=lambda: job_outcomes.resume_priors(get_memory_db_path()),
         wait_sign_in=lambda sid, url, rid: wait_for_owner_sign_in(str(sid), str(url), agent_host_tools(), run_id=str(rid), step=0, trace=[]),
         egress_entries=lambda: MCP_CLIENT.egress_log.entries(500), live_runs=lambda: [k for k, v in AGENT_PENDING_INPUT.items() if v.get("state") == "waiting"],
@@ -2956,7 +2958,7 @@ def owner_ports(tool_timeout_seconds: int = 60) -> "credential_gate.Ports":
         execute_owner_tool=owner_lane_execute_tool, execute_on_machine=fleet_execute_tool, is_sign_in=detect_sign_in_challenge)
 
 
-DELEGATED_STEPS = {"__clauses__": _desktop_clauses.run_step, browser_clauses.STEP: browser_clauses.run_step, "__permissions__": permissions.run_step, "__everyday__": everyday.run_step, "__office__": office_docs.run_step, own_files.STEP: own_files.run_step, own_docs.STEP: own_docs.run_step, own_media.STEP: own_media.run_step, own_sound.STEP: own_sound.run_step, own_sheets.STEP: own_sheets.run_step, date_sums.STEP: date_sums.run_step, named_files.STEP: named_files.run_step, own_lists.STEP: own_lists.run_step, reminders.STEP: reminders.run_step, "__kill_switch__": kill_switch.run_step, "__corrections__": corrections.run_step, "__prompt_reuse__": prompt_reuse.run_step, "__model_pins__": model_pins.run_step, "__lessons__": lessons.run_step, "__screen_text__": screen_reading.run_step, "__watch__": watching.run_step, "__forge__": forge_worker.run_step, "__distill__": distill.run_step, "__content_find__": content_find.run_step, "__doc_memory__": doc_memory.run_step, "__remote_restart__": credential_gate.run_step, "__job_apply__": job_apply.run_step, "__job_assist__": job_assist.run_step, "__job_outcomes__": job_outcomes.run_step,
+DELEGATED_STEPS = {"__clauses__": _desktop_clauses.run_step, browser_clauses.STEP: browser_clauses.run_step, "__permissions__": permissions.run_step, "__everyday__": everyday.run_step, "__office__": office_docs.run_step, own_files.STEP: own_files.run_step, own_docs.STEP: own_docs.run_step, file_work.STEP: file_work.run_step, own_media.STEP: own_media.run_step, own_sound.STEP: own_sound.run_step, own_sheets.STEP: own_sheets.run_step, date_sums.STEP: date_sums.run_step, named_files.STEP: named_files.run_step, own_lists.STEP: own_lists.run_step, reminders.STEP: reminders.run_step, "__kill_switch__": kill_switch.run_step, "__corrections__": corrections.run_step, "__prompt_reuse__": prompt_reuse.run_step, "__model_pins__": model_pins.run_step, "__lessons__": lessons.run_step, "__screen_text__": screen_reading.run_step, "__watch__": watching.run_step, "__forge__": forge_worker.run_step, "__distill__": distill.run_step, "__content_find__": content_find.run_step, "__doc_memory__": doc_memory.run_step, "__remote_restart__": credential_gate.run_step, "__job_apply__": job_apply.run_step, "__job_assist__": job_assist.run_step, "__job_outcomes__": job_outcomes.run_step,
                    "__job_mail__": job_mail.run_step, "__schedule__": scheduler.run_step, "__ledger__": ledger.run_step, "__brief__": brief.run_step, "__janitor__": janitor.run_step, "__triggers__": triggers.run_step, "__netdiag__": netdiag.run_step, "__gpu__": gpu_courtesy.run_step, "__gpu_fit__": gpu_fit.run_step, "__selfperf__": selfperf.run_step, "__self_loop__": self_loop.run_step, "__flightlog__": flightlog.run_step, "__reliability__": reliability.run_step, "__mod_watch__": mod_watch.run_step, "__recorder__": recorder.run_step, "__semantic__": semantic_index.run_step, "__channel__": channel.run_step, "__cloud__": cloud_lane.run_step, "__discord__": community_discord.run_step, "__compose__": deliverable.run_step, "__feeds__": feeds.run_step, "__fleet__": fleet.run_step, "__tasks__": tasks.run_step, "__catalog_refresh__": catalog_refresh.run_step, "__activity__": activity.run_step, "__job_queue__": lambda step, wf, **kw: job_discovery.run_step(step, wf, apply_one=job_apply.apply_to_job, **kw)}
 SCHEDULED_ACTIONS = {"job.discover": job_discovery.discover_scheduled, "job.mail_sync": job_mail.sync_scheduled, "brief.daily": brief.brief_scheduled, "janitor.plan": janitor.plan_action, "notify": triggers.notify_action, "bench.nightly": reliability.bench_scheduled, "mod.watch": mod_watch.watch_scheduled, "feed.poll": feeds.poll_scheduled, "task.start": tasks.start_scheduled, "remind": scheduler.remind_scheduled, "perf.review": selfperf.review_scheduled, "improve.nightly": self_loop.improve_scheduled}   # 11bz..11cf: the only things a schedule or a trigger can run
 _SCHEDULER: Dict[str, Any] = {"stop": None, "task": None}   # the Event is made at start-up: no loop at import (py3.9)
@@ -3732,6 +3734,7 @@ LLM_CALL_PROFILES: Dict[str, Dict[str, Any]] = {
     # global 1.1 penalises exactly those tokens until the model derails (2026-09-07: three plans
     # in a row ended mid-key at 400-620 tokens, well under the cap).
     "planner":        {"num_predict": 1200, "temperature": 0.1, "repeat_penalty": 1.0, "_format": "json"},
+    "file_work":      {"num_predict": 4096, "temperature": 0.3, "repeat_penalty": 1.0},   # 10bn PS6: a turn holds a whole script
     "step":           {"num_predict": 512, "temperature": 0.1, "repeat_penalty": 1.0, "_format": "json"},
     "verifier":       {"num_predict": 160, "temperature": 0.0, "repeat_penalty": 1.0, "_format": "json"},
     # 8, not 4: a model that opens with whitespace or a bullet needs room to reach the word.
@@ -3790,6 +3793,7 @@ def _split_llm_options(options: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[st
     lp = opts.pop("_logprobs", None)   # 11fj.3 (P6): token log-probabilities, top-level fields in Ollama 0.40.6
     if lp:
         top.update(logprobs=True, top_logprobs=int(lp))
+    top.update({k[1:]: opts.pop(k) for k in ("_tools", "_think") if k in opts})   # 10bn PS6: the model's native tool calls
     return opts, top
 
 
@@ -11419,8 +11423,8 @@ async def ollama_chat(messages: List[Dict[str, str]], model: str, options_overri
             "stream": False,
             "options": ollama_options,
             "keep_alive": llm_keep_alive_marking_use(candidate_model),
-            **ollama_top_fields,
             **({"think": False} if any(tag in candidate_model.lower() for tag in DEFAULT_LLM_NO_THINK_MODELS) else {}),
+            **ollama_top_fields,
         }
 
         async def do_request() -> httpx.Response:
@@ -19465,6 +19469,7 @@ async def run_agent(payload: AgentRequest) -> Dict[str, Any]:
             render_learned=_skills.render_workflow,
             host_tools=host_tools_set,
             metrics=metrics_increment,
+            work=(lambda: file_work.compile_goal(_route_goal, host_tools_set, _host_platform)) if DEFAULT_AGENT_FAST_PATHS_ENABLED and file_work.available(_get_active_provider(), get_observability_context()) else None,   # 10bn PS6
             uncovered=lambda wf: own_files.untouched(wf, _route_goal) or own_sheets.taken_short(wf, _route_goal, host_tools_set) or own_docs.taken_short(wf, _route_goal, host_tools_set) or own_media.taken_short(wf, _route_goal, host_tools_set) or own_sound.taken_short(wf, _route_goal, host_tools_set) or named_files.taken_short(wf, _route_goal, host_tools_set) or _desktop_clauses.uncovered(wf, _route_goal, resolve_app_alias),   # 10bg CAP4 N1, CAP2 C2
             compile_clauses=(lambda: own_files.compile_goal(_route_goal, host_tools_set, _host_platform) or own_sheets.compile_goal(_route_goal, host_tools_set, _host_platform) or own_media.compile_goal(_route_goal, host_tools_set, _host_platform) or own_sound.compile_goal(_route_goal, host_tools_set, _host_platform) or own_docs.compile_goal(_route_goal, host_tools_set, _host_platform) or named_files.compile_goal(_route_goal, host_tools_set, _host_platform) or _desktop_clauses.compile_goal(_route_goal, host_tools_set, resolve_app_alias, _host_platform) or browser_clauses.compile_goal(_route_goal, host_tools_set)) if DEFAULT_AGENT_FAST_PATHS_ENABLED else None,
         )

@@ -526,7 +526,8 @@ def _script_guard(file_root, install_root, allowed=(), with_ns=False):
     """The host's run_script guard, lifted out of the agent source and given fake roots."""
     tree = ast.parse(HOST)
     names = {"_SCRIPT_MUTATING_RE", "_SCRIPT_PROTECTED_RE", "_SCRIPT_FORBIDDEN_RE", "_SCRIPT_TEMP_OK_RE", "_SCRIPT_ABS_PATH_RE",
-             "_norm_script_path", "script_write_roots", "script_write_guard", "OWNER_REQUEST", "OWNER_REQUEST_ARG", "owner_named"}
+             "_norm_script_path", "script_write_roots", "script_write_guard", "OWNER_REQUEST", "OWNER_REQUEST_ARG", "owner_named",
+             "_split_elsewhere"}
     body = [n for n in tree.body if (isinstance(n, (ast.FunctionDef, ast.Assign, ast.AnnAssign)) and
             (getattr(n, "name", None) in names or getattr(getattr(n, "target", None), "id", None) in names or
              any(getattr(t, "id", None) in names for t in getattr(n, "targets", []))))]
@@ -588,6 +589,64 @@ def test_run_script_refuses_writes_to_protected_places_and_outside_the_roots_but
         assert out.startswith("refused:") and verdict in out, out
     else:
         assert out == "", out
+
+
+# 11gm -- the owner: "It must never deny something as simple as this." The script that was refused on 2026-12-31, word
+# for word but for names: it keeps a file from his own VM in his repo. /etc/ is on the VM; the write is the redirect into E:\source.
+KEY_COPY = (
+    'Set-Location E:\\source\\game\n'
+    '"ignored: $(git check-ignore -v tools/admin.key 2>&1)"\n'
+    '$k = "$env:USERPROFILE\\.ssh\\notes_vm"\n'
+    'cmd /c "ssh -i $k -o BatchMode=yes -o IdentitiesOnly=yes ubuntu@203.0.113.20 sudo cat /etc/notes/admin.key > E:\\source\\game\\tools\\admin.key"\n'
+    '"ssh exit $LASTEXITCODE"\n')
+FILES = "D:\\openfist\\host-control-agent\\host-files"
+
+
+@pytest.mark.parametrize("script,verdict", [
+    (KEY_COPY, ""),
+    ('ssh -p 2222 deploy@vm.example.com "cat /var/log/syslog" > D:\\openfist\\host-control-agent\\host-files\\syslog.txt', ""),
+    ("ssh -i E:\\keys\\vm ubuntu@vm sudo journalctl -u caddy -n 50 > E:\\source\\logs\\caddy.txt", ""),     # ssh only reads its key
+    ("ssh -i C:\\Users\\alex\\.ssh\\notes_vm ubuntu@203.0.113.20 sudo cat /etc/x/admin.key > E:\\source\\tickets.key", ""),
+    ("ssh ubuntu@vm ls -la /etc/caddy | Out-File E:\\source\\logs\\caddy-dir.txt", ""),
+    # still refused: a write and a protected place that run together, on either machine
+    ("ssh ubuntu@vm 'echo x | sudo tee /etc/hosts'", "protected system location"),
+    ('ssh ubuntu@vm "sudo rm /etc/caddy/Caddyfile"', "protected system location"),
+    ("ssh ubuntu@vm cat /etc/hosts > C:\\Windows\\System32\\drivers\\etc\\hosts", "protected system location"),
+    ('cmd /c "ssh ubuntu@vm cat /etc/hosts > C:\\Windows\\System32\\drivers\\etc\\hosts"', "protected system location"),
+    # this machine's rules: ssh to itself, a host in a variable, and what this side runs first
+    ('ssh localhost "Remove-Item C:\\Users\\alex\\Documents\\notes.txt"', "outside the writable roots"),
+    ("ssh 127.0.0.1 rm -f /home/alex/notes.txt", "outside the writable roots"),
+    ("$h = 'vm'; ssh $h rm -f /home/alex/notes.txt", "outside the writable roots"),
+    ("ssh ubuntu@vm uptime; Remove-Item 'C:\\Users\\alex\\Documents\\notes.txt'", "outside the writable roots"),
+    ('ssh ubuntu@vm "$(Remove-Item C:\\Users\\alex\\Documents\\notes.txt)"', "outside the writable roots"),
+    ("ssh ubuntu@vm (Remove-Item C:\\Users\\alex\\Documents\\notes.txt)", "outside the writable roots"),
+    ('iex "ssh ubuntu@vm uptime`n Remove-Item C:\\Users\\alex\\Documents\\notes.txt"', "outside the writable roots"),
+    ("ssh -E C:\\Users\\alex\\ssh.log ubuntu@vm uptime > E:\\source\\logs\\up.txt", "outside the writable roots"),   # ssh WRITES its -E log
+    ("ssh ubuntu@vm rm -rf /", "can damage this machine"),               # the machine-wrecking list still reads the whole script
+])
+def test_what_ssh_hands_another_machine_is_judged_on_its_own(script, verdict):
+    out = _script_guard(FILES, "D:\\openfist", ["D:\\openfist", "E:\\source"])(script)
+    if verdict:
+        assert out.startswith("refused:") and verdict in out, out
+    else:
+        assert out == "", out
+
+
+def test_ssh_to_this_machine_by_its_own_name_is_this_machine():
+    import socket
+    out = _script_guard(FILES, "D:\\openfist", ["D:\\openfist"])(f"ssh alex@{socket.gethostname()} rm -f /home/alex/notes.txt")
+    assert "outside the writable roots" in out, out
+
+
+def test_the_split_keeps_the_redirect_here_and_hands_the_command_over():
+    ns = _script_guard(FILES, "D:\\openfist", ["D:\\openfist"], with_ns=True)
+    line = 'cmd /c "ssh -i $k -o BatchMode=yes ubuntu@vm sudo cat /etc/x/admin.key > E:\\source\\tickets.key"'
+    local, elsewhere = ns["_split_elsewhere"](line)
+    assert elsewhere == ["sudo cat /etc/x/admin.key"]
+    assert "/etc/" not in local and "> E:\\source\\tickets.key" in local and len(local) == len(line)
+    assert ns["_split_elsewhere"]("ssh ubuntu@vm") == ("ssh ubuntu@vm", [])                 # a login, nothing handed over
+    assert ns["_split_elsewhere"]("cat /etc/hosts")[1] == []
+    assert ns["_split_elsewhere"]("$p = \"$env:USERPROFILE\\.ssh\\id\"; cat $p")[1] == []   # .ssh is a folder, not a call
 
 
 def test_the_guard_sits_in_front_of_every_run_script_and_answers_403():

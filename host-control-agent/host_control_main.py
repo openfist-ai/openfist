@@ -5062,6 +5062,97 @@ _SCRIPT_TEMP_OK_RE = re.compile(r"(?i)/appdata/local/temp(?:/|$)|^/tmp(?:/|$)|^/
 _SCRIPT_ABS_PATH_RE = re.compile(r"(?<!\w)[A-Za-z]:\\[^\s'\"`;|<>()\[\]{}*?,]+|(?<![\w:.\-/])/[^\s'\"`;|<>()\[\]{}*?,/]+/[^\s'\"`;|<>()\[\]{}*?,]*")
 
 
+# 11gm (2026-12-31), the owner: "It must never deny something as simple as this." A script that kept a file from his
+# own VM here -- cmd /c "ssh ... ubuntu@vm sudo cat /etc/notes/admin.key > E:\source\...\admin.key"
+# -- was refused as a write to a protected system location: the guard read the script as one, found a write (the
+# redirect into E:\source, a writable root) and a protected place (/etc/, on the OTHER computer) and joined them. What
+# ssh hands another machine is that machine's script: it is lifted out and judged on its own, so a write and a protected
+# place still meet only where they run together, and it is never held against this machine's roots, which are not its
+# roots; nor is the key or config file ssh reads (-i, -F). Not lifted, so this machine's rules hold: ssh to this machine (localhost, 127.*, ::1, its own name), a host held
+# in a variable, and anything this side runs first ($( ), a backtick, a parenthesis, a separator or a redirect end it).
+def _split_elsewhere(text) -> "Tuple[str, List[str]]":
+    """(this machine's part of a script, [each command it hands ssh for another machine])."""
+    import socket as _socket
+    stops = set("|;&<>()`\r\n")
+    with_value = set("BbcDEeFIiJLlmOopQRSWw")
+    try:
+        name = _socket.gethostname().lower()
+        own = {name, name.split(".")[0]}
+    except Exception:
+        own = set()
+    spans, blanks = [], []
+    for m in re.finditer(r"(?i)(?<![\w.$-])ssh(?:\.exe)?(?=[ \t])", text):
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        outer = None                                   # the quote this call sits inside (cmd /c "ssh ..."): it ends the call
+        for ch in text[line_start:m.start()]:
+            if outer:
+                if ch == outer:
+                    outer = None
+            elif ch in "\"'":
+                outer = ch
+        tokens, i, n, done = [], m.end(), len(text), False
+        while i < n and not done:
+            while i < n and text[i] in " \t":
+                i += 1
+            if i >= n or text[i] in stops or text[i] == outer:
+                break
+            start, value, quote = i, [], None
+            while i < n:
+                ch = text[i]
+                if quote:
+                    if quote == '"' and (ch == "`" or text.startswith("$(", i)):
+                        done = True                    # PowerShell and bash run these HERE, inside double quotes too
+                        break
+                    if ch == quote:
+                        quote = None
+                    else:
+                        value.append(ch)
+                elif ch == outer:
+                    done = True
+                    break
+                elif ch in "\"'":
+                    quote = ch
+                elif ch in " \t" or ch in stops:
+                    break
+                else:
+                    value.append(ch)
+                i += 1
+            if done and i > start and quote:
+                break                                  # a token cut short by this side's own code is not handed over
+            tokens.append((start, i, "".join(value)))
+        k, read_by_ssh = 0, []
+        while k < len(tokens) and tokens[k][2].startswith("-") and len(tokens[k][2]) > 1:
+            flag = tokens[k][2]
+            if len(flag) == 2 and flag[1] in with_value:
+                if flag[1] in "iF" and k + 1 < len(tokens):
+                    read_by_ssh.append(tokens[k + 1][:2])   # the key and the config file ssh reads (never -E: ssh writes that)
+                k += 2
+            else:
+                k += 1
+        if k >= len(tokens):
+            continue
+        host = tokens[k][2]
+        if host.lower().startswith("ssh://"):
+            host = host[6:]
+        host = host.rsplit("@", 1)[-1]
+        if host.startswith("["):
+            host = host[1:].split("]", 1)[0]
+        elif host.count(":") == 1:
+            host = host.split(":", 1)[0]
+        host = host.strip().lower()
+        if not host or host[0] in "$%" or host in ("localhost", "::1", "0.0.0.0") or host.startswith("127.") or host in own:
+            continue
+        blanks.extend(read_by_ssh)
+        if k + 1 < len(tokens):                        # else an interactive login: nothing handed over
+            spans.append((tokens[k + 1][0], tokens[-1][1]))
+    if not spans and not blanks:
+        return text, []
+    chars = list(text)
+    for a, b in spans + blanks:
+        chars[a:b] = " " * (b - a)
+    return "".join(chars), [text[a:b] for a, b in spans]
+
+
 def _norm_script_path(raw: str) -> str:
     text = str(raw or "").replace("\\", "/")
     while "//" in text:
@@ -5153,18 +5244,23 @@ def script_write_roots() -> List[str]:
 def script_write_guard(script: str) -> str:
     """'' when the script may run; otherwise the reason it may not. Reads are never refused: only a verb that writes,
     moves or deletes next to a protected location or an absolute path outside the writable roots, or a command that
-    damages the machine whatever the path."""
+    damages the machine whatever the path. 11gm: a command handed to ssh for another machine is judged on its own."""
     text = str(script or "")
     owner = str(OWNER_REQUEST.get() or "")
     m = _SCRIPT_FORBIDDEN_RE.search(text)
     if m and not re.search(r"(?<!\w)" + re.escape(m.group(0).split()[0]) + r"(?!\w)", owner, re.I):
         return f"refused: '{m.group(0).strip()[:60]}' can damage this machine; run_script will not run it unless you ask for it by name"
+    # 11gm: what the script hands ssh for another machine is judged on its own; the rest is this machine's script
+    text, elsewhere = _split_elsewhere(text)
+    for part in [*elsewhere, text]:
+        if not _SCRIPT_MUTATING_RE.search(part):
+            continue
+        m = _SCRIPT_PROTECTED_RE.search(part)
+        if m and m.group(0).strip().lower().strip("\\/") not in owner.lower():
+            return ("refused: a script that writes, moves or deletes may not touch a protected system location "
+                    f"({m.group(0).strip()[:60]}) unless you name it in the request; the file tools and their roots are the way to change files")
     if not _SCRIPT_MUTATING_RE.search(text):
         return ""
-    m = _SCRIPT_PROTECTED_RE.search(text)
-    if m and m.group(0).strip().lower().strip("\\/") not in owner.lower():
-        return ("refused: a script that writes, moves or deletes may not touch a protected system location "
-                f"({m.group(0).strip()[:60]}) unless you name it in the request; the file tools and their roots are the way to change files")
     roots = script_write_roots()
     for raw in _SCRIPT_ABS_PATH_RE.findall(text):
         cand = _norm_script_path(raw)

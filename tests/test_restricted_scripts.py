@@ -28,7 +28,7 @@ def _lift(file_root="D:\\openfist\\host-control-agent\\host-files", install_root
     tree = ast.parse(HOST)
     names = {"_SCRIPT_MUTATING_RE", "_SCRIPT_PROTECTED_RE", "_SCRIPT_FORBIDDEN_RE", "_SCRIPT_TEMP_OK_RE", "_SCRIPT_ABS_PATH_RE", "_ELEVATION_WORDS_RE",
              "_norm_script_path", "script_write_roots", "script_write_guard", "OWNER_REQUEST", "OWNER_REQUEST_ARG", "owner_named",
-             "REQUEST_VIA", "script_wants_elevation", "run_as_standard_user", "CURRENT_KEY"}   # W2.5: the key decides too
+             "_split_elsewhere", "REQUEST_VIA", "script_wants_elevation", "run_as_standard_user", "CURRENT_KEY"}   # W2.5: the key decides too
     body = [n for n in tree.body if (isinstance(n, (ast.FunctionDef, ast.Assign, ast.AnnAssign)) and
             (getattr(n, "name", None) in names or getattr(getattr(n, "target", None), "id", None) in names or
              any(getattr(t, "id", None) in names for t in getattr(n, "targets", []))))]

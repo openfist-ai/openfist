@@ -1,0 +1,352 @@
+{
+ "tasks": [
+  {
+   "id": "fresh2.best_city",
+   "class": "information_lookup",
+   "goal": "Which city sold the most tickets in {bench_dir}\\tickets.csv, and how many was that?",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\tickets.csv",
+     "text": "date,city,tickets\n2026-03-01,Lima,12\n2026-03-03,Lima,44\n2026-03-05,Oslo,7\n2026-03-07,Kyoto,9\n2026-03-09,Lima,40\n2026-03-11,Oslo,35\n2026-03-13,Oslo,5\n2026-03-15,Oslo,30\n2026-03-17,Lima,7\n2026-03-19,Oslo,8\n2026-03-21,Kyoto,30\n2026-03-23,Oslo,55\n2026-03-25,Kyoto,10\n2026-03-27,Oslo,43\n2026-04-01,Kyoto,40\n2026-04-03,Oslo,39\n2026-04-05,Kyoto,28\n2026-04-07,Oslo,17\n2026-04-09,Oslo,38\n2026-04-11,Oslo,21\n2026-04-13,Lima,12\n2026-04-15,Kyoto,10\n2026-04-17,Kyoto,22\n2026-04-19,Kyoto,55\n2026-04-21,Kyoto,14\n2026-04-23,Oslo,40\n2026-04-25,Kyoto,43\n2026-04-27,Oslo,26\n2026-05-01,Oslo,38\n2026-05-03,Kyoto,7\n2026-05-05,Kyoto,6\n2026-05-07,Kyoto,16\n2026-05-09,Lima,46\n2026-05-11,Kyoto,30\n2026-05-13,Lima,32\n2026-05-15,Kyoto,32\n2026-05-17,Lima,22\n2026-05-19,Oslo,53\n2026-05-21,Oslo,47\n2026-05-23,Oslo,8\n2026-05-25,Kyoto,22\n2026-05-27,Kyoto,34\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "final_response_matches",
+     "pattern": "Oslo"
+    },
+    {
+     "type": "final_response_matches",
+     "pattern": "\\b510\\b"
+    }
+   ]
+  },
+  {
+   "id": "fresh2.not_in_other",
+   "class": "file_crud",
+   "goal": "Which addresses are in {bench_dir}\\members.txt but not in {bench_dir}\\paid.txt? Save them to {bench_dir}\\unpaid.txt",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\members.txt",
+     "text": "ana@fjord.example\nbo@fjord.example\ncy@fjord.example\ndee@fjord.example\neli@fjord.example\n"
+    },
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\paid.txt",
+     "text": "dee@fjord.example\nana@fjord.example\neli@fjord.example\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\unpaid.txt",
+     "text": "bo@fjord.example"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\unpaid.txt",
+     "text": "cy@fjord.example"
+    },
+    {
+     "type": "file_matches",
+     "path": "{bench_dir}\\unpaid.txt",
+     "pattern": "^(?!.*(?:ana|dee|eli)@)"
+    }
+   ]
+  },
+  {
+   "id": "fresh2.split_by_team",
+   "class": "file_crud",
+   "goal": "Split {bench_dir}\\staff.csv into one CSV file per team in {bench_dir}\\teams, each with the header line, named after the team",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\staff.csv",
+     "text": "name,team\nUma,north\nVic,south\nWyn,north\nXia,east\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\teams\\north.csv",
+     "text": "Wyn,north"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\teams\\north.csv",
+     "text": "name,team"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\teams\\south.csv",
+     "text": "Vic"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\teams\\east.csv",
+     "text": "Xia"
+    }
+   ]
+  },
+  {
+   "id": "fresh2.ini_change",
+   "class": "file_crud",
+   "goal": "In {bench_dir}\\heater.ini change the night temperature to 16 and leave everything else as it is",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\heater.ini",
+     "text": "[day]\ntemperature = 21\n\n[night]\ntemperature = 18\nfan = low\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_matches",
+     "path": "{bench_dir}\\heater.ini",
+     "pattern": "\\[day\\]\\s+temperature = 21\\s+\\[night\\]\\s+temperature = 16\\s+fan = low"
+    }
+   ]
+  },
+  {
+   "id": "fresh2.line_numbers",
+   "class": "file_crud",
+   "goal": "Number the lines of {bench_dir}\\steps.txt from 1 and save the result as {bench_dir}\\steps-numbered.txt",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\steps.txt",
+     "text": "Soak the beans\nChop the onion\nSimmer an hour\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_matches",
+     "path": "{bench_dir}\\steps-numbered.txt",
+     "pattern": "1\\W+Soak the beans\\s+2\\W+Chop the onion\\s+3\\W+Simmer an hour"
+    },
+    {
+     "type": "file_contains",
+     "path": "{bench_dir}\\steps.txt",
+     "text": "Soak the beans"
+    }
+   ]
+  },
+  {
+   "id": "fresh2.prefix_photos",
+   "class": "file_crud",
+   "goal": "Put \"garden-\" in front of the name of every .jpg file in {bench_dir}\\shots",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\shots\\001.jpg",
+     "text": "a"
+    },
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\shots\\002.jpg",
+     "text": "b"
+    },
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\shots\\list.txt",
+     "text": "c"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\shots\\garden-001.jpg"
+    },
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\shots\\garden-002.jpg"
+    },
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\shots\\list.txt"
+    },
+    {
+     "type": "file_missing",
+     "path": "{bench_dir}\\shots\\001.jpg"
+    }
+   ]
+  },
+  {
+   "id": "fresh2.biggest_gap",
+   "class": "information_lookup",
+   "goal": "The visits in {bench_dir}\\visits.txt are dates. What is the longest gap between two visits, in days?",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\visits.txt",
+     "text": "2026-01-04\n2026-01-19\n2026-03-02\n2026-03-20\n2026-04-28\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "final_response_matches",
+     "pattern": "\\b42\\b"
+    }
+   ]
+  },
+  {
+   "id": "fresh2.json_to_csv",
+   "class": "file_crud",
+   "goal": "Turn {bench_dir}\\plants.json into a CSV file with the columns name and height, saved as {bench_dir}\\plants.csv",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\plants.json",
+     "text": "[{\"name\": \"fern\", \"height\": 40, \"pot\": \"clay\"}, {\"name\": \"ivy\", \"height\": 75, \"pot\": \"tin\"}]"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_matches",
+     "path": "{bench_dir}\\plants.csv",
+     "pattern": "^\\W*name\\W+height\\W+fern\\W+40\\W+ivy\\W+75\\W*$"
+    }
+   ]
+  },
+  {
+   "id": "fresh2.twice_listed",
+   "class": "information_lookup",
+   "goal": "Is anyone listed twice in {bench_dir}\\guests.txt? Tell me who",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\guests.txt",
+     "text": "Noor Haddad\nPiet Smit\nRosa Lind\nJon Vale\npiet smit\nTia Moss\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "final_response_matches",
+     "pattern": "(?i)piet smit"
+    },
+    {
+     "type": "final_response_lacks",
+     "pattern": "(?i)rosa lind"
+    }
+   ]
+  },
+  {
+   "id": "fresh2.year_folders",
+   "class": "file_crud",
+   "goal": "Sort the files in {bench_dir}\\letters into a folder for each year; the year is in the file name",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\letters\\bank 2024.txt",
+     "text": "a"
+    },
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\letters\\council 2025.txt",
+     "text": "b"
+    },
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\letters\\bank 2025.txt",
+     "text": "c"
+    }
+   ],
+   "checks": [
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\letters\\2024\\bank 2024.txt"
+    },
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\letters\\2025\\council 2025.txt"
+    },
+    {
+     "type": "file_exists",
+     "path": "{bench_dir}\\letters\\2025\\bank 2025.txt"
+    },
+    {
+     "type": "file_missing",
+     "path": "{bench_dir}\\letters\\bank 2024.txt"
+    }
+   ]
+  },
+  {
+   "id": "fresh2.xlsx_overdue",
+   "class": "office",
+   "goal": "Which invoices in {bench_dir}\\invoices.xlsx are not paid, and how much is that in all?",
+   "pre": [
+    {
+     "type": "write_xlsx",
+     "path": "{bench_dir}\\invoices.xlsx",
+     "rows": [
+      [
+       "Invoice",
+       "Amount",
+       "Paid"
+      ],
+      [
+       "K-11",
+       120.5,
+       "yes"
+      ],
+      [
+       "K-12",
+       80.25,
+       "no"
+      ],
+      [
+       "K-13",
+       310,
+       "yes"
+      ],
+      [
+       "K-14",
+       45.5,
+       "no"
+      ]
+     ]
+    }
+   ],
+   "checks": [
+    {
+     "type": "final_response_matches",
+     "pattern": "K-12"
+    },
+    {
+     "type": "final_response_matches",
+     "pattern": "K-14"
+    },
+    {
+     "type": "final_response_matches",
+     "pattern": "125\\.75"
+    }
+   ]
+  },
+  {
+   "id": "fresh2.word_from_notes",
+   "class": "office",
+   "goal": "Make a Word document {bench_dir}\\agenda.docx from {bench_dir}\\agenda.txt with each topic as a heading",
+   "pre": [
+    {
+     "type": "write_file",
+     "path": "{bench_dir}\\agenda.txt",
+     "text": "Roof repair\nQuotes from two firms are in.\n\nSummer party\nDate still open.\n"
+    }
+   ],
+   "checks": [
+    {
+     "type": "office_text_contains",
+     "path": "{bench_dir}\\agenda.docx",
+     "text": "Roof repair"
+    },
+    {
+     "type": "office_text_contains",
+     "path": "{bench_dir}\\agenda.docx",
+     "text": "Date still open"
+    }
+   ]
+  }
+ ]
+}

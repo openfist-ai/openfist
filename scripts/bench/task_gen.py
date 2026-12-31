@@ -31,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 # unrunnable, so the validator refuses it rather than letting it silently "pass".
 CHECK_VOCAB = {
     "process_running", "process_not_running", "active_window_text_contains", "trace_contains_tool",
-    "document_untouched", "file_exists", "file_missing", "file_contains", "final_response_contains",
+    "document_untouched", "file_exists", "file_missing", "file_contains", "file_matches", "final_response_contains",
     "final_response_min_length", "python_script_output_contains",
     # §11af-§11ai: a skill-pack workflow answered with its own evidence / the answer matches a pattern
     "skill_used", "final_response_matches",

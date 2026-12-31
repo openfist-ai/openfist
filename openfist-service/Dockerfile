@@ -101,6 +101,7 @@ COPY everyday.py /app/everyday.py
 COPY office_docs.py /app/office_docs.py
 COPY own_files.py /app/own_files.py
 COPY own_docs.py /app/own_docs.py
+COPY file_work.py /app/file_work.py
 COPY own_media.py /app/own_media.py
 COPY own_sound.py /app/own_sound.py
 COPY own_sheets.py /app/own_sheets.py
