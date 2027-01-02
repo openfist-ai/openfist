@@ -66,7 +66,8 @@ def test_a_task_once_on_friday_runs_once_and_retires(tmp_path):
                            on_date="2026-10-30")
     row = S.list_schedules(db)[0]
     assert row["next_run"] == "2026-10-30T16:00:00Z"
-    assert S.describe(row) == "work on: x once, Fri Oct 30 at 9 am (UTC-07:00)"
+    assert S.describe(row, NOW) == "work on: x once, Fri Oct 30 at 9 am (UTC-07:00)"
+    assert S.describe(row, NOW + timedelta(days=90)) == "work on: x once, Fri Oct 30, 2026 at 9 am (UTC-07:00)"   # another year is said
     assert S.due(db, NOW) == []
     started = []
 

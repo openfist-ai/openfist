@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A question, or an idea to talk through
+    url: https://discord.gg/SBNfVxxeW2
+    about: The OpenFist Discord is the quickest place for both.
+  - name: A security problem
+    url: https://github.com/openfist-ai/openfist/security/advisories/new
+    about: Please report it privately, never in an issue.

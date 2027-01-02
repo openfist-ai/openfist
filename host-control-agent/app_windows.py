@@ -26,6 +26,12 @@ _LOCK = threading.Lock()
 _LAUNCHES: Dict[int, Dict[str, Any]] = {}
 
 
+def launched(pid: int) -> bool:
+    """Did this agent start that process itself?"""
+    with _LOCK:
+        return int(pid) in _LAUNCHES
+
+
 class StillOpen(RuntimeError):
     """Nothing, or not everything, was closed; the text says what is still there."""
 

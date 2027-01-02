@@ -677,6 +677,9 @@ REPO_ROOT = HERE.parents[1]
 
 
 def sub(value: str, bench_dir: Path) -> str:
+    """The tasks write their paths the Windows way; elsewhere the part after the folder gets this system's separator."""
+    if os.sep != "\\":
+        value = re.sub(r"(\{bench_dir\})((?:\\[\w.\-]+)+)", lambda m: m.group(1) + m.group(2).replace("\\", os.sep), value)
     return value.replace("{bench_dir}", str(bench_dir)).replace("{repo}", str(REPO_ROOT))
 
 
@@ -1310,6 +1313,7 @@ def main() -> None:
                     help="plain (10bn PS2): the same model alone, in a plain tool loop. openclaw: 10bg OC1: run the tasks through OpenClaw (its own folder, a local model) for a head-to-head")
     ap.add_argument("--versus", action="store_true", help="10bn PS2: each task by the same model alone, then through OpenFist; writes docs/BENCHMARKS.md's numbers with --publish")
     ap.add_argument("--publish", metavar="JSON", default="", help="10bn PS2: write docs/BENCHMARKS.md's tables and the raw rows from a --versus results file")
+    ap.add_argument("--gpu-report", action="store_true", help="10bn PS3: a few minutes of harmless tasks and the model's speed on this card, written as a report to share; nothing is sent")
     ap.add_argument("--resume", metavar="JSON", default="", help="--versus: finish a file an earlier run left unfinished; its pairs stay")
     ap.add_argument("--max-minutes", type=float, default=0.0, help="--versus: start no new task after this long (the pairs so far are kept)")
     ap.add_argument("--outcome-only", action="store_true", help="judge the result alone: no check on the tool used, no limit on calls or seconds")
@@ -1331,6 +1335,9 @@ def main() -> None:
     if args.versus:     # the tasks neither side had seen first, then the bench's own that a loop without a desktop can be asked
         import versus
         tasks = versus.tasks(tasks)
+    if args.gpu_report:
+        import gpu_report
+        tasks = gpu_report.tasks(tasks)
     if args.only:
         tasks = [t for t in tasks if any(fnmatch.fnmatch(t["id"], g) for g in args.only)]
     if args.skip:
@@ -1391,6 +1398,9 @@ def main() -> None:
         if why:
             print(f"Not started: {why} (--away-only).")
             sys.exit(5)
+    if args.gpu_report:
+        gpu_report.main(sys.modules[__name__], tasks, args.agent_timeout)
+        return
     if args.agent == "openclaw":
         missing = openclaw_agent.available()
         if missing:

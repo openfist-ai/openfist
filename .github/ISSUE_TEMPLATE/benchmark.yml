@@ -1,0 +1,29 @@
+name: Benchmark submission
+description: Your own numbers for the same model alone and through OpenFist
+title: "Benchmark: "
+labels: ["tests"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The method is in [docs/BENCHMARKS.md](https://github.com/openfist-ai/openfist/blob/HEAD/docs/BENCHMARKS.md). Runs where OpenFist loses are as welcome as runs where it wins.
+  - type: textarea
+    id: setup
+    attributes:
+      label: Graphics card, model and settings
+      description: The report from `run_bench.py --gpu-report` says all of it.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: The exact command, and what else the PC was doing
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: The tables it printed
+      description: Not the raw results file, which holds replies and paths from your PC.
+    validations:
+      required: true

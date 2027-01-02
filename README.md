@@ -72,8 +72,8 @@ has the same model alone against the same model through OpenFist, including wher
 
 - **Measured daily:** Windows 11 with one 24 GB NVIDIA RTX 3090.
 - **Experimental:** other NVIDIA cards, AMD cards through ROCm on Linux, and Apple GPUs through Metal. The code
-  supports them, but they have had little testing on real machines. Reports from other hardware are very welcome: see
-  [Contributing](#contributing).
+  supports them, but they have had little testing on real machines. Reports from other hardware are very welcome: one
+  command writes one, see [Contributing](#contributing).
 
 ## Built to extend frontier AI
 
@@ -242,8 +242,10 @@ from these docs. Bug reports still go in GitHub issues, and security problems th
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports with logs are the most useful thing you can
-send. OpenFist is a one-person project, so please set your support expectations to match.
+See [CONTRIBUTING.md](CONTRIBUTING.md), and [ROADMAP.md](ROADMAP.md) for what works today and where help is wanted.
+The most useful things you can send are a bug report with logs, and a
+[report from your graphics card](CONTRIBUTING.md#test-it-on-your-graphics-card). OpenFist is a one-person project, so
+please set your support expectations to match.
 
 ## History
 

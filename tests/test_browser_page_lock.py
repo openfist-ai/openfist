@@ -18,6 +18,7 @@ from __future__ import annotations
 import ast
 import contextvars
 import threading
+import types
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -69,6 +70,8 @@ def build_dispatch(*, page_lock_wait=1.0, redispatch=True, work=None):
         "BROWSER_SESSIONS": {},
         "_session_has_no_playwright_page": _real_session_gate(),
         "OWNER_REQUEST": contextvars.ContextVar("test_owner_request", default=""), "OWNER_REQUEST_ARG": "_owner_request",   # 11cg
+        "named_process": types.SimpleNamespace(refusal=lambda *_a, **_k: ""), "app_windows": types.SimpleNamespace(launched=None),   # 10bp TL0
+        "list_processes": None, "LAUNCH_PROCESS_ALIASES": {},
     }
 
     def run_on_playwright_thread(f, *a, **kw):
@@ -124,6 +127,8 @@ def test_the_old_shape_really_did_deadlock():
         "BROWSER_SESSIONS": {},
         "_session_has_no_playwright_page": _real_session_gate(),   # empty registry -> takes the lock
         "OWNER_REQUEST": contextvars.ContextVar("test_owner_request", default=""), "OWNER_REQUEST_ARG": "_owner_request",   # 11cg
+        "named_process": types.SimpleNamespace(refusal=lambda *_a, **_k: ""), "app_windows": types.SimpleNamespace(launched=None),   # 10bp TL0
+        "list_processes": None, "LAUNCH_PROCESS_ALIASES": {},
     }
 
     def _dispatch_tool_unlocked(tool, args):

@@ -1,0 +1,36 @@
+name: GPU compatibility report
+description: How OpenFist does on your graphics card, good or bad
+title: "GPU: "
+labels: ["gpu-compat"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        With OpenFist running, run this in its folder. It takes a few minutes, opens no window, and sends nothing:
+
+        `python scripts/pyruntime.py run scripts/bench/run_bench.py --gpu-report`
+
+        It prints a report and says where it saved it. It leaves out your name, your PC's name, paths and addresses.
+        Read it before you post it.
+  - type: textarea
+    id: report
+    attributes:
+      label: The report
+      description: Paste the whole file.
+    validations:
+      required: true
+  - type: dropdown
+    id: verdict
+    attributes:
+      label: How did it go?
+      options:
+        - It worked
+        - It worked, but slowly
+        - Something failed
+        - It did not start
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything you had to change or work around

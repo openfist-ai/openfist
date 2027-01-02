@@ -286,12 +286,12 @@ def _clock(hour: int, minute: int) -> str:
     return f"{h12}:{int(minute):02d} {suffix}" if int(minute) else f"{h12} {suffix}"
 
 
-def describe(row: Dict[str, Any]) -> str:
+def describe(row: Dict[str, Any], now: Optional[datetime] = None) -> str:
     wd = int(row.get("weekday") if row.get("weekday") is not None else -1)
     if row["cadence"] == "once":
         try:
             on = datetime.strptime(str(row.get("on_date") or ""), "%Y-%m-%d")
-            day = on.strftime("%a %b %d").replace(" 0", " ") + ("" if on.year == _now_utc().year else f", {on.year}")
+            day = on.strftime("%a %b %d").replace(" 0", " ") + ("" if on.year == (now or _now_utc()).year else f", {on.year}")
         except ValueError:
             day = str(row.get("on_date") or "")
         tz = f" ({row['tz']})" if row.get("tz") else " (UTC)"

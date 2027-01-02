@@ -1,0 +1,29 @@
+name: Model integration proposal
+description: Another language, image, voice or music model for OpenFist
+title: "Model: "
+labels: ["model-adapter"]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: The model, where it comes from, and its license
+    validations:
+      required: true
+  - type: input
+    id: memory
+    attributes:
+      label: The graphics memory it needs
+    validations:
+      required: true
+  - type: textarea
+    id: gain
+    attributes:
+      label: What it does better than the one OpenFist uses now
+      description: Numbers if you have them, even rough ones.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How it runs
+      description: Through Ollama, or what else it needs.

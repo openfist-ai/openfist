@@ -58,6 +58,7 @@ import agent_restart     # 10bc PU2b part 2: the agent restarts itself under its
 import queue_runs        # 10bf QR1: the queue that builds OpenFist, on the owner's Anthropic key (master key only)
 import queue_schedule    # 10bf QR1 part 3: OpenFist starts its own queue runs (OPENFIST_QUEUE_EVERY_HOURS, off by default)
 import proc_tree         # W1 (F8): a script and everything it starts, killed as one
+import named_process       # 10bp TL0: a program he named is the one stopped, never another by its id
 import script_exec       # W1 (F6/F7/F8): one way to run a script -- a file, a tree, output to files, head + tail
 import warm_ps           # A9: a warm PowerShell for small sync scripts (run_script warm: true)
 import front_door        # W1 (S2-S5): no key = this machine only; constant-time keys, backoff; Host/Origin checks
@@ -6116,6 +6117,9 @@ def dispatch_tool(tool: str, args: Dict[str, Any]) -> Dict[str, Any]:
         OWNER_REQUEST.set(str(args.pop(OWNER_REQUEST_ARG) or "")[:4000])
     else:
         OWNER_REQUEST.set("")
+    _other = named_process.refusal(tool, args, OWNER_REQUEST.get(), list_processes, LAUNCH_PROCESS_ALIASES, app_windows.launched)
+    if _other:
+        raise HTTPException(status_code=403, detail=_other)
     # The page lock belongs to the REQUESTING thread, and the Playwright thread must never wait on it.
     # _dispatch_tool_unlocked hands browser work to the single Playwright thread and blocks on the
     # result WHILE STILL HOLDING this lock; that thread then re-entered dispatch_tool and tried to take

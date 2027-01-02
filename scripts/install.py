@@ -221,6 +221,7 @@ ENV_INTERNAL_SETTINGS = frozenset({
     # command-line tools, the bench and the release sync read these from their own environment
     "OPENFIST_AGENT_URL", "OPENFIST_KEY", "OPENFIST_URL", "OPENFIST_PLUGINS_DIR", "OPENFIST_PROBE_API",
     "OPENFIST_QUEUE_RUN", "OPENFIST_QUEUE_SCRATCH", "OPENFIST_OLLAMA_URL", "OPENFIST_RELEASE_SYNC", "OPENFIST_RELEASE_SYNC_FOREGROUND", "OPENFIST_RELEASE_SYNC_NOTIFY",
+    "OPENFIST_CARD",                                     # 10bn PS3: gpu_report.py hands its own PowerShell the card's name as data
     # start-stack's own switches, per run
     "OPENFIST_PYTHON",                                   # 10bg CAP4 N4: the host agent tells its scripts which Python has its packages
     "OPENFIST_SHEETS_AGAIN",                             # 10bg CAP4 N5: the same, for the spreadsheet and Word worker

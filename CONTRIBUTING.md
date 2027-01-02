@@ -1,7 +1,34 @@
 # Contributing to OpenFist
 
-Thanks for wanting to help. Bug reports, reproductions and small focused fixes are the most
-useful contributions right now.
+Thanks for wanting to help. Reports from other graphics cards, bug reports, reproductions and small
+focused fixes are the most useful contributions right now. [ROADMAP.md](ROADMAP.md) says what works today
+and where help is wanted.
+
+## What is welcome
+
+| What | How |
+|---|---|
+| Bug reports | An issue, with what you asked, what happened and the log lines |
+| Testing on your graphics card | One command and an issue, see below |
+| Benchmarks | An issue; the method is in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) |
+| Another model | A proposal first, then a pull request |
+| Documentation | A pull request |
+| A new feature | A proposal first: please wait for an answer before writing code |
+| The core architecture (the agent loop, permissions, the sharing of the card) | The owner reviews every change personally; discuss it first |
+| The commercial roadmap | The owner's own |
+
+## Test it on your graphics card
+
+With OpenFist installed and running, in its folder:
+
+```
+python scripts/pyruntime.py run scripts/bench/run_bench.py --gpu-report
+```
+
+It times the model, runs ten small tasks in a folder of its own, and writes a report: your card, driver, memory,
+system and model, the speed, and how each task went. It takes a few minutes and opens no window. It leaves out your
+name, your PC's name, paths and addresses, and sends nothing. Read it, then paste it into a **GPU compatibility
+report** issue.
 
 ## Before you start
 

@@ -1,0 +1,27 @@
+name: Feature proposal
+description: Discuss it first, before anyone writes code
+title: "Feature: "
+body:
+  - type: markdown
+    attributes:
+      value: "OpenFist is a one-person project with firm design rules. Talking first saves your time: please wait for an answer here before you write code."
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you wanted to do, and what stopped you
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like OpenFist to do
+    validations:
+      required: true
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you work on it?
+      options:
+        - I would write it, once we agree
+        - I would test it
+        - I only have the idea

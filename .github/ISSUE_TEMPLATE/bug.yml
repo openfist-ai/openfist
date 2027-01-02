@@ -1,0 +1,41 @@
+name: Bug report
+description: OpenFist did something wrong, or did not do what you asked
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Before you post: take out names, addresses, keys and anything private from logs and screenshots."
+  - type: textarea
+    id: asked
+    attributes:
+      label: What you asked, and what OpenFist did
+      description: Your exact words, its answer, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: The log lines around it
+      description: "The service: `docker logs openfist --since 10m`. The host agent: `evaluation/host-control.log`."
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card, its memory and its driver
+      placeholder: "RTX 4070, 12 GB, driver 591.44"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and language model
+      placeholder: "Windows 11, gemma4:26b"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: OpenFist version
+      description: "`git log -1 --format=%h` in its folder."
